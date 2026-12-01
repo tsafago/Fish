@@ -66,6 +66,19 @@ Replace-Exact $vt @'
 '@
 Replace-Exact $vt '                    strpccmd();' '                    throw new IllegalStateException("Host STRPCCMD execution is disabled.");'
 Replace-Exact $vt '                        error = sfParser.parseWriteToDisplayStructuredField(seg);' '                        error = rejectUnsupportedDisplayField();'
+Replace-Exact $vt '                        error = writeToDisplay(true);' @'
+                        error = writeToDisplay(true);
+                        if (!error)
+                            hostDisplayInRecord = true;
+'@
+Replace-Exact $vt @'
+                        log.debug("restore screen partial");
+                        restoreScreen();
+'@ @'
+                        log.debug("restore screen partial");
+                        restoreScreen();
+                        hostDisplayInRecord = true;
+'@
 Replace-Exact $vt @'
                         int j = (bk.getNextByte() & 0xff) << 8 | bk.getNextByte()
                                 & 0xff; // length

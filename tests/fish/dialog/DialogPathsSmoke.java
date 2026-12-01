@@ -175,13 +175,28 @@ public final class DialogPathsSmoke {
         run(c::show); var p=popup(owner,label); run(c::hide);
         expect(fx(() -> !p.isShowing()),label+": popup did not hide");
     }
+    void themePicker() throws Exception {
+        run(() -> w.preferences("Appearance"));
+        var settings=fx(w::tutorialPreferences);
+        var picker=settings.themeCombo();
+        run(picker::show);
+        var p=popup(settings.dialog(),"App theme");
+        waitFor(() -> p.getScene().getRoot().lookupAll(".list-cell").stream().anyMatch(node ->
+                        node instanceof ListCell<?> cell && cell.getItem()==AppTheme.Graphite
+                                && cell.getBorder()!=null && !cell.getBorder().getStrokes().isEmpty()
+                                && cell.getBorder().getStrokes().getFirst().getWidths().getTop()>0),
+                "The first named theme has no visible divider");
+        expect(fx(() -> picker.getItems().subList(0,4).equals(List.of(AppTheme.System,AppTheme.Light,AppTheme.Charcoal,AppTheme.Graphite))),
+                "Theme divider must not interrupt keyboard selection");
+        run(() -> { picker.hide(); settings.closeSettings(); });
+    }
     void saved() throws Exception {
         var s=fx(() -> w.preferencesDialog("Shortcuts")); painted(s,() -> w.preferences("Shortcuts"));
         var p=fx(w::tutorialPreferences);
         frame(s,"Desktop shortcuts");
         TextField name=fx(() -> (TextField)p.tutorialTarget("shortcut-name"));
         Button create=fx(() -> (Button)p.tutorialTarget("shortcut-create"));
-        inside(s,name,"Shortcut name"); inside(s,create,"Export current window");
+        inside(s,name,"Shortcut name"); inside(s,create,"Create desktop shortcut");
         run(() -> { name.setText("Fixture two panes"); create.fire(); });
         expect(fx(() -> ((Label)p.tutorialTarget("shortcut-status")).getText().contains("Demo")
                 && w.savedLayouts().isEmpty()),"demo export must fail inline without creating a shortcut");
@@ -195,7 +210,7 @@ public final class DialogPathsSmoke {
         combo(p.cursorStyleCombo(),"Cursor style"); combo(p.familyCombo(),"Font family");
         run(() -> {
             var disclosures=s.getScene().getRoot().lookupAll(".titled-pane").stream().filter(TitledPane.class::isInstance)
-                    .map(TitledPane.class::cast).filter(t -> t.getText().equals("Configure fields")).toList();
+                    .map(TitledPane.class::cast).filter(t -> t.getText().equals("Choose what to show")).toList();
             expect(!disclosures.isEmpty(),"Appearance Configure fields disclosure missing");
             for (var d:disclosures) { expect(!d.isExpanded(),"Configure fields initially expanded"); d.setExpanded(true); d.setExpanded(false); }
         });
@@ -210,10 +225,10 @@ public final class DialogPathsSmoke {
             if (page.equals("Keyboard Shortcuts")) {
                 run(() -> { p.keyboard.searchField().setText("Add pane"); p.keyboard.selectAction("Add pane"); });
                 expect(fx(() -> !p.keyboard.actionTable().getItems().isEmpty()),"Keyboard action search lost match");
-                modal("Keyboard migration",() -> button(s,"Migrated definitions...").fire(),KeyCode.ESCAPE,0);
+                modal("Keyboard migration",() -> button(s,"Previous shortcuts...").fire(),KeyCode.ESCAPE,0);
             } else if (page.equals("General")) {
                 modal("Enable Kiosk Mode",() -> ((Button)s.getScene().lookup("#prefs-kiosk-toggle")).fire(),KeyCode.ESCAPE,0);
-                modal("Factory defaults",() -> button(s,"Revert to factory defaults...").fire(),KeyCode.ESCAPE,0);
+                modal("Factory defaults",() -> button(s,"Erase workspace settings...").fire(),KeyCode.ESCAPE,0);
             } else if (page.equals("Updates")) {
                 expect(fx(() -> s.getScene().getRoot().lookupAll(".check-box").stream().anyMatch(n -> n instanceof CheckBox c
                         && c.getText().equals("Check for updates at startup"))),"missing update discovery control");
@@ -280,8 +295,6 @@ public final class DialogPathsSmoke {
     }
     void forms() throws Exception {
         Layout layout=fx(w::currentLayout);
-        modal("Swap panes",() -> w.executeCommand("Swap panes..."),KeyCode.ESCAPE,1);
-        modal("Arrange pane",() -> w.executeCommand("Arrange pane..."),KeyCode.ESCAPE,3);
         expect(layout.equals(fx(w::currentLayout)),"Cancel rearranged offline panes");
         modal("Switch workstation",() -> w.executeCommand("Switch profile..."),KeyCode.ESCAPE,1);
         // The menu command is disabled offline; inspect the real form, never send a host key.
@@ -314,13 +327,13 @@ public final class DialogPathsSmoke {
         run(() -> w.openTutorial(g,g==TutorialDialog.Guide.GETTING_STARTED));
         var d=fx(w::activeTutorial); var s=d.hostStage();
         int pos=fx(d::currentStep);
-        run(d.skipStepButton()::fire); expect(fx(() -> d.currentStep()>pos),g.title+": skip step");
-        run(d.backButton()::fire); expect(fx(() -> d.currentStep()==pos),g.title+": back");
-        inside(s,d.skipTutorialButton(),g.title+": Skip tutorial at minimum");
+        run(d.nextButton()::fire); expect(fx(() -> d.currentStep()>pos),g.title+": Next");
+        inside(s,d.closeButton(),g.title+": X at minimum");
+        inside(s,d.nextButton(),g.title+": Next at minimum");
         expect(fx(() -> d.card().isVisible() && d.card().getScene()==s.getScene()
-                && d.card().localToScene(d.card().getLayoutBounds()).contains(bounds(d.skipTutorialButton()))),
-                g.title+": Skip must be inside the visible card at minimum");
-        run(() -> key(d.skipTutorialButton(),KeyCode.ESCAPE,false,false));
+                && d.card().localToScene(d.card().getLayoutBounds()).contains(bounds(d.closeButton()))),
+                g.title+": X must be inside the card at minimum");
+        run(() -> key(d.closeButton(),KeyCode.ESCAPE,false,false));
         expect(fx(() -> d.ended() && d.card().getScene()==null),g.title+": Escape did not detach guide");
     }
 
@@ -378,9 +391,7 @@ public final class DialogPathsSmoke {
             expect(fx(() -> !d.related(other) && d.card().getScene()!=other.getScene()
                     && d.targetWindow()!=other),"unrelated fixture intercepted by guide");
             run(() -> {
-                d.backButton().fire();
-                d.skipStepButton().fire();
-                key(d.skipTutorialButton(),KeyCode.ESCAPE,false,false);
+                key(d.closeButton(),KeyCode.ESCAPE,false,false);
             });
             expect(fx(() -> d.ended() && d.highlightLayer().getParent()==null && d.card().getParent()==null
                     && w.tutorialPreferences().dialog().isShowing()),"Escape on guide closed Settings or left a stale overlay");
@@ -392,25 +403,54 @@ public final class DialogPathsSmoke {
                 "guide didn't follow the profile chooser list");
         run(() -> w.addProfileCombo().hide());
         waitFor(() -> intro.currentAnchor()==w.addProfileCombo(),"profile list dismissal left a stale target");
-        run(intro.skipTutorialButton()::fire);
+        run(intro.closeButton()::fire);
         expect(fx(() -> intro.ended() && w.tutorialStatus()==StateStore.Tutorial.SKIPPED),"first-run skip was not persisted");
         run(() -> {
             w.openTutorial(TutorialDialog.Guide.PANES,false);
             w.activeTutorial().go(4);
-            Platform.runLater(() -> w.executeCommand("Swap panes..."));
         });
         var panes=fx(w::activeTutorial);
-        waitFor(() -> panes.currentAnchor() instanceof ComboBox<?> && "Swap panes".equals(panes.hostStage().getTitle()),
-                "pane guide did not follow its owned swap form");
+        waitFor(() -> panes.currentAnchor()==w.active().tutorialDragTarget(),
+                "pane guide did not highlight the live drag surface");
         expect(fx(() -> {
             var n=panes.currentAnchor();
             return panes.card().isVisible() && !panes.card().localToScreen(panes.card().getLayoutBounds())
                     .intersects(n.localToScreen(n.getLayoutBounds()));
-        }),"guide obscures the target pane selector on a small modal form");
-        run(() -> key(panes.currentAnchor(),KeyCode.ESCAPE,false,false));
-        waitFor(() -> panes.targetWindow()==w.stage(),"Escape in the form didn't dismiss the form and return the guide");
-        run(() -> FxTestSupport.button(panes.card(),"Close tutorial").fire());
+        }),"guide obscures the drag surface");
+        run(panes.closeButton()::fire);
         expect(fx(() -> panes.ended() && panes.card().getScene()==null),"close did not remove the guide");
+    }
+
+    void tutorialFlyout() throws Exception {
+        run(() -> {
+            var screen=Screen.getPrimary().getVisualBounds();
+            w.stage().setX(screen.getMinX()+30);
+            w.stage().setY(screen.getMinY()+30);
+            w.stage().setWidth(Math.min(1080,screen.getWidth()-60));
+        });
+        Menu help=fx(() -> w.menuBar().getMenus().stream().filter(m -> "Help".equals(m.getText())).findFirst().orElseThrow());
+        var tutorials=(Menu)help.getItems().getFirst();
+        run(help::show);
+        waitFor(() -> tutorials.getStyleableNode()!=null,"Tutorials menu row never appeared");
+        run(() -> {
+            var row=tutorials.getStyleableNode();
+            Event.fireEvent(row,new MouseEvent(MouseEvent.MOUSE_ENTERED,1,1,1,1,MouseButton.NONE,0,
+                    false,false,false,false,false,false,false,false,false,false,null));
+            tutorials.show();
+        });
+        waitFor(() -> {
+            var row=tutorials.getStyleableNode();
+            var first=tutorials.getItems().getFirst().getStyleableNode();
+            if (first==null || first.getScene()==null || first.getScene()==row.getScene()) return false;
+            Window flyout=first.getScene().getWindow(),parent=row.getScene().getWindow();
+            if (flyout==null || !flyout.isShowing()) return false;
+            double right=Math.abs(flyout.getX()-parent.getX()-parent.getWidth());
+            double left=Math.abs(parent.getX()-flyout.getX()-flyout.getWidth());
+            var target=row.localToScreen(row.getLayoutBounds());
+            var choice=first.localToScreen(first.getLayoutBounds());
+            return target!=null && choice!=null && Math.min(right,left)<1.5 && Math.abs(target.getMinY()-choice.getMinY())<1.5;
+        },"Tutorial choices did not align with the parent popup and row");
+        run(() -> { tutorials.hide(); help.hide(); });
     }
     void keys() throws Exception {
         AtomicReference<String> action=new AtomicReference<>();
@@ -498,6 +538,7 @@ public final class DialogPathsSmoke {
             group("Manual",() -> docs("/MANUAL.md","Fish manual"));
             for (var g:TutorialDialog.Guide.values()) group("Tutorial "+g.title,() -> guide(g));
             group("Live tutorial targets",this::tutorialFollowing);
+            group("Tutorial flyout position",this::tutorialFlyout);
             group("Key reference and recorder",this::keys); group("Recovery warnings",this::warnings);
         }
         group("Workspace menus and popups",this::menus);
@@ -515,6 +556,8 @@ public final class DialogPathsSmoke {
             if ("tutorials".equals(args[2])) {
                 for (var g:TutorialDialog.Guide.values()) t.group("Tutorial "+g.title,() -> t.guide(g));
                 t.group("Live tutorial targets",t::tutorialFollowing);
+                t.group("Tutorial flyout position",t::tutorialFlyout);
+                t.group("App theme ordering and divider",t::themePicker);
             } else t.suite(Boolean.parseBoolean(args[2]));
             run(t.w::finishWindow);
             System.out.printf("RESULT theme=%s scale=%s checks=%d failures=%d%n",t.theme,args[1],t.checks,t.failures);

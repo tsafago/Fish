@@ -33,7 +33,7 @@ final class DesktopShortcutForm extends VBox {
         name.textProperty().addListener((o,old,value) -> {
             if (!switchingWindow && !value.isBlank()) owner.tutorialAction("shortcut-named");
         });
-        create=Ui.button("Export current window",() -> {
+        create=Ui.button("Create desktop shortcut",() -> {
             setDisable(true);
             message(status,"Exporting shortcut…",false);
             source().exportDesktopShortcut(name.getText(),autostart.isSelected(),file -> {
@@ -56,9 +56,9 @@ final class DesktopShortcutForm extends VBox {
             boolean enabled=signIn.isSelected();
             edit(selected(),s -> s.withAutostart(enabled),enabled ? "Windows sign-in enabled." : "Windows sign-in disabled.");
         });
-        Button replace=Ui.button("Save over…",() -> {
+        Button replace=Ui.button("Use current layout…",() -> {
             SavedLayout s=selected();
-            if (s!=null && confirm("Save over shortcut","Replace the pane arrangement in “"+s.name()+"” with this window?","Save over"))
+            if (s!=null && confirm("Replace shortcut layout","Replace the pane arrangement in “"+s.name()+"” with this window?","Replace layout"))
                 edit(s,old -> source().captureShortcut(old.id(),old.name(),old.autostart()),"Saved the current window.");
         });
         Button rename=Ui.button("Rename…",() -> {

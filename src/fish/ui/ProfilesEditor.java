@@ -88,15 +88,16 @@ public final class ProfilesEditor extends BorderPane {
         loginFrom.setMaxWidth(Double.MAX_VALUE);
 
         int row=0;
-        field(connection,row++,"Name",name);
-        field(connection,row++,"Host",host);
-        field(connection,row++,"Device (optional)",device);
+        field(connection,row++,"Profile name",name);
+        field(connection,row++,"IBM i address",host);
+        field(connection,row++,"Device name",device);
+        device.setTooltip(new Tooltip("Optional. Leave blank to let IBM i assign a device name."));
         field(connection,row++,"Sign in with",authentication);
         transport.setWrapText(true);
         transport.setMaxWidth(Double.MAX_VALUE);
         Ui.role(transport,"muted");
         wide(connection,row++,transport);
-        loginLabel=field(connection,row++,"Use login from...",loginFrom);
+        loginLabel=field(connection,row++,"Use login from",loginFrom);
         usernameLabel=field(connection,row++,"Username",username);
         wide(connection,row++,automatic);
         wide(connection,row++,remember);

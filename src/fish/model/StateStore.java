@@ -75,7 +75,7 @@ public final class StateStore implements AutoCloseable {
             this(profiles,layout,width,height,appTheme,lastProfile,Map.of(),true);
         }
         public State(List<Profile> profiles, Layout layout, int width, int height) {
-            this(profiles,layout,width,height,AppTheme.Charcoal);
+            this(profiles,layout,width,height,AppTheme.System);
         }
         public State(List<Profile> profiles, Layout layout, int width, int height, AppTheme appTheme) {
             this(profiles,layout,width,height,appTheme,profiles.isEmpty() ? null : profiles.getFirst().id());
@@ -223,7 +223,7 @@ public final class StateStore implements AutoCloseable {
     }
     public static State freshState() {
         Profile profile=Profile.kerberosDefault();
-        return new State(List.of(profile),new Layout.Leaf(UUID.randomUUID(),profile.id()),1360,850,AppTheme.Charcoal,profile.id(),
+        return new State(List.of(profile),new Layout.Leaf(UUID.randomUUID(),profile.id()),1360,850,AppTheme.System,profile.id(),
                 Map.of(),true,Appearance.defaults(),Tutorial.NEW,true);
     }
     public synchronized void factoryReset() throws IOException {
@@ -368,7 +368,10 @@ public final class StateStore implements AutoCloseable {
                     shortcuts.put(property.substring(exact ? 8 : 9),properties.getProperty(property));
             if (Integer.parseInt(version)>=13 && shortcuts.keySet().stream().anyMatch(Shortcuts.SETTINGS_ALIASES::contains))
                 throw new IllegalArgumentException("Use binding.Settings... in format 13 or later. Old settings actions belong in migration recovery, not live bindings.");
-            var retiredActions=List.of("Increase divider","Decrease divider","Configuration for external tools","Compatibility and connection safety");
+            String legacyDarkBinding=shortcuts.remove("Theme: Charcoal");
+            if (legacyDarkBinding!=null) shortcuts.putIfAbsent("Theme: Dark",legacyDarkBinding);
+            var retiredActions=List.of("Increase divider","Decrease divider","Configuration for external tools","Compatibility and connection safety",
+                    "Arrange pane...","Swap panes...","Undo pane arrangement","Detach pane","Tutorial: Non-Kerberos profile");
             for (String action:retiredActions) if (shortcuts.remove(action)!=null)
                 notice("Removed shortcut for retired action: "+action);
             Appearance appearance=Integer.parseInt(version)>=5 ? readAppearance(properties,version) : Appearance.defaults();
@@ -465,6 +468,7 @@ public final class StateStore implements AutoCloseable {
             Properties known=properties(result);
             known.setProperty("skipQueueNotice","");
             known.setProperty("autoResetTypingErrors","");
+            if (exact) known.setProperty("binding.Theme: Charcoal","");
             for (String action:retiredActions) known.setProperty((exact ? "binding." : "shortcut.")+action,"");
             if (!exact) for (String key:properties.stringPropertyNames()) {
                 if (key.startsWith("shortcut.")) known.setProperty(key,"");

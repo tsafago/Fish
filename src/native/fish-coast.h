@@ -1,15 +1,22 @@
 /* Shared coastline rasterizer, in logical window coordinates. */
+#ifndef COAST_STORAGE
+#define COAST_STORAGE
+#endif
+#ifndef COAST_DARK
+#define COAST_DARK FALSE
+#endif
 enum { FISH_X=366,FISH_Y=8,FISH_W=305,FISH_H=191 };
-static HDC art_dc;
-static HGDIOBJ art_previous;
-static HBITMAP art_bitmap;
-static DWORD *art_bits;
+static COAST_STORAGE HDC art_dc;
+static COAST_STORAGE HGDIOBJ art_previous;
+static COAST_STORAGE HBITMAP art_bitmap;
+static COAST_STORAGE DWORD *art_bits;
 /* Cache the sand impression; water and the moving lip are composited over it. */
 typedef struct { DWORD sand,sea,shoal,foam,ink,charged; short distance; BYTE along; } CoastPixel;
-static CoastPixel *coast;
-static double *shore_edges;
-static int art_w,art_h;
-static double frame_fill;
+static COAST_STORAGE CoastPixel *coast;
+static COAST_STORAGE double *shore_edges;
+static COAST_STORAGE int art_w,art_h;
+static COAST_STORAGE BOOL art_issue;
+static COAST_STORAGE double frame_fill;
 static double unit(double value) { return fmax(0,fmin(1,value)); }
 static COLORREF mix(COLORREF a,COLORREF b,double amount) {
     double t=unit(amount);
@@ -24,8 +31,8 @@ static double caustic(double x,double y) {
     static const BYTE sites[][2]={{69,56},{162,131},{112,170},{133,73},
         {149,92},{85,150},{181,115},{104,84},{91,179},{156,62},{71,112},{167,160},
         {184,124},{118,87},{140,156},{88,82}};
-    double u=(x+11*sin(.057*y+.018*x)+4*sin(.11*y))/73;
-    double v=(y+.12*x+6*sin(.044*x+.020*y))/39;
+    double u=(x+18*sin(.039*y+.012*x)+7*sin(.089*y))/115;
+    double v=(y+.12*x+9*sin(.028*x+.025*y))/47;
     int col=(int)floor(u),row=(int)floor(v);
     u-=col; v-=row;
     double first=8,second=8;
@@ -37,10 +44,11 @@ static double caustic(double x,double y) {
     }
     double rim=second-first,halo=unit(1-rim/.32),line=unit(1-rim/.12);
     double sun=.36+.64*unit(.54+.37*sin(.019*x+.031*y)+.35*cos(.047*y-.008*x));
-    return sun*(.24*halo*halo+.36*line*line*(3-2*line));
+    return sun*(.25*halo*halo+.68*line*line*(3-2*line));
 }
 static void reset_art(void) {
     if (coast) { HeapFree(GetProcessHeap(),0,coast); coast=NULL; }
+    shore_edges=NULL;
     if (art_dc) {
         SelectObject(art_dc,art_previous); DeleteObject(art_bitmap); DeleteDC(art_dc);
         art_dc=NULL; art_bits=NULL;
@@ -81,11 +89,13 @@ static COLORREF cockle(COLORREF c,double x,double y,double size,double lean,doub
     if (fabs(x)>size*1.3 || fabs(y)>size*1.3) return c;
     double u=(x+lean*y)/size,v=(y-lean*x)/size,r=hypot(u,v),angle=atan2(u,-v);
     double lip=.92+.05*cos(angle*15),edge=fmin(lip-r,(1.12-fabs(angle))*r)*size;
-    COLORREF line=RGB(109,91,170);
-    COLORREF nacre=RGB(216,196,248);
+    COLORREF line=RGB(101,58,151);
+    COLORREF nacre=RGB(220,180,255);
     double ribs=unit(.5+ds*(.42-fabs(sin(angle*7.5))*r*size/7.5))*unit((r-.16)*6);
-    COLORREF fill=mix(nacre,line,fmax(unit(1-edge*ds),ribs*.80));
-    return mix(c,fill,unit(.5+edge*ds));
+    double globe=unit(.27*r+.33*u+.40*v+.22);
+    COLORREF fill=mix(nacre,line,fmax(fmax(unit(1-edge*ds)*.65,ribs*.61),globe));
+    double shadow=unit((edge+2.6)/3.)*unit(.34+v*.45);
+    return mix(mix(c,RGB(63,47,83),shadow),fill,unit(.5+edge*ds));
 }
 static COLORREF sea_star(COLORREF c,double x,double y,double ds) {
     if (fabs(x)>13 || fabs(y)>13) return c;
@@ -93,8 +103,8 @@ static COLORREF sea_star(COLORREF c,double x,double y,double ds) {
     double arm=.5+.5*cos(5*a),edge=4.2+7.7*arm*arm*arm-r;
     COLORREF line=RGB(183,89,99);
     double freckles=unit((cos(8*r)*cos(a*5)-.55)*3)*unit(1-r/9);
-    COLORREF ink=mix(RGB(252,159,144),line,fmax(unit(1.3-edge*ds),freckles));
-    return mix(c,ink,unit(.5+ds*edge));
+    COLORREF ink=mix(RGB(255,155,126),line,fmax(fmax(unit(1.3-edge*ds)*.68,freckles),unit(.22+.03*(x+y))));
+    return mix(mix(c,RGB(68,39,42),unit((edge+2.6)/3.)*unit(.28+y*.045)),ink,unit(.5+ds*edge));
 }
 #include "fish-coast-motion.h"
 /* The tide enters from the copy side and travels across the sand. */
@@ -106,7 +116,7 @@ static void shore_sprite(DWORD *top,double cx,double cy,double size,BOOL bubble,
     double ds=dpi/96.,span=size*2+2;
     int l=max(0,(int)floor((cx-span)*ds)),r=min(art_w,(int)ceil((cx+span)*ds));
     int t=max(0,(int)floor((cy-size-2)*ds)),b=min(art_h,(int)ceil((cy+size+2)*ds));
-    DWORD ink=bubble ? 0x87bdbd : 0x6a9099;
+    DWORD ink=bubble ? (COAST_DARK ? 0xc3d0db : 0xe7fbff) : (COAST_DARK ? 0xa2adb7 : 0x23727c);
     for (int j=t;j<b;j++) for (int i=l;i<r;i++) {
         if ((i+.5)/ds>shore_edges[j]) continue;
         double x=((i+.5)/ds-cx)*facing,y=(j+.5)/ds-cy;
@@ -174,22 +184,30 @@ static void little_breaker(double phase,double strength,DWORD ink) {
 }
 static void compose_shore(double fill,double phase) {
     if (!coast) return;
-    double ds=dpi/96.,drift=(4+4*fill)*sin(phase*.75),tide=4.8*sin(phase);
+    double ds=dpi/96.,drift=3*sin(phase),tide=3.0*sin(phase*2);
     double swell[256];
-    for (int k=0;k<256;k++) swell[k]=motion_enabled && !contrast ? .68*sin(k*6.2831853/256.-phase*1.8) : 0;
+    for (int k=0;k<256;k++) swell[k]=motion_enabled && !contrast ? .68*sin(k*6.2831853/256.-phase*2) : 0;
     DWORD *top=art_bits;
     GdiFlush();
     for (int j=0;j<art_h;j++) {
-        double y=(j+.5)/ds,base=waterline(y,tide,drift);
+        double y=(j+.5)/ds,base=waterline(y,tide,drift+3*sin(y*.048-phase));
         double crest=base+(WIDTH+28-base)*fill;
         shore_edges[j]=crest;
-        double scallop=4.4+1.7*cos((y+tide)*.36)+1.2*cos((y+tide)*.73);
-        double back=12+3.4*sin((y+tide*.7)/9),wet=-4.5-2.6*cos((y+tide)/16);
+        double scallop=3.6+1.8*cos((y+tide)*.36)+1.4*cos((y+tide)*.73);
+        double back=14+3.4*sin((y+tide*.7)/9),wet=-5.5-2.6*cos((y+tide)/16);
         const CoastPixel *row=coast+(size_t)j*art_w;
         DWORD *out=top+(size_t)j*art_w;
+        /* Translate the caustic sample eastward with bilinear subpixel weights. */
+        double flow=8*ds*sin(phase-y*.025)+3*ds*sin(phase*2+y*.13);
+        int shift=(int)floor(flow);
+        unsigned blend=coverage(flow-shift);
         for (int i=0;i<art_w;i++) {
             double x=(i+.5)/ds,d=crest-x;
             DWORD sand=row[i].sand,sea=row[i].sea,shoal=row[i].shoal;
+            if (motion_enabled && !contrast && d>wet-1) {
+                int sample=i+shift;
+                sea=over(row[max(0,min(art_w-1,sample))].sea,row[max(0,min(art_w-1,sample+1))].sea,blend);
+            }
             const CoastPixel *p=row+i;
             if (p->distance!=32767) {
                 double u=unit(((1.48*fill)-(x-379.)/280.)/.48);
@@ -198,7 +216,7 @@ static void compose_shore(double fill,double phase) {
                 double lip=unit(.5+(1.15-fabs(sd-radius-.75))*ds);
                 unsigned inside=coverage(.5+edge*ds);
                 DWORD groove=over(p->ink,p->charged,coverage(.74*u));
-                DWORD bevel=contrast ? p->ink : 0xfff9ec;
+                DWORD bevel=contrast ? p->ink : COAST_DARK ? 0x828b97 : 0xfff9ec;
                 sand=over(over(sand,bevel,coverage(.68*lip)),groove,inside);
                 sea=over(sea,over(groove,sea,contrast ? 0 : 55),inside);
                 shoal=over(shoal,groove,inside);
@@ -216,15 +234,15 @@ static void compose_shore(double fill,double phase) {
         static const double streams[][5]={{217,.11,53,8,.95},{285,.18,58,14,1.35},{449,.18,64,10,1.1},
             {229,.44,59,12,1.5},{431,.52,105,14,1.3},{279,.67,45,9,.9},{371,.72,74,9,1.2},
             {478,.81,68,11,.96},{337,.91,56,10,1.3}};
-        double h=logical_height(); DWORD nacre=0xfffcf5;
+        double h=logical_height(); DWORD nacre=COAST_DARK ? 0x949eab : 0xe1fff7;
         for (size_t k=0;k<sizeof(streams)/sizeof(streams[0]);k++) {
             const double *s=streams[k];
             current((WIDTH-s[0]*1.26-s[2])+sin(phase+k)+52*fill,h*s[1]+1.4*sin(phase+k*.7),s[2],s[3],s[4],phase*.5+k,nacre);
         }
         double crest=unit((fill-.12)/.40);
-        if (crest>0) little_breaker(phase,crest,0xfffcf4);
-        shore_sprite(top,173+324*fill+9*sin(phase*.5),h*.158+2*cos(phase*.5),8.2,FALSE,1);
-        shore_sprite(top,153+324*fill+8*sin(phase*.5+.7),h*.204+1.7*cos(phase*.5+.7),6.4,FALSE,1);
+        if (crest>0) little_breaker(phase,crest,nacre);
+        shore_sprite(top,204+324*fill+9*sin(phase*.5),h*.114+2*cos(phase*.5),8.2,FALSE,1);
+        shore_sprite(top,185+324*fill+8*sin(phase*.5+.7),h*.152+1.7*cos(phase*.5+.7),6.4,FALSE,1);
         shore_sprite(top,531+5*sin(phase*.5+2),h*.88+1.8*cos(phase*.5+2),4.8,FALSE,1);
         shore_sprite(top,547+4*sin(phase*.5+1),h*.85+1.5*cos(phase*.5+1),5.2,FALSE,1);
         shore_sprite(top,664,52+.5*sin(phase),2.3,TRUE,1);
@@ -240,7 +258,7 @@ static void compose_shore(double fill,double phase) {
     frame_fill=fill;
 }
 static BOOL prepare_coast(int w,int h,double fill,double phase) {
-    if (art_dc && art_w==w && art_h==h) return TRUE;
+    if (art_dc && art_w==w && art_h==h && art_issue==issue) return TRUE;
     reset_art();
     if (w<=0 || h<=0) return FALSE;
     BITMAPINFO info={0};
@@ -254,10 +272,11 @@ static BOOL prepare_coast(int w,int h,double fill,double phase) {
         if (art_dc) DeleteDC(art_dc);
         art_dc=NULL; return FALSE;
     }
-    art_previous=SelectObject(art_dc,art_bitmap); art_w=w; art_h=h;
+    art_previous=SelectObject(art_dc,art_bitmap); art_w=w; art_h=h; art_issue=issue;
     art_bits=bits; frame_fill=0;
-    coast=HeapAlloc(GetProcessHeap(),0,(size_t)w*h*sizeof(*coast)+(size_t)h*sizeof(*shore_edges));
-    shore_edges=coast ? (double *)(coast+(size_t)w*h) : NULL;
+    size_t pixel_bytes=((size_t)w*h*sizeof(*coast)+sizeof(double)-1)&~(sizeof(double)-1);
+    coast=HeapAlloc(GetProcessHeap(),0,pixel_bytes+(size_t)h*sizeof(*shore_edges));
+    shore_edges=coast ? (double *)((BYTE *)coast+pixel_bytes) : NULL;
     double ds=dpi/96.;
     for (int j=0;j<h;j++) {
       double base=waterline((j+.5)/ds,0,0);
@@ -267,19 +286,37 @@ static BOOL prepare_coast(int w,int h,double fill,double phase) {
         if (!contrast) {
             /* One sheet of water over sand. The copy side gets quieter ink, never
                a panel or a cut in the shoreline, even when options expand. */
-            sand=mix(RGB(255,230,187),RGB(249,183,193),.12+.58*v+.21*u);
-            sea=mix(RGB(151,230,211),RGB(168,196,243),
-                unit(v*.81+.25*u+.07*sin(y/19+u*5)));
-            shoal=mix(sand,sea,.51);
-            sea=mix(sea,RGB(253,252,238),caustic(x,y));
-            foam=RGB(255,254,248);
-            sand=cockle(sand,x-333,y-49,13,.05,ds);
-            sand=cockle(sand,x-430,y-logical_height()*.91,12,-.55,ds);
-            sand=sea_star(sand,x-571,y-logical_height()*.88,ds);
+            unsigned speck=(unsigned)(x*3)*0x9e3779b1U ^ (unsigned)(y*3)*0x85ebca77U;
+            speck=(speck^(speck>>13))*0xc2b2ae3dU;
+            double grain=(speck>>24)/255.;
+            double depth=unit(.60*v+.39*u+.08*sin(.047*y+u*6));
+            double glint=caustic(x,y);
+            if (COAST_DARK) {
+                sand=mix(RGB(56,58,63),RGB(33,35,39),.14+.44*v+.36*u+.075*grain);
+                sea=mix(RGB(31,40,47),RGB(15,22,28),depth);
+                sea=mix(sea,RGB(115,132,147),.57*glint);
+                foam=RGB(172,183,192);
+            } else {
+                sand=mix(RGB(255,231,201),RGB(246,180,143),.09+.38*v+.34*u+.043*grain);
+                sea=mix(RGB(165,248,210),RGB(46,189,228),depth);
+                sea=mix(sea,RGB(244,255,255),glint);
+                foam=RGB(245,254,255);
+            }
+            shoal=mix(sand,sea,.54);
+            sand=cockle(sand,x-423,y-42,18,.12,ds);
+            sand=cockle(sand,x-563,y-logical_height()*.80,16,-.28,ds);
+            sand=sea_star(sand,(x-610)*.78,(y-logical_height()*.64)*.78,ds);
             if (x>base+9 && x<base+24) {
                 double sx=fmod(y+31,31)-15.5,sy=x-base-16+3*sin(y*.16);
                 double grit=unit(1.05-hypot(sx,sy))* .39+unit(.86-hypot(sx-3,sy+2))*.3;
-                sand=mix(sand,RGB(148,130,133),grit);
+                sand=mix(sand,COAST_DARK ? RGB(80,82,86) : RGB(173,112,91),grit);
+            }
+            if (issue) {
+                double quiet=.68*unit(1.7-fabs(y-125)/82);
+                sand=mix(sand,background,quiet);
+                sea=mix(sea,background,quiet);
+                shoal=mix(shoal,background,quiet);
+                foam=mix(foam,background,quiet);
             }
         }
         bits[(size_t)j*w+i]=dib(x<base ? sea : sand);
@@ -288,8 +325,8 @@ static BOOL prepare_coast(int w,int h,double fill,double phase) {
             COLORREF hue=prism((x-380)/325+(y-22)/510);
             COLORREF rim=RGB(255,255,249);
             double tail=unit((x-649)/10)*unit(.68+.55*sin(.62*y+.34*x));
-            COLORREF ink=contrast ? text : mix(RGB(27,128,134),rim,tail);
-            COLORREF charged=contrast ? text : mix(hue,RGB(221,248,236),.45);
+            COLORREF ink=contrast ? text : COAST_DARK ? mix(RGB(85,99,114),rim,.24*tail) : mix(RGB(70,126,126),rim,tail);
+            COLORREF charged=contrast ? text : COAST_DARK ? mix(hue,RGB(178,192,209),.62) : mix(hue,RGB(221,248,236),.45);
             if (issue && !contrast) ink=charged=mix(background,ink,.42);
             coast[(size_t)j*w+i]=(CoastPixel){dib(sand),dib(sea),dib(shoal),dib(foam),
                 dib(ink),dib(charged),distance,along};

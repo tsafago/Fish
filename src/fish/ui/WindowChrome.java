@@ -269,16 +269,6 @@ public final class WindowChrome extends HeaderBar {
         return copy;
     }
 
-    public void showTutorialMenu(String title) {
-        if (!stage.isShowing()) return;
-        workspace.hidePopup();
-        if (menus.isVisible()) {
-            for (Menu m:menus.getMenus()) if (m.getText().equals(title)) { m.show(); return; }
-        } else {
-            openCompactMenu();
-        }
-    }
-
     public Node tutorialMenuTarget(String title,String action) {
         Node section=openTutorialMenuRow(title,null);
         Node live=openTutorialMenuRow(action,section);
@@ -315,6 +305,25 @@ public final class WindowChrome extends HeaderBar {
         Window owner=menu.getOwnerWindow();
         while (owner instanceof PopupWindow popup) owner=popup.getOwnerWindow();
         return owner==stage;
+    }
+
+    static void alignTutorialPopup(ContextMenu popup) {
+        if (!popup.isShowing() || !(popup.getOwnerWindow() instanceof ContextMenu parent)
+                || popup.getOwnerNode()==null || popup.getItems().isEmpty()) return;
+        Node trigger=popup.getOwnerNode(),first=popup.getItems().getFirst().getStyleableNode();
+        if (first==null || first.getScene()!=popup.getScene()) return;
+        popup.getScene().getRoot().layout();
+        Bounds row=trigger.localToScreen(trigger.getLayoutBounds()),item=first.localToScreen(first.getLayoutBounds());
+        if (row==null || item==null) return;
+        Rectangle2D screen=Screen.getScreensForRectangle(row.getCenterX(),row.getCenterY(),1,1)
+                .stream().findFirst().orElseGet(Screen::getPrimary).getVisualBounds();
+        double right=parent.getX()+parent.getWidth(),left=parent.getX()-popup.getWidth();
+        double x=right+popup.getWidth()<=screen.getMaxX() || left<screen.getMinX() ? right : left;
+        double y=popup.getY()+row.getMinY()-item.getMinY();
+        x=Math.clamp(x,screen.getMinX(),Math.max(screen.getMinX(),screen.getMaxX()-popup.getWidth()));
+        y=Math.clamp(y,screen.getMinY(),Math.max(screen.getMinY(),screen.getMaxY()-popup.getHeight()));
+        popup.setAnchorX(popup.getAnchorX()+x-popup.getX());
+        popup.setAnchorY(popup.getAnchorY()+y-popup.getY());
     }
 
     private static Node findMenuButton(Parent root,String title) {

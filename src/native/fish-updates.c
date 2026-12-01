@@ -81,7 +81,32 @@ JNIEXPORT void JNICALL Java_fish_update_UpdateSupport_inspect(JNIEnv *env,jclass
     }
     HeapFree(GetProcessHeap(),0,path);
 }
-JNIEXPORT void JNICALL Java_fish_update_UpdateSupport_launchNative(JNIEnv *env,jclass type,jstring name,jstring expected,jlong pid,jstring directory) {
+static WCHAR *themed_environment(BOOL dark) {
+    static const WCHAR key[]=L"FISH_COAST_THEME=";
+    const WCHAR *setting=dark ? L"FISH_COAST_THEME=dark" : L"FISH_COAST_THEME=light";
+    WCHAR *source=GetEnvironmentStringsW();
+    if (!source) return NULL;
+    size_t count=wcslen(setting)+2;
+    for (const WCHAR *p=source;*p;p+=wcslen(p)+1) count+=wcslen(p)+1;
+    WCHAR *block=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,count*sizeof(WCHAR));
+    if (block) {
+        WCHAR *out=block;
+        for (const WCHAR *p=source;*p;p+=wcslen(p)+1) {
+            int order=_wcsnicmp(p,key,ARRAYSIZE(key)-1);
+            if (order>=0 && setting) {
+                wcscpy(out,setting);
+                out+=wcslen(setting)+1;
+                setting=NULL;
+            }
+            if (order!=0) { wcscpy(out,p); out+=wcslen(p)+1; }
+        }
+        if (setting) wcscpy(out,setting);
+    }
+    FreeEnvironmentStringsW(source);
+    return block;
+}
+
+JNIEXPORT void JNICALL Java_fish_update_UpdateSupport_launchNative(JNIEnv *env,jclass type,jstring name,jstring expected,jlong pid,jstring directory,jboolean dark) {
     (void)type;
     WCHAR *path=copy_string(env,name);
     WCHAR *hash=path ? copy_string(env,expected) : NULL;
@@ -114,7 +139,10 @@ JNIEXPORT void JNICALL Java_fish_update_UpdateSupport_launchNative(JNIEnv *env,j
             if (written>0 && fish_quote(command,32768,data)) {
                 STARTUPINFOW startup={0}; startup.cb=sizeof(startup);
                 PROCESS_INFORMATION process={0};
-                launched=CreateProcessW(path,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process);
+                WCHAR *environment=themed_environment(dark==JNI_TRUE);
+                launched=CreateProcessW(path,command,NULL,NULL,FALSE,environment ? CREATE_UNICODE_ENVIRONMENT : 0,
+                        environment,NULL,&startup,&process);
+                if (environment) HeapFree(GetProcessHeap(),0,environment);
                 if (launched) { CloseHandle(process.hThread); CloseHandle(process.hProcess); }
             }
         }

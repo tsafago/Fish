@@ -26,11 +26,13 @@ public final class Ui {
     private record StylesheetKey(AppTheme theme, ColorTheme colors, int scaleMillis, boolean gradients) {}
 
     private static AppTheme theme = AppTheme.Charcoal;
+    private static volatile AppTheme selectedTheme = AppTheme.System;
+    private static boolean systemThemeListenerInstalled;
     private static ColorTheme colors = ColorTheme.builtin(theme);
     private static boolean custom;
     private static Set<AppTheme> flatThemes=Set.of();
     public static void surfacePreferences(Set<AppTheme> flat) { flatThemes=Set.copyOf(flat); }
-    private static boolean gradients() { return !custom && !flatThemes.contains(theme); }
+    private static boolean gradients() { return !custom && !flatThemes.contains(selectedTheme); }
     private static double scaleOverride;
     private static String currentStylesheet = "";
     private static final Map<StylesheetKey, String> STYLESHEET_CACHE = new ConcurrentHashMap<>();
@@ -67,6 +69,7 @@ public final class Ui {
     }
 
     public static AppTheme theme() { return theme; }
+    public static AppTheme selectedTheme() { return selectedTheme; }
     public static java.awt.Color color(ColorRole role) { return awtColor(colors.rgb(role)); }
     public static javafx.scene.paint.Color fxColor(ColorRole role) {
         int rgb = colors.rgb(role);
@@ -77,7 +80,11 @@ public final class Ui {
     public static ColorTheme colorTheme() { return colors; }
     public static boolean customTheme() { return custom; }
     public static boolean dark() {
-        return (BACKGROUND.getRed() * .2126 + BACKGROUND.getGreen() * .7152 + BACKGROUND.getBlue() * .0722) < 128;
+        return isDarkSurface(BACKGROUND.getRGB());
+    }
+
+    static boolean isDarkSurface(int rgb) {
+        return ((rgb >>> 16 & 255)*.2126+(rgb >>> 8 & 255)*.7152+(rgb & 255)*.0722)<128;
     }
     public static java.awt.Color paneBackground(boolean active) {
         return color(active ? ColorRole.ACTIVE_TINT : ColorRole.BACKGROUND);
@@ -141,7 +148,7 @@ public final class Ui {
     }
 
     public static void install() {
-        install(AppTheme.Charcoal, null);
+        install(AppTheme.System, null);
     }
 
     public static synchronized void install(AppTheme initialTheme, ColorTheme customTheme) {
@@ -161,8 +168,16 @@ public final class Ui {
                 System.exit(1);
             });
         }
-        AppTheme target = initialTheme == null ? AppTheme.Charcoal : initialTheme;
-        runOnFx(() -> applyTheme(target, customTheme));
+        AppTheme target = initialTheme == null ? AppTheme.System : initialTheme;
+        runOnFx(() -> {
+            if (!systemThemeListenerInstalled) {
+                Platform.getPreferences().colorSchemeProperty().addListener((o,oldScheme,newScheme) -> {
+                    if (selectedTheme==AppTheme.System && !custom) applyTheme(AppTheme.System,null);
+                });
+                systemThemeListenerInstalled=true;
+            }
+            applyTheme(target, customTheme);
+        });
     }
 
     public static boolean isFxStarted() { return FxBoot.fxStarted; }
@@ -256,6 +271,7 @@ public final class Ui {
 
     public static boolean reducedMotion() { return reducedMotion; }
     public static void onMotionChanged(Runnable listener) { MOTION_LISTENERS.add(listener); }
+    public static void removeMotionListener(Runnable listener) { MOTION_LISTENERS.remove(listener); }
     public static void setReducedMotion(boolean value) {
         boolean changed = reducedMotion != value;
         reducedMotion = value;
@@ -315,6 +331,10 @@ public final class Ui {
         Scene scene=popup.getScene();
         syncSceneStylesheet(scene);
         scene.getRoot().applyCss();
+        if (popup instanceof ContextMenu menu && !menu.getItems().isEmpty()
+                && "Getting started tutorial".equals(menu.getItems().getFirst().getProperties().get("fish.title"))) {
+            Platform.runLater(() -> WindowChrome.alignTutorialPopup(menu));
+        }
     }
 
     private static void installPopupStyles() {
@@ -459,16 +479,23 @@ public final class Ui {
     public static void applyTheme(AppTheme value) { applyTheme(value, null); }
 
     public static void applyTheme(AppTheme value, ColorTheme override) {
-        ColorTheme nextColors = override == null ? ColorTheme.builtin(value) : override;
+        if (FxBoot.fxStarted && !Platform.isFxApplicationThread()) {
+            runAndWaitDirect(() -> applyTheme(value,override));
+            return;
+        }
+        selectedTheme=value;
+        AppTheme resolved=value.resolve(!FxBoot.fxStarted
+                || Platform.getPreferences().getColorScheme()==javafx.application.ColorScheme.DARK);
+        ColorTheme nextColors = override == null ? ColorTheme.builtin(resolved) : override;
         boolean nextCustom = override != null;
-        if (value == theme && nextCustom == custom && Objects.equals(nextColors, colors)
+        if (resolved == theme && nextCustom == custom && Objects.equals(nextColors, colors)
                 && SCENES.isEmpty() && STAGES.isEmpty() && THEME_LISTENERS.isEmpty()) {
             currentStylesheet = stylesheetForScale(scaleFor((Scene) null));
             return;
         }
         colors = nextColors;
         custom = nextCustom;
-        updatePaletteFields(value);
+        updatePaletteFields(resolved);
         HostPalette.clear();
         currentStylesheet = stylesheetForScale(scaleFor((Scene) null));
         Runnable apply = () -> {
@@ -492,8 +519,7 @@ public final class Ui {
                 }
             }
         };
-        if (FxBoot.fxStarted && !Platform.isFxApplicationThread()) runAndWaitDirect(apply);
-        else apply.run();
+        apply.run();
     }
 
     private static String buildStylesheetUri(double scale) {
@@ -720,6 +746,12 @@ public final class Ui {
                 -fx-background-color: -fish-menu-hover;
                 -fx-text-fill: -fish-menu-selected-text;
             }
+            .combo-box-popup .list-view .list-cell:theme-group-start {
+                -fx-border-color: -fish-divider transparent transparent transparent;
+                -fx-border-width: __PX__ 0 0 0;
+                -fx-border-insets: 1 4 0 4;
+                -fx-padding: 7 8 4 8;
+            }
             .fish-chrome-combo {
                 -fx-background-color: transparent;
                 -fx-background-insets: 0;
@@ -848,6 +880,13 @@ public final class Ui {
                 -fx-background-radius: 5, 4;
                 -fx-padding: 5 4 5 4;
                 -fx-effect: null;
+            }
+            .fish-host-wait-card {
+                -fx-background-color: -fish-panel;
+                -fx-background-radius: 6;
+                -fx-border-color: -fish-divider;
+                -fx-border-radius: 6;
+                -fx-padding: 7 11 7 11;
             }
             .menu-item {
                 -fx-background-color: transparent;

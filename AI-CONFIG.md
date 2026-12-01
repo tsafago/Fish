@@ -2,7 +2,7 @@
 
 ## Start here
 
-Fish 0.10.5 beta exposes its complete local configuration without an AI service, network
+Fish 0.10.6 beta exposes its complete local configuration without an AI service, network
 API, special agent or MCP server. An ordinary local tool can export an XML snapshot,
 edit entries, validate it and apply it while Fish is closed. **Never generate a
 partial workspace or replace settings with defaults to fix a parse error.**
@@ -330,7 +330,9 @@ custom key ownership remain intact; these recovery entries never dispatch.
 To add a named custom theme, increment appearance.themes, add a new contiguous
 index and copy **all** color-role entries from an existing complete theme/catalog.
 Give it a unique name, edit only requested colors, then select that name in
-appearance.selected. Empty appearance.selected uses appTheme instead. Never
+appearance.selected. Empty appearance.selected uses appTheme instead. The
+default `System` resolves to Light or Dark without changing the saved value. The
+Dark choice keeps the `Charcoal` configuration ID and palette. Never
 delete unrecognized color roles or convert a complete theme to a partial one.
 
 Layouts use the catalog's prefix grammar: `L|pane-uuid|profile-uuid`, or
@@ -407,11 +409,11 @@ commands. See the manual for diagnostics and the unverified real-host gate.
 ## Tutorial, runtime and limits
 
 Fresh workspaces start NEW and show the modeless guide once. Opening records
-IN_PROGRESS; user Done/Skip records COMPLETED/SKIPPED. Interrupting the app midway
+IN_PROGRESS; Finish or the title-bar X records COMPLETED or SKIPPED. Interrupting the app midway
 does not force the guide over the next session. Legacy upgrades use SKIPPED.
-Help > Tutorials replays any of five real-control guides without modifying
-profiles/sockets or resetting saved introduction status. Next/Back/Skip step/Skip
-tutorial remain available; Show control only navigates to real controls.
+Help > Tutorials replays six real-control guides without modifying
+profiles/sockets or resetting saved introduction status. Next advances without
+performing the highlighted action and becomes Finish on the last step. The X ends the guide.
 Set NEW only when the user explicitly wants the first-run behavior again.
 
 `connectOnStartup=true` is the new/factory default. Existing explicit OFF choices

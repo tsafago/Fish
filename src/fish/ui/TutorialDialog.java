@@ -31,11 +31,14 @@ import fish.model.StateStore;
 /** Pass-through highlights and explicit production-action events; never performs a host or credential operation. */
 public final class TutorialDialog {
     public enum Guide {
-        GETTING_STARTED("Getting started"),APPEARANCE("Appearance, colors and pane info"),
-        PASSWORD_PROFILE("Non-Kerberos profile"),KEYBOARD("Keyboard shortcuts"),PANES("Pane tips and tricks"),
-        DESKTOP_SHORTCUTS("Desktop shortcuts");
-        public final String title;
-        Guide(String title) { this.title=title; }
+        GETTING_STARTED("Getting started","Getting started tutorial"),
+        NEW_PROFILE("Making a new profile...","Tutorial: New profile"),
+        APPEARANCE("Changing how Fish looks...","Tutorial: Appearance"),
+        KEYBOARD("Changing keyboard shortcuts...","Tutorial: Keyboard shortcuts"),
+        PANES("Arranging session panes...","Tutorial: Pane tips"),
+        DESKTOP_SHORTCUTS("Making a desktop shortcut...","Tutorial: Desktop shortcuts");
+        public final String title,action;
+        Guide(String title,String action) { this.title=title; this.action=action; }
     }
 
     private record Step(String title,String text,String surface,String control,String event) {}
@@ -49,7 +52,7 @@ public final class TutorialDialog {
     private final VBox card=new VBox(8);
     // Used only when a small host cannot fit the card beside the target.
     private final Popup overflow=new Popup();
-    private final Button back,next,tryIt,skipTutorial,skipStep;
+    private final Button next,close;
     private final Rectangle highlightRect=new Rectangle();
     private final Pane highlightLayer=new Pane(highlightRect);
     private final ChangeListener<Number> geometryListener=(obs,oldV,newV) -> syncHighlightAndPosition();
@@ -94,33 +97,29 @@ public final class TutorialDialog {
         highlightRect.setArcHeight(8);
 
         title.getStyleClass().add("fish-section-title");
+        title.setWrapText(true);
+        title.setMinWidth(0);
         Ui.role(progress,"muted");
         BorderPane heading=new BorderPane();
-        heading.setLeft(title);
+        heading.setCenter(title);
+        BorderPane.setAlignment(title,Pos.CENTER_LEFT);
 
         text.setWrapText(true);
         text.setMaxWidth(Double.MAX_VALUE);
 
-        tryIt=Ui.button("Show control",this::showControl);
-        skipTutorial=Ui.button("Skip tutorial",() -> finish(false));
-        BorderPane contextual=new BorderPane();
-        contextual.setLeft(tryIt);
-        contextual.setRight(skipTutorial);
-
-        back=Ui.button("Back",() -> go(step-1));
-        skipStep=Ui.button("Skip step",this::advance);
         next=Ui.button("Next",this::advance);
-        HBox navigation=new HBox(6,back,skipStep,next);
+        HBox navigation=new HBox(next);
         navigation.setAlignment(Pos.CENTER_RIGHT);
 
-        Button close=Ui.iconButton("Close tutorial","close",ColorRole.TEXT,() -> finish(false));
+        close=Ui.iconButton("End tutorial","close",ColorRole.TEXT,() -> finish(false));
+        close.setFocusTraversable(true);
         HBox meta=new HBox(8,progress,close);
         meta.setAlignment(Pos.CENTER_RIGHT);
         heading.setRight(meta);
         card.setAccessibleText(guide.title+" tutorial");
         card.setPadding(new Insets(10,12,12,12));
         card.getStyleClass().add("fish-tutorial-guide");
-        card.getChildren().setAll(heading,text,contextual,navigation);
+        card.getChildren().setAll(heading,text,navigation);
         card.setManaged(false);
         card.setViewOrder(-101);
         card.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
@@ -149,10 +148,7 @@ public final class TutorialDialog {
     }
     public int currentStep() { return step; }
     public Guide guide() { return guide; }
-    public Button tryItButton() { return tryIt; }
-    public Button skipTutorialButton() { return skipTutorial; }
-    public Button skipStepButton() { return skipStep; }
-    public Button backButton() { return back; }
+    public Button closeButton() { return close; }
     public Button nextButton() { return next; }
     public Window targetWindow() { return targetWindow; }
     public Node currentAnchor() { return anchor; }
@@ -175,6 +171,7 @@ public final class TutorialDialog {
     }
 
     public void go(int value) {
+        if (ended) return;
         step=Math.max(0,Math.min(steps.size()-1,value));
         refreshTarget();
     }
@@ -186,20 +183,9 @@ public final class TutorialDialog {
 
     public void action(String event) {
         if (!ended) {
-            if (steps.get(step).event().equals(event)) advance();
+            if (step<steps.size()-1 && steps.get(step).event().equals(event)) advance();
             else refreshTarget();
         }
-    }
-
-    private void showControl() {
-        Step current=steps.get(step);
-        switch (current.surface()) {
-            case "Appearance","Profiles","Keyboard Shortcuts","General","Shortcuts" -> workspace.preferences(current.surface());
-            case "settings" -> workspace.showTutorialSettings();
-            case "Help","Panes","View","Session" -> workspace.showTutorialMenu(current.surface());
-            default -> { if (anchor!=null) anchor.requestFocus(); }
-        }
-        refreshTarget();
     }
 
     private static Step s(String title,String text,String surface,String control,String event) {
@@ -209,49 +195,47 @@ public final class TutorialDialog {
     private static List<Step> steps(Guide guide) {
         return switch (guide) {
             case GETTING_STARTED -> List.of(
-                    s("Choose a profile","Pick a workstation profile in the top-bar selector beside +. Configure host or password profiles anytime in Edit > Settings > Profiles.","add-profile","","add-profile-selected"),
+                    s("Choose a profile","Pick a workstation profile in the top-bar selector beside +. Create or edit profiles in Edit > Settings > Profiles.","add-profile","","add-profile-selected"),
                     s("Open a session pane","Click + to connect the selected profile in a new pane (reusing an unused starter pane first).","add","","Add pane"),
-                    s("Close a pane","Click X on a pane header to close that pane while keeping the last pane open offline.","close","","Close pane"),
+                    s("Close a pane","Click the X in the pane's top-right corner. Closing the last connected pane keeps it open offline.","close","","Close pane"),
                     s("Customize Fish","Open Edit > Settings to adjust themes, terminal colors, fonts, profiles, and shortcuts.","settings","","settings-Appearance"),
                     s("More guides","Open Help > Tutorials anytime for focused guides on profiles, shortcuts, pane layouts, and .lnk launchers.","Help","Tutorials",""));
             case APPEARANCE -> List.of(
                     s("Open Appearance","Open Edit > Settings and select Appearance on the left.","Appearance","theme","settings-Appearance"),
-                    s("Application theme","Pick an Application theme—dark and light themes apply immediately across every window.","Appearance","theme","appearance-theme"),
-                    s("Palette or primary color","Select a Terminal profile, then choose a Text palette. Choose Custom color to pick your own.","Appearance","palette","appearance-palette"),
-                    s("Terminal font","Choose a monospaced font family or browse to a local .ttf/.otf file and click Check font.","Appearance","font","appearance-font"),
-                    s("Pane header","Toggle Show header and choose which details appear above each pane.","Appearance","header","appearance-header"),
-                    s("Pane footer","Toggle Show footer to choose status, screen size, cursor row:col, and insert indicators.","Appearance","footer","appearance-footer"),
+                    s("App theme","Keep System to follow Windows, or choose a theme for every Fish window.","Appearance","theme","appearance-theme"),
+                    s("Terminal text colors","Choose a profile under Apply colors to profile, then select Terminal text colors. Choose Custom color to pick your own.","Appearance","palette","appearance-palette"),
+                    s("Terminal font","Choose a Fixed-width font or browse to a local .ttf/.otf file and click Check font.","Appearance","font","appearance-font"),
+                    s("Pane header","Toggle Show pane header and choose which details appear above each pane.","Appearance","header","appearance-header"),
+                    s("Pane footer","Toggle Show pane footer and choose which details appear below each pane.","Appearance","footer","appearance-footer"),
                     s("Auto-save status","Valid changes apply right away and persist automatically when the footer shows Saved.","Appearance","apply","settings-applied"));
-            case PASSWORD_PROFILE -> List.of(
+            case NEW_PROFILE -> List.of(
                     s("Open Profiles","Open Edit > Settings > Profiles to create or edit workstation profiles.","Profiles","list","settings-Profiles"),
-                    s("Choose a profile","Click New to create a profile, or select an existing one and click Next. Profile changes save automatically.","Profiles","new","profile-new"),
-                    s("Password sign-in","Set Sign in with to Password / manual to reveal username and password fields.","Profiles","authentication","profile-password-mode"),
-                    s("Host & name","Enter your IBM i hostname or IP address and a clear profile name.","Profiles","host","profile-address"),
-                    s("Username","Enter your IBM i user profile (or pick an existing saved login).","Profiles","username","profile-username"),
-                    s("Sign-in options","Choose whether Fish signs in automatically and stores your password in Windows Credential Manager.","Profiles","remember","profile-login-options"),
-                    s("Device (optional)","Enter a device name if your workstation requires one. Otherwise, click Next.","Profiles","device","profile-device"),
-                    s("Save a password","To store a password, enter it and choose Save login changes. Otherwise you're done. Pick the profile beside + when you're ready to connect.","Profiles","password",""));
+                    s("Create a profile","Click New. Profile changes save automatically.","Profiles","new","profile-new"),
+                    s("Name your profile and enter the host","Enter an IBM i hostname or IP address and a name you will recognize.","Profiles","host","profile-address"),
+                    s("Choose how to sign in","Choose the sign-in method your workplace uses, then enter any details it requires. Click Next when ready.","Profiles","authentication",""),
+                    s("Set a device name (optional)","Enter a device name if your workstation requires one. Otherwise, click Next.","Profiles","device","profile-device"),
+                    s("Connect from the toolbar","Pick your new profile beside +. Click + to open a session when you're ready.","add-profile","",""));
             case KEYBOARD -> List.of(
                     s("Open Keyboard Shortcuts","Open Edit > Settings > Keyboard Shortcuts to customize app and 5250 host keys.","Keyboard Shortcuts","keyboard-search","settings-Keyboard Shortcuts"),
                     s("Filter actions","Type an action name or key in Find action to narrow the list.","Keyboard Shortcuts","keyboard-search","keyboard-search"),
-                    s("Select an action","Click a row in the table to edit all bindings for that action.","Keyboard Shortcuts","keyboard-table","keyboard-action"),
-                    s("Edit or record keys","Enter one chord per line (e.g. ctrl F5 or ENTER@numpad), or click Record and add.","Keyboard Shortcuts","keyboard-keys","keyboard-binding"),
+                    s("Select an action","Click a row in the table to change the shortcuts for that action.","Keyboard Shortcuts","keyboard-table","keyboard-action"),
+                    s("Edit or record keys","Enter one key combination per line (e.g. ctrl F5 or ENTER@numpad), or click Record and add.","Keyboard Shortcuts","keyboard-keys","keyboard-binding"),
                     s("Auto-save check","Conflict-free bindings apply automatically and confirm Saved in the footer.","Keyboard Shortcuts","apply","settings-applied"));
             case PANES -> List.of(
                     s("Add a pane","Pick a profile beside + and click + to open up to eight independent panes.","add","","Add pane"),
                     s("Resize side-by-side","Drag the divider left or right.","divider-horizontal","","divider-horizontal"),
-                    s("Split or arrange","Drag a pane header toward a window or pane edge—or use Panes > Arrange pane—to split cleanly.","Panes","Arrange pane...","panes-arranged"),
+                    s("Move a pane to an edge","Drag a pane header toward a window or pane edge. Drop it when the preview shows the arrangement you want.","drag-pane","","panes-arranged"),
                     s("Resize stacked rows","Drag the horizontal divider vertically to adjust stacked pane heights.","divider-vertical","","divider-vertical"),
-                    s("Swap or undo","Drop onto another pane's center (or use Panes > Swap panes) to swap; Undo restores the prior layout.","Panes","Swap panes...","panes-swapped"),
+                    s("Swap two panes","Drag a pane by its header and drop it in the center of another pane to swap them.","drag-pane","","panes-swapped"),
                     s("Startup behavior","In Edit > Settings > General, choose whether restored panes reconnect automatically on launch.","General","startup","startup-changed"),
                     s("Fit & navigate","Use View > Fit host screen to scale text to the pane, and Ctrl+Tab to cycle panes.","View","Fit host screen","Fit host screen"),
-                    s("Create a desktop shortcut","In Settings > Shortcuts, name your shortcut and choose Export current window to reopen these panes.","Shortcuts","shortcut-create","shortcut-created"));
+                    s("Create a desktop shortcut","In Settings > Desktop Shortcuts, name your shortcut and click Create desktop shortcut to reopen these panes.","Shortcuts","shortcut-create","shortcut-created"));
             case DESKTOP_SHORTCUTS -> List.of(
-                    s("Pick a profile (optional)","For a single-profile launcher, select that profile beside +; for your current layout, click Skip step.","add-profile","","add-profile-selected"),
-                    s("Set up panes","Click + to open a pane, or skip this step if your panes are ready.","add","","Add pane"),
+                    s("Pick a profile (optional)","For a single-profile launcher, select that profile beside +. To use your current layout, click Next.","add-profile","","add-profile-selected"),
+                    s("Set up panes","Click + to open a pane, or click Next if your panes are ready.","add","","Add pane"),
                     s("Open Settings","Open Edit > Settings, then select Shortcuts.","Shortcuts","shortcut-name","settings-Shortcuts"),
                     s("Name your shortcut","Enter a name you will recognize on your Desktop, such as Morning work.","Shortcuts","shortcut-name","shortcut-named"),
-                    s("Create your shortcut","To open these panes at Windows sign-in, select the checkbox. Then choose Export current window.","Shortcuts","shortcut-create","shortcut-created"),
+                    s("Create your shortcut","To open these panes at Windows sign-in, select the checkbox. Then click Create desktop shortcut.","Shortcuts","shortcut-create","shortcut-created"),
                     s("Open from your Desktop","Double-click the shortcut on your Desktop to open these panes in a new Fish window.","Shortcuts","shortcut-status",""));
         };
     }
@@ -262,7 +246,8 @@ public final class TutorialDialog {
             case "connect" -> workspace.active().tutorialConnectionTarget();
             case "add" -> workspace.chrome().openTutorialMenuRow("Add pane",workspace.tutorialAddTarget());
             case "add-profile" -> workspace.tutorialProfileTarget();
-            case "close" -> workspace.chrome().openTutorialMenuRow("Close pane",workspace.active().tutorialCloseTarget());
+            case "close" -> workspace.active().tutorialCloseTarget();
+            case "drag-pane" -> workspace.active().tutorialDragTarget();
             case "settings" -> workspace.tutorialSettingsTarget();
             case "divider-horizontal","divider-vertical" -> {
                 Node divider=workspace.tutorialDivider(current.surface().equals("divider-horizontal"));
@@ -287,33 +272,28 @@ public final class TutorialDialog {
             Node target=target(current);
             String message=current.text();
             if (target instanceof ListCell<?> cell && current.surface().equals(cell.getItem()))
-                message="Select "+current.surface()+" in the Settings sidebar.";
+                message="Select "+Preferences.categoryLabel(current.surface())+" in the Settings sidebar.";
             if (guide==Guide.APPEARANCE && current.control().equals("palette") && workspace.tutorialPreferences()!=null
                     && workspace.tutorialPreferences().category().equals("Appearance") && workspace.tutorialPreferences().customPalette()) {
-                message+=" Custom theme owns terminal colors—pick a built-in theme to change profile palettes, or skip.";
+                message+=" The custom theme sets terminal colors. Pick a built-in theme to change profile colors, or click Next.";
                 target=workspace.tutorialPreferences().tutorialTarget("theme");
             }
             if (current.surface().startsWith("divider-") && workspace.tutorialDivider(current.surface().equals("divider-horizontal"))==null)
-                message+=" Click + first to add a second pane and create a divider, or skip.";
+                message+=" Click + to add a second pane, or click Next.";
             if (current.surface().equals("add") && workspace.sessionPanes().size()==8)
-                message+=" All eight pane slots are full—close one first or skip.";
+                message+=" All eight pane slots are full. Close one first, or click Next.";
             if (current.surface().equals("close") && workspace.sessionPanes().size()==1 && !workspace.active().busy())
-                message="Only one offline pane is open, so X is hidden until another pane or connection is active. Click Next or Skip step.";
+                message="The X is hidden when only one offline pane is open. Click Next.";
 
-            // If this step leads back to the workspace, don't strand the
-            // instructions behind Settings or the pane-placement form.
+            // If this step leads back to the workspace, don't strand the instructions behind Settings.
             for (Window w:Window.getWindows()) {
                 if (!(w instanceof Stage s) || !s.isFocused() || !related(s)
                         || target!=null && target.getScene()==s.getScene()) continue;
                 if (s==workspace.stage()) {
                     if (target!=null && target.getScene()!=null && target.getScene().getWindow() instanceof Stage) {
                         target=workspace.tutorialSettingsTarget();
-                        message="Open Edit > Settings, then select "+current.surface()+".";
+                        message="Open Edit > Settings, then select "+Preferences.categoryLabel(current.surface())+".";
                     }
-                } else if (current.surface().equals("Panes") && current.control().equals(s.getTitle()+"...")) {
-                    target=s.getScene().lookup(".combo-box");
-                    message=s.getTitle().equals("Swap panes") ? "Choose the other pane, then select Swap."
-                            : "Choose the target area, pane and placement, then select Arrange.";
                 } else {
                     target=s.getScene().lookup(".fish-window-close");
                     message="Return to the workspace to continue. "+current.text();
@@ -327,8 +307,7 @@ public final class TutorialDialog {
             title.setText(current.title());
             progress.setText((step+1)+" of "+steps.size());
             if (!text.getText().equals(message)) text.setText(message);
-            back.setDisable(step==0);
-            next.setText(step==steps.size()-1 ? "Done" : "Next");
+            next.setText(step==steps.size()-1 ? "Finish" : "Next");
 
             bindAnchorObserver(target);
             anchor=target;
@@ -433,24 +412,26 @@ public final class TutorialDialog {
     private void syncHighlightAndPosition() {
         if (ended) return;
         Scene targetScene=anchor==null ? null : anchor.getScene();
-        if (anchor!=null && targetScene!=null && highlightLayer.getParent() instanceof Pane rootPane) {
+        if (anchor!=null && targetScene!=null && highlightLayer.getScene()==targetScene
+                && highlightLayer.getParent() instanceof Pane rootPane) {
             double rw=Math.max(1.0,rootPane.getWidth()),rh=Math.max(1.0,rootPane.getHeight());
             highlightLayer.resizeRelocate(0,0,rw,rh);
-            Bounds sceneBounds=anchor.localToScene(anchor.getLayoutBounds());
-            if (anchor.isVisible() && sceneBounds!=null && sceneBounds.getWidth()>0 && sceneBounds.getHeight()>0) {
+            Bounds bounds=highlightLayer.sceneToLocal(anchor.localToScene(anchor.getLayoutBounds()));
+            if (anchor.isVisible() && bounds!=null && bounds.getWidth()>0 && bounds.getHeight()>0) {
                 Color focus=Ui.fxColor(ColorRole.FOCUS);
                 highlightRect.setStroke(focus);
                 highlightRect.setFill(focus.deriveColor(0,1.0,1.0,0.09));
-                double pad=2.0;
-                double x0=Math.max(1.5,sceneBounds.getMinX()-pad);
-                double y0=Math.max(1.5,sceneBounds.getMinY()-pad);
-                double x1=Math.min(Math.max(x0+2.0,rw-1.5),sceneBounds.getMaxX()+pad);
-                double y1=Math.min(Math.max(y0+2.0,rh-1.5),sceneBounds.getMaxY()+pad);
+                boolean closeTarget=steps.get(step).surface().equals("close");
+                double pad=closeTarget ? -2.0 : 2.0;
+                double x0=Math.max(1.5,bounds.getMinX()-pad);
+                double y0=Math.max(1.5,bounds.getMinY()-pad);
+                double x1=Math.min(rw-1.5,bounds.getMaxX()+pad);
+                double y1=Math.min(rh-1.5,bounds.getMaxY()+pad);
                 highlightRect.setX(x0);
                 highlightRect.setY(y0);
                 highlightRect.setWidth(Math.max(2.0,x1-x0));
                 highlightRect.setHeight(Math.max(2.0,y1-y0));
-                highlightRect.setVisible(true);
+                highlightRect.setVisible(x1>x0 && y1>y0);
             } else {
                 highlightRect.setVisible(false);
             }
@@ -507,6 +488,13 @@ public final class TutorialDialog {
             double height=Math.ceil(card.prefHeight(width));
             Rectangle2D area=new Rectangle2D(origin.getX(),origin.getY(),cardRoot.getWidth(),cardRoot.getHeight());
             Point2D pt=place(area,avoid,width,height);
+            if (pt==null && avoid.size()==1 && steps.get(step).surface().equals("divider-horizontal")) {
+                // In a narrow window the vertical divider can bisect all usable space.
+                // Keep its top reachable without moving the card into a mouse-only popup.
+                Rectangle2D divider=avoid.getFirst();
+                pt=place(area,List.of(new Rectangle2D(divider.getMinX(),divider.getMinY(),
+                        divider.getWidth(),Math.min(48,divider.getHeight()))),width,height);
+            }
             if (pt==null && live && host.isFocused()) {
                 List<Screen> screens=Screen.getScreensForRectangle(avoid.getFirst());
                 if (!screens.isEmpty()) pt=place(screens.getFirst().getVisualBounds(),avoid,width,height);
@@ -533,7 +521,7 @@ public final class TutorialDialog {
             card.resizeRelocate(pt==null ? 4 : pt.getX()-origin.getX(),
                     pt==null ? 4 : pt.getY()-origin.getY(),width,height);
             // This unmanaged overlay is its own layout root. Lay out its
-            // buttons now, including immediately after Back changes the copy.
+            // buttons now, including immediately after the step changes.
             card.layout();
         } finally { positioning=false; }
     }

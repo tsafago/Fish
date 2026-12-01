@@ -4,6 +4,7 @@ package fish.model;
 public enum AppTheme {
     Charcoal(0x101213,0x171a1c,0x202629,0x2c363b,0xdde3e5,0xb1c1c9,0x38464d,0x87bbc8,0xffa3a3,0x304a55,true),
     Graphite(0x1c1d20,0x24262a,0x2d3035,0x3b3f46,0xe8e8eb,0xbbc0ce,0x50545e,0xb9b4ed,0xffaaaa,0x49445f,true),
+    System(Charcoal),
     Midnight(0x0d1520,0x131f2d,0x1b2a3b,0x293d53,0xe0eaf3,0xacc4d6,0x354e64,0x88c9eb,0xffaaaa,0x274b64,true),
     Paper(0xf2f0ea,0xfaf9f5,0xffffff,0xe2e8eb,0x202d35,0x4f5f69,0xb3bec4,0x005b83,0xa51e32,0xc9dfe9,false),
     Light(0xf5f6f8,0xffffff,0xffffff,0xe5e9f0,0x1f2937,0x526173,0x8996a7,0x005ac6,0xb02032,0xc9ddf9,false),
@@ -16,10 +17,19 @@ public enum AppTheme {
     Afterglow(0x211423,0x2d1c30,0x3c2640,0x503047,0xfae2d9,0xcab1cd,0x69445d,0xffb58f,0xff9fa9,0x5d3d57,true),
     Eye_Saver(0x25231e,0x2e2b24,0x37332a,0x464035,0xd8cfb9,0xc5bb9f,0x655b49,0xc5bb91,0xe3ac91,0x4b4537,true);
 
-    @Override public String toString() { return name().replace('_',' '); }
+    @Override public String toString() { return this==Charcoal ? "Dark" : name().replace('_',' '); }
 
     public final int background,panel,field,hover,text,muted,line,focus,error,selection;
     public final boolean dark;
+    AppTheme(AppTheme fallback) {
+        this(fallback.background,fallback.panel,fallback.field,fallback.hover,fallback.text,fallback.muted,
+                fallback.line,fallback.focus,fallback.error,fallback.selection,fallback.dark);
+    }
+
+    public AppTheme resolve(boolean systemDark) {
+        return this==System ? systemDark ? Charcoal : Light : this;
+    }
+
     AppTheme(int background,int panel,int field,int hover,int text,int muted,int line,int focus,int error,int selection,boolean dark) {
         this.background=background; this.panel=panel; this.field=field; this.hover=hover; this.text=text;
         this.muted=muted; this.line=line; this.focus=focus; this.error=error; this.selection=selection; this.dark=dark;

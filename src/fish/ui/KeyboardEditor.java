@@ -48,7 +48,7 @@ public final class KeyboardEditor extends BorderPane {
             rowItems.add(new ActionBindingRow(scope,action,summary(text(action))));
         }
 
-        TableColumn<ActionBindingRow,String> cScope=new TableColumn<>("Scope");
+        TableColumn<ActionBindingRow,String> cScope=new TableColumn<>("Works in");
         cScope.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().scope));
         cScope.setPrefWidth(75);
 
@@ -56,7 +56,7 @@ public final class KeyboardEditor extends BorderPane {
         cAction.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().action));
         cAction.setPrefWidth(220);
 
-        TableColumn<ActionBindingRow,String> cKeys=new TableColumn<>("Effective keys");
+        TableColumn<ActionBindingRow,String> cKeys=new TableColumn<>("Current shortcuts");
         cKeys.setCellValueFactory(d -> d.getValue().effective);
         cKeys.setPrefWidth(280);
 
@@ -114,7 +114,7 @@ public final class KeyboardEditor extends BorderPane {
             if (selected()!=null) workspace.tutorialAction("keyboard-action");
         });
 
-        Label keysLbl=new Label("Bindings (one chord per line; your list replaces the defaults)");
+        Label keysLbl=new Label("Key combinations (one per line)");
         keysLbl.setLabelFor(keys);
 
         record=Ui.button("Record and add...",() -> {
@@ -137,15 +137,15 @@ public final class KeyboardEditor extends BorderPane {
                 keys.setText(String.join("\n",lines));
             }
         });
-        Button unbind=Ui.button("Unbind action",() -> { if (selected()!=null) keys.setText(""); });
-        Button restore=Ui.button("Restore default",() -> {
+        Button unbind=Ui.button("Clear all keys",() -> { if (selected()!=null) keys.setText(""); });
+        Button restore=Ui.button("Restore default keys",() -> {
             if (selected()==null) return;
             values.remove(selected());
             load();
             refreshRows();
             onDraftChanged.run();
         });
-        Button migrated=Ui.button("Migrated definitions...",() ->
+        Button migrated=Ui.button("Previous shortcuts...",() ->
                 Ui.message(getScene()==null ? workspace.stage() : getScene().getWindow(),
                         KeyboardMigration.report(workspace.keyboardRecovery()),"Keyboard migration"));
 
@@ -155,7 +155,8 @@ public final class KeyboardEditor extends BorderPane {
         Label examples=new Label(KeyboardReference.EXAMPLES+"\n"+KeyboardReference.ALTERNATIVES);
         examples.setWrapText(true);
         Ui.role(examples,"muted");
-        Label note=new Label("Custom keys replace defaults; duplicate custom owners conflict.");
+        Label note=new Label("Your shortcuts replace the defaults for this action. Each custom shortcut can only run one action.");
+        note.setWrapText(true);
         status.setAccessibleText("Keyboard validation and default replacements");
 
         VBox editor=new VBox(6,keysLbl,keys,primary,secondary,examples,note,status);

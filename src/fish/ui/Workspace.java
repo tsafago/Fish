@@ -659,7 +659,6 @@ public final class Workspace {
     Node tutorialAddTarget() { return addPane; }
     Node tutorialProfileTarget() { return addProfileSelector; }
     Node tutorialSettingsTarget() { return tutorialMenuTarget("Edit","Settings..."); }
-    void showTutorialSettings() { showTutorialMenu("Edit"); }
     public Node tutorialDivider(boolean horizontal) { return dividerTarget(tree,horizontal); }
     private Node dividerTarget(Node node,boolean horizontal) {
         if (!(node instanceof WorkspaceSplit split)) return null;
@@ -668,7 +667,6 @@ public final class Workspace {
         return left!=null ? left : dividerTarget(split.secondChild(),horizontal);
     }
     Node tutorialMenuTarget(String menu,String action) { return chrome.tutorialMenuTarget(menu,action); }
-    void showTutorialMenu(String menu) { chrome.showTutorialMenu(menu); }
 
     public void selectProfile(SessionPane pane,Profile profile) {
         if (KioskMode.isEnabled()) return;
@@ -715,7 +713,7 @@ public final class Workspace {
         if (font) resolveFont();
         if (!previous.flatThemes().equals(value.flatThemes()) || !previous.custom().equals(value.custom())
                 || !Objects.equals(Ui.customTheme() ? Ui.colorTheme() : null,value.custom().orElse(null)))
-            Ui.applyTheme(Ui.theme(),appearance.custom().orElse(null));
+            Ui.applyTheme(Ui.selectedTheme(),appearance.custom().orElse(null));
         else updateWindowOutline();
         panes.values().forEach(p -> { if (font) p.view().fontChanged(); p.updateHeader(); });
         constrainWindow();
@@ -1099,7 +1097,7 @@ public final class Workspace {
 
     public StateStore.State state() {
         stateBuildCount++;
-        return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.theme(),lastProfile,
+        return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
                 List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors);
     }
@@ -1535,70 +1533,6 @@ public final class Workspace {
         return -1;
     }
 
-    private void dockingDialog() {
-        if (panes.size()==1) return;
-        SessionPane source=active;
-        List<SessionPane> targets=sessionPanes().stream().filter(p -> p!=source).toList();
-        ComboBox<String> target=new ComboBox<>(FXCollections.observableArrayList(
-                targets.stream().map(p -> paneName(p.id())+" - "+p.profile().name()).toList()));
-        target.getSelectionModel().selectFirst();
-        target.setMaxWidth(Double.MAX_VALUE);
-        HBox form=new HBox(12,new Label("Target pane"),target);
-        form.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(target,Priority.ALWAYS);
-        if (Ui.form(stage,"Swap panes",form,"Swap"))
-            dock(source.id(),targets.get(target.getSelectionModel().getSelectedIndex()).id(),Layout.Dock.CENTER);
-    }
-
-    private void arrangementDialog() {
-        if (panes.size()<2) return;
-        SessionPane source=active;
-        List<SessionPane> others=sessionPanes().stream().filter(p -> p!=source).toList();
-        ComboBox<String> target=new ComboBox<>(FXCollections.observableArrayList(
-                others.stream().map(p -> paneName(p.id())+" - "+p.profile().name()).toList()));
-        target.getSelectionModel().selectFirst();
-        ComboBox<Layout.Dock> direction=new ComboBox<>(FXCollections.observableArrayList(Layout.Dock.values()));
-        direction.setValue(Layout.Dock.RIGHT);
-        ComboBox<String> scope=new ComboBox<>(FXCollections.observableArrayList("Pane / quadrant"));
-        if (panes.size()<=4) scope.getItems().add("Whole window");
-        scope.getSelectionModel().selectFirst();
-        for (ComboBox<?> cb:List.of(target,direction,scope)) cb.setMaxWidth(Double.MAX_VALUE);
-
-        Label hint=new Label("Centers swap. Edges keep simple balanced layouts.");
-        Ui.role(hint,"muted");
-        GridPane form=new GridPane();
-        form.setHgap(10); form.setVgap(10);
-        ColumnConstraints c0=new ColumnConstraints(100);
-        ColumnConstraints c1=new ColumnConstraints(); c1.setHgrow(Priority.ALWAYS);
-        form.getColumnConstraints().addAll(c0,c1);
-        form.add(new Label("Target area"),0,0); form.add(scope,1,0);
-        form.add(new Label("Beside pane"),0,1); form.add(target,1,1);
-        form.add(new Label("Placement"),0,2); form.add(direction,1,2);
-        form.add(hint,0,3,2,1);
-
-        Runnable preview=() -> {
-            Layout.Scope area=scope.getSelectionModel().getSelectedIndex()==0 ? Layout.Scope.PANE : Layout.Scope.WINDOW;
-            boolean valid=previewDock(source.id(),others.get(target.getSelectionModel().getSelectedIndex()).id(),direction.getValue(),area);
-            hint.setText(valid ? "Highlighted result; Arrange confirms." : "No simple placement here, or not enough room. No panes will move.");
-        };
-        target.setOnAction(e -> preview.run());
-        direction.setOnAction(e -> preview.run());
-        scope.setOnAction(e -> {
-            target.setDisable(scope.getSelectionModel().getSelectedIndex()!=0);
-            if (scope.getSelectionModel().getSelectedIndex()==1 && direction.getValue()==Layout.Dock.CENTER)
-                direction.setValue(Layout.Dock.BOTTOM);
-            preview.run();
-        });
-        preview.run();
-        boolean accepted=Ui.form(stage,"Arrange pane",form,"Arrange");
-        Layout.Dock edge=direction.getValue();
-        Layout.Scope area=scope.getSelectionModel().getSelectedIndex()==0 ? Layout.Scope.PANE : Layout.Scope.WINDOW;
-        boolean valid=planDock(source.id(),others.get(target.getSelectionModel().getSelectedIndex()).id(),edge,area)!=null;
-        clearPreviews();
-        if (accepted && valid) dock(source.id(),others.get(target.getSelectionModel().getSelectedIndex()).id(),edge,area);
-        else if (accepted) source.problem("No simple placement here, or not enough room. No panes moved.");
-    }
-
     public void profiles() {
         if (KioskMode.isEnabled()) return;
         new ProfilesDialog(this,active==null ? profileList().getFirst() : active.profile()).setVisible(true);
@@ -1880,10 +1814,6 @@ public final class Workspace {
         Menu layoutMenu=menu(bar,"Panes");
         this.panesMenu=layoutMenu;
         action(layoutMenu,"Add pane",() -> split(true));
-        action(layoutMenu,"Swap panes...",this::dockingDialog);
-        action(layoutMenu,"Arrange pane...",this::arrangementDialog);
-        action(layoutMenu,"Undo pane arrangement",this::undoArrangement);
-        action(layoutMenu,"Detach pane",() -> application.detach(active,null));
         action(layoutMenu,"Close pane",this::closePane);
         layoutMenu.getItems().add(new SeparatorMenuItem());
         action(layoutMenu,"Next pane",() -> cycle(1));
@@ -1927,12 +1857,8 @@ public final class Workspace {
         this.helpMenu=help;
         Menu tutorials=new Menu("Tutorials");
         help.getItems().add(tutorials);
-        String[] tutorialActions={"Getting started tutorial","Tutorial: Appearance","Tutorial: Non-Kerberos profile","Tutorial: Keyboard shortcuts",
-                "Tutorial: Pane tips","Tutorial: Desktop shortcuts"};
-        TutorialDialog.Guide[] guides=TutorialDialog.Guide.values();
-        for (int n=0;n<guides.length;n++) {
-            TutorialDialog.Guide guide=guides[n];
-            AppCommand cmd=action(null,tutorialActions[n],() -> openTutorial(guide,false));
+        for (TutorialDialog.Guide guide:TutorialDialog.Guide.values()) {
+            AppCommand cmd=action(null,guide.action,() -> openTutorial(guide,false));
             tutorials.getItems().add(cmd.createMenuItem(guide.title));
         }
         AppCommand guideCommand=action(null,"Full manual / Getting Started",() -> {
@@ -1981,7 +1907,6 @@ public final class Workspace {
     private AppCommand action(Menu menu,String text,Runnable command) {
         String aliases=switch (text) {
             case "Add pane" -> "add window new session split side by side";
-            case "Swap panes..." -> "move rearrange dock";
             case "Close pane" -> "disconnect remove pane reset offline";
             case "Profiles..." -> "settings workstation host device credentials";
             case "Appearance..." -> "settings theme palette color effects glow prism flux animated gradient";
@@ -1997,7 +1922,6 @@ public final class Workspace {
                     && !(menu!=null && (menu.getText().equals("Host") || menu.getText().equals("Inserts")) && !text.equals("Last pane notice...")))
                 return false;
             if (text.equals("Add pane")) return panes.size()<Layout.MAX_PANES;
-            if (text.equals("Detach pane")) return application!=null && hasMultiplePanes() && active!=null && !active.connecting();
             if (List.of("Profiles...","New window","Saved layouts / shortcuts...","Quit","Appearance...","Theme designer...","Fonts...","Pane information...","Window and focus...","Keyboard reference",
                     "Shortcuts...","Full manual / Getting Started",
                     "Getting started tutorial","Application settings...","Check for updates...","Last pane notice...",Shortcuts.SETTINGS).contains(text)
@@ -2009,10 +1933,8 @@ public final class Workspace {
             if (text.equals("Insert remembered password") && (!connectionProfile(active.profile()).rememberPassword()
                     || connectionProfile(active.profile()).username().isEmpty())) return false;
             if (text.equals("Copy selection / screen")) return active.screen()!=null;
-            if (List.of("Swap panes...","Next pane","Previous pane").contains(text)) return panes.size()>1;
+            if (List.of("Next pane","Previous pane").contains(text)) return panes.size()>1;
             if (text.equals("Restore profile layout")) return !active.profile().savedLayout().isEmpty();
-            if (text.equals("Arrange pane...") || text.equals("Swap panes...")) return panes.size()>1;
-            if (text.equals("Undo pane arrangement")) return !arrangementHistory.isEmpty();
             if (menu!=null && (menu.getText().equals("Host") || menu.getText().equals("Inserts")) || text.equals("RESET")
                     || text.startsWith("Insert ") || text.startsWith("Paste")) {
                 return active.connected() && (!active.screen().getOIA().isKeyBoardLocked()
@@ -2068,8 +1990,7 @@ public final class Workspace {
     public ContextMenu paneMenu(SessionPane pane) {
         activate(pane);
         ContextMenu menu=new ContextMenu();
-        for (String name:List.of("Connect / disconnect","Reconnect","Add pane",
-                "Arrange pane...","Swap panes...","Undo pane arrangement","Detach pane","Close pane","Profiles...")) {
+        for (String name:List.of("Connect / disconnect","Reconnect","Add pane","Close pane","Profiles...")) {
             menu.getItems().add(command(name).createMenuItem(name));
         }
         return menu;
@@ -2085,7 +2006,7 @@ public final class Workspace {
                 new SeparatorMenuItem(),
                 command("RESET").createMenuItem("Reset"));
         if (!KioskMode.isEnabled()) {
-            for (String act:List.of("Connect / disconnect","Add pane","Arrange pane...","Swap panes...","Detach pane","Close pane"))
+            for (String act:List.of("Connect / disconnect","Add pane","Close pane"))
                 menu.getItems().add(command(act).createMenuItem(act));
         }
         return menu;

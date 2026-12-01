@@ -3,6 +3,7 @@ package fish.ui;
 import fish.Main;
 import fish.demo.DemoHost;
 import fish.demo.DemoScreens;
+import fish.model.AppTheme;
 import fish.model.Profile;
 import fish.model.StateStore;
 import fish.net.TelnetCodec;
@@ -126,6 +127,11 @@ public final class StartupQueueNoticeSmoke {
                     throw new AssertionError("Diagnostic menu must be opt-in");
                 var panes=fx(() -> w.sessionPanes().stream().toList());
                 SessionPane first=panes.get(0),second=panes.get(1);
+                if (java.util.Arrays.asList(args).contains("--host-wait-only")) {
+                    systemTheme(w,store);
+                    hostWait(server,first,second);
+                    return;
+                }
                 if (java.util.Arrays.asList(args).contains("--typing-reset-only")) {
                     try (Socket a=connect(server,first,false); Socket b=connect(server,second,false)) {
                         operatorReset(w,store,first,second,a,b);
@@ -250,6 +256,57 @@ public final class StartupQueueNoticeSmoke {
         field(out,4,1,8,0x43,0x24);
         command(out,4,0x42,0,0);
         return gds(3,out.toByteArray());
+    }
+
+    private static boolean waitingOverlay(SessionPane pane) {
+        return pane.lookup("#host-wait").isVisible();
+    }
+
+    private static void systemTheme(Workspace w,StateStore store) throws Exception {
+        var empty=store.load();
+        if (empty.appTheme()!=AppTheme.System) throw new AssertionError("New workspaces did not default to System");
+        fxRun(() -> w.applyTheme(AppTheme.Light));
+        if (fx(() -> Ui.theme()!=AppTheme.Light || w.state().appTheme()!=AppTheme.Light))
+            throw new AssertionError("Explicit theme did not override the system");
+        fxRun(() -> w.applyTheme(AppTheme.System));
+        if (fx(() -> w.state().appTheme()!=AppTheme.System
+                || Ui.theme()!=AppTheme.System.resolve(javafx.application.Platform.getPreferences().getColorScheme()
+                        ==javafx.application.ColorScheme.DARK)))
+            throw new AssertionError("System theme was persisted as its resolved palette or did not match the device");
+    }
+
+    private static boolean reconnectShown(SessionPane pane) {
+        return children((HostWaitOverlay)pane.lookup("#host-wait")).stream().anyMatch(n -> n instanceof javafx.scene.control.Button b
+                && "Reconnect".equals(b.getText()) && b.isVisible());
+    }
+
+    private static void hostWait(ServerSocket server,SessionPane first,SessionPane second) throws Exception {
+        try (Socket ready=connect(server,first,false); Socket slow=connect(server,second,false)) {
+            numericReady(ready,first);
+            await(() -> waitingOverlay(second),3,"Silent first host screen did not show loading dots");
+            if (fx(() -> waitingOverlay(first) || reconnectShown(second)))
+                throw new AssertionError("Immediate reply or grace period exposed the wrong status");
+            if (fx(() -> first.type('X') || !first.recoverableInputError()))
+                throw new AssertionError("Expected distinct local numeric error");
+            expectNumericError(ready);
+            await(() -> reconnectShown(second),12,"Silent pane did not offer manual Reconnect");
+            if (fx(() -> waitingOverlay(first))) throw new AssertionError("Local operator error started the host wait timer");
+            noEnter(slow);
+            numericReady(slow,second);
+            await(() -> !waitingOverlay(second) && !reconnectShown(second),"Late host reply did not clear loading");
+        }
+        try (Socket peer=connect(server,second,true)) {
+            numericReady(peer,second);
+            if (!fx(() -> second.send(KeyMnemonic.ENTER))) throw new AssertionError("Host AID refused");
+            expectEnter(peer);
+            await(() -> waitingOverlay(second),3,"Real host-busy AID did not show the overlay");
+            try (Socket fresh=connect(server,second,true)) {
+                numericReady(fresh,second);
+                await(() -> !waitingOverlay(second),"Reconnect left an old overlay visible");
+                if (fx(() -> reconnectShown(second))) throw new AssertionError("Old timeout survived reconnect");
+            }
+        }
+        System.out.println("Host wait passed: initial grace, independent panes, late host response, real AID, local error and reconnect.");
     }
 
     private static void numericReady(Socket peer,SessionPane pane) throws Exception {

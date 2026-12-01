@@ -11,6 +11,14 @@
 
     private boolean noticeReadOpen, noticeInvited;
     private boolean noticeParsed, noticeDisplayChanged, noticeReadInRecord;
+    private boolean hostDisplayInRecord, initialHostScreenReceived;
+
+    public boolean awaitingHostScreenOrInput() {
+        ScreenOIA oia = screen52.getOIA();
+        return !initialHostScreenReceived || (oia.isKeyBoardLocked()
+                && oia.getInputInhibited() == ScreenOIA.INPUTINHIBITED_SYSTEM_WAIT
+                && !screen52.isStatusErrorCode());
+    }
 
     public void discardStartupNoticeInput() {
         noticeReadOpen = noticeInvited = false;
@@ -29,7 +37,7 @@
         if (!javafx.application.Platform.isFxApplicationThread())
             throw new IllegalStateException("Core records must be processed on the JavaFX Application Thread.");
         bk.initialize(record);
-        noticeParsed = noticeDisplayChanged = noticeReadInRecord = false;
+        noticeParsed = noticeDisplayChanged = noticeReadInRecord = hostDisplayInRecord = false;
         screen52.setCursorActive(false);
         switch (bk.getOpCode()) {
             case 0: break;
@@ -83,10 +91,13 @@
         int opcode = bk.getOpCode();
         boolean invited = opcode == 1 || opcode == 3;
         boolean complete = bk.streamSize == record.length && bk.getCurrentPos() == bk.streamSize;
+        if (complete && noticeParsed && (hostDisplayInRecord || screen52.isStatusErrorCode()))
+            initialHostScreenReceived = true;
         if (complete && noticeParsed && (invited || opcode == 2)) {
             // A fresh read commits the current buffer, regardless of how the host built it.
             if (noticeDisplayChanged || noticeReadInRecord) noticeReadOpen = noticeReadInRecord;
             if (invited) noticeInvited = true;
+            if (noticeReadOpen && noticeInvited) initialHostScreenReceived = true;
         } else if (!(complete && bk.dataStart == bk.streamSize && (opcode == 11 || opcode == 12))) {
             discardStartupNoticeInput();
         }

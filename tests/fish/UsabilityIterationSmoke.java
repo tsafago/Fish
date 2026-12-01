@@ -274,7 +274,7 @@ public final class UsabilityIterationSmoke {
         edt(() -> {
             w.executeCommand("Tutorial: Desktop shortcuts");
             TutorialDialog guide=(TutorialDialog)field(w,"tutorial");
-            guide.skipStepButton().fire(); guide.skipStepButton().fire();
+            guide.nextButton().fire(); guide.nextButton().fire();
             w.preferences("Shortcuts");
             var manager=w.tutorialPreferences();
             ((TextField)manager.tutorialTarget("shortcut-name")).setText("Direct synthetic shortcut");
@@ -293,7 +293,7 @@ public final class UsabilityIterationSmoke {
                 w.setSize(520,360); layout(w); snapshot(w.stage(),"window-minimum-paper");
                 w.applyTheme(AppTheme.Charcoal); layout(w);
             }
-            guide.backButton().fire(); guide.skipTutorialButton().fire();
+            guide.nextButton().fire();
             manager.closeSettings(); return null;
         });
         await(() -> !f.app.saving(),"Shortcut state settles");

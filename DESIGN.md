@@ -57,7 +57,7 @@ The 5250 grid always has a solid background. Scrollbars sit outside the form gut
 
 ## Colors
 
-`AppTheme` supplies complete Charcoal, Graphite, Midnight, Paper, OLED,
+`AppTheme` supplies complete Dark (persisted as Charcoal), Graphite, Midnight, Paper, OLED,
 OLED Amber, High Contrast, High Contrast Light, Lagoon, Afterglow and Eye Saver token sets;
 `ColorRole` inventories every semantic UI, host, effect and logo RGB role.
 `ColorTheme` supplies complete named maps; `Ui` applies them to every owned UI route.
@@ -262,8 +262,9 @@ A guide card sits beside the highlighted production control, in the Fish window
 where the user is working. It follows open menu rows, compact submenus, list
 popups and Settings categories without moving focus. On a cramped window the
 card can sit beside its owner; it never uses global always-on-top.
-Next, Back and both skip controls remain available; opening/replaying a guide
-never connects, creates a profile or saves credentials.
+Next advances without performing the highlighted action and becomes Finish on the last
+step. The title-bar X ends the guide. Opening/replaying a guide never connects,
+creates a profile or saves credentials.
 Updates embeds the shared safe offline Markdown renderer, with explicit safe
 links and no automatic image/resource/code loading.
 
@@ -279,7 +280,7 @@ recipes also connect once, independently of the ordinary-startup preference.
 Disconnect/failure never retries itself. Offline panes retain a small accessible
 Reconnect control, not a connection wizard.
 
-Settings > Shortcuts exports the current window to the Windows Desktop and
+Settings > Desktop Shortcuts exports the current window to the Windows Desktop and
 manages its named shortcuts. Rename, replace, delete and Windows sign-in
 operate on the selected Fish shortcut; unrelated links must not be changed.
 Recipes retain stable IDs, bounded geometry and fit/zoom; screen contents and

@@ -66,7 +66,11 @@ public final class NetworkSession implements AutoCloseable {
     public void connect(String host, int port, Map<String, String> environment) {
         connect(host,port,environment,null);
     }
-    public synchronized void connect(String host,int port,Map<String,String> environment,byte[] ticket) {
+    public void connect(String host,int port,Map<String,String> environment,byte[] ticket) {
+        connect(host,port,environment,ticket,() -> {});
+    }
+
+    public synchronized void connect(String host,int port,Map<String,String> environment,byte[] ticket,Runnable transportReady) {
         if (reader != null || closed) throw new IllegalStateException("Session cannot be reused.");
         if (ticket!=null && (ticket.length==0 || ticket.length>fish.security.Kerberos.MAX_TOKEN))
             throw new IllegalArgumentException("Kerberos token must be 1-16384 bytes.");
@@ -76,6 +80,7 @@ public final class NetworkSession implements AutoCloseable {
             try {
                 socket.connect(new InetSocketAddress(host, port), 10000);
                 if (closed) return;
+                transportReady.run();
                 socket.setTcpNoDelay(true);
                 socket.setKeepAlive(true);
                 socket.setSoTimeout(20000);

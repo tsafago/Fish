@@ -35,7 +35,7 @@ public final class ConfigSchema {
         fields.put("width",field("integer",1360,"330..10000 logical pixels in stored state. Restored/programmatic windows clamp to actual titlebar/pane control minimums."));
         fields.put("height",field("integer",850,"260..10000 logical pixels in stored state; live pane and titlebar minimums also apply."));
         fields.put("windows",field("integer",0,"Additional independent windows; 0..20000. Total configuration remains at most 2 MB. Primary window uses layout/width/height/lastProfile."));
-        fields.put("appTheme",enumeration("Charcoal",Arrays.stream(AppTheme.values()).map(Enum::name).toList()));
+        fields.put("appTheme",enumeration("System",Arrays.stream(AppTheme.values()).map(Enum::name).toList()));
         fields.put("highlightActive",field("boolean",true,"true or false; independent active-pane tint."));
         fields.put("connectOnStartup",field("boolean",true,"Ordinary restored-window startup only. New/factory default on; existing off stays off. Explicit Add, New window, Restore profile layout and --layout connect their intended panes once asynchronously even when off. No automatic retries after failure/disconnect; incomplete login stays offline with Reconnect guidance. Kerberos still requires IBM i/domain setup."));
         fields.put("skipQueueNotice",field("boolean",true,"Experimental: press Enter once per connection for the specific English message-queue-in-use notice. Other program messages are not skipped."));
@@ -76,7 +76,7 @@ public final class ConfigSchema {
         profile.put("zoom",field("number",1,"Finite 0.5..3; existing fit/manual behavior retained."));
         profile.put("layout",field("layout-or-empty","","Empty or saved bounded layout; every profile ID must exist."));
         theme.put("name",field("text",null,"1..64 printable characters; names unique ignoring case."));
-        ColorTheme colors=ColorTheme.builtin(AppTheme.Charcoal);
+        ColorTheme colors=ColorTheme.builtin(AppTheme.System);
         for (ColorRole role:ColorRole.values())
             theme.put(role.name(),field("rgb",String.format("#%06X",colors.rgb(role)),"Exactly six RGB hex digits, optionally prefixed #. Complete theme required."));
         root.put("properties",fields); root.put("profilePrefix","profile.{uuid}."); root.put("profileFields",profile);
@@ -98,6 +98,7 @@ public final class ConfigSchema {
                 "zoom",field("number",1,"Required finite 0.5..3 relative to pane size; no terminal contents, credentials or authenticated state.")));
         root.put("savedLayoutLaunch","Fish.exe --layout UUID [--data-dir DIRECTORY]. Exactly one new ordinary window with rekeyed fresh sessions; never filenames, names, hosts or executable configuration. Missing/deleted IDs fail explicitly. Exported .lnk retains the executable path and explicit data directory; moving portable Fish breaks its old target. Cold shortcut launches retain previous window restoration without opening it; saved collection appends the shortcut window for the next ordinary cold launch. Named recipes change only on explicit Update, not moving dividers.");
         root.put("shortcutPrefix","binding.{exact-action-title}");
+        root.put("themeCompatibility","Dark uses the existing Charcoal appTheme and flatThemes ID. Saved Theme: Charcoal shortcuts are read as Theme: Dark.");
         root.put("shortcutValue","Newline-separated exact pressed chords or mouse wheel directions (SCROLL+ / SCROLL-, also accepted as scroll + / scroll -), or empty to unbind that action. Modifiers ctrl, shift, alt, altGraph; Java key names. ENTER is standard; ENTER@numpad (alias NUMPAD_ENTER) is keypad. Optional @standard/@numpad/@left/@right/@unknown action-key location; modifier sides are not distinguished. Explicit entries, even equal to defaults, stay explicit.");
         root.put("supportedKeys",KeyChord.supportedKeys());
         root.put("actions",Shortcuts.commands().stream().filter(c -> !Shortcuts.SETTINGS_ALIASES.contains(c.title())).map(c -> {

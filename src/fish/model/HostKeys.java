@@ -72,7 +72,7 @@ public class HostKeys {
                 + "Select an action; type one chord per line or Record and add.\n"
                 + "ENTER is main; ENTER@numpad is keypad (NUMPAD_ENTER also works).\n"
                 + "Examples: ctrl ENTER, shift F1, ctrl ENTER@numpad.\n"
-                + "Unbind action removes its keys. Unbound keys disables individual chords.\n"
+                + "Clear all keys removes the shortcuts for an action. Unbound keys disables individual key combinations.\n"
                 + "Custom assignments replace default owners; two custom owners are an error.\n"
                 + "Location is the action key's Java-reported location, not modifier sides.\n"
                 + "NumLock may change the reported action code; record each needed variant.";

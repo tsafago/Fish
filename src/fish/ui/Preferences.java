@@ -32,14 +32,14 @@ public final class Preferences {
     private final CheckBox startup,skipQueueNotice,autoResetTypingErrors,window,pane,tint,reducedMotion,checkUpdates;
     private final List<CheckBox> info=new ArrayList<>();
     private final ComboBox<Object> theme=new ComboBox<>();
-    private final CheckBox gradients=new CheckBox("Surface gradients");
+    private final CheckBox gradients=new CheckBox("Use gradient backgrounds");
     private final Set<AppTheme> flatThemes=EnumSet.noneOf(AppTheme.class);
     private final ComboBox<Profile> scope=new ComboBox<>();
     private final ComboBox<String> palette=new ComboBox<>(paletteOptions());
     private final PrimaryColorBar primaryColor=new PrimaryColorBar(this::primaryChanged);
     private final HBox palettePreviewStrip=new HBox(10);
     private final Label[] palettePreviewSamples={
-            new Label("Primary"),new Label("Header"),new Label("Accent"),new Label("Warn"),new Label("Error")
+            new Label("Primary"),new Label("Header"),new Label("Accent"),new Label("Warning"),new Label("Error")
     };
     private final ComboBox<String> effect=new ComboBox<>(FXCollections.observableArrayList(Profile.EFFECTS));
     private final ComboBox<Appearance.CursorStyle> cursorStyle=new ComboBox<>(FXCollections.observableArrayList(Appearance.CursorStyle.values()));
@@ -66,7 +66,7 @@ public final class Preferences {
 
     private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,boolean skipQueueNotice,boolean autoResetTypingErrors,UpdateSettings updates,Map<String,String> keys) {}
     private Shared currentShared() {
-        return new Shared(workspace.appearanceSettings(),Ui.theme(),workspace.highlightActive(),workspace.connectOnStartup(),
+        return new Shared(workspace.appearanceSettings(),Ui.selectedTheme(),workspace.highlightActive(),workspace.connectOnStartup(),
                 workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.updateSettings(),workspace.shortcutOverrides());
     }
     private record Display(String palette,String effect) {}
@@ -80,7 +80,7 @@ public final class Preferences {
         this.dialog=Ui.dialogStage(workspace.stage(),"Settings",false);
         Appearance a=workspace.appearanceSettings();
         cursorStyle.setValue(a.cursorStyle());
-        startup=new CheckBox("Connect restored panes on startup"); startup.setSelected(workspace.connectOnStartup());
+        startup=new CheckBox("Reconnect restored panes when Fish opens"); startup.setSelected(workspace.connectOnStartup());
         skipQueueNotice=new CheckBox("Skip the message queue in-use notice");
         skipQueueNotice.setId("prefs-skip-queue-notice");
         skipQueueNotice.setSelected(workspace.skipQueueNotice());
@@ -89,15 +89,25 @@ public final class Preferences {
         autoResetTypingErrors.setId("prefs-auto-reset-typing-errors");
         autoResetTypingErrors.setSelected(workspace.autoResetTypingErrors());
         autoResetTypingErrors.setTooltip(new Tooltip("Recovers from local input errors, including Backspace at a field boundary. A failed paste stops at its first rejected character. Host errors aren't reset."));
-        window=new CheckBox("Show whole-window outline"); window.setSelected(a.windowOutline());
-        pane=new CheckBox("Outline active pane"); pane.setSelected(a.outline());
-        tint=new CheckBox("Tint active pane background"); tint.setSelected(workspace.highlightActive());
-        reducedMotion=new CheckBox("Reduce motion"); reducedMotion.setSelected(a.reducedMotion());
+        window=new CheckBox("Show a border around the Fish window"); window.setSelected(a.windowOutline());
+        pane=new CheckBox("Outline the pane you're using"); pane.setSelected(a.outline());
+        tint=new CheckBox("Tint the background of the pane you're using"); tint.setSelected(workspace.highlightActive());
+        reducedMotion=new CheckBox("Reduce animations in Fish"); reducedMotion.setSelected(a.reducedMotion());
         reducedMotion.setTooltip(new Tooltip("Skips in-window transitions and pauses animated terminal text effects."));
-        checkUpdates=new CheckBox("Check for updates at startup"); checkUpdates.setSelected(workspace.updateSettings().startup());
+        checkUpdates=new CheckBox("Check for updates when Fish opens"); checkUpdates.setSelected(workspace.updateSettings().startup());
 
         keyboard=new KeyboardEditor(workspace);
         profiles=new ProfilesEditor(workspace,workspace.active()==null ? workspace.lastProfile() : workspace.active().profile(),true,this::closeSettings);
+        theme.setCellFactory(list -> new ListCell<>() {
+            private final javafx.css.PseudoClass groupStart=javafx.css.PseudoClass.getPseudoClass("theme-group-start");
+            @Override protected void updateItem(Object item,boolean empty) {
+                super.updateItem(item,empty);
+                pseudoClassStateChanged(groupStart,!empty && item==AppTheme.Graphite);
+                setText(empty ? null : item.toString());
+            }
+        });
+        theme.setVisibleRowCount(10);
+        theme.setTooltip(new Tooltip("System follows Windows. Light and Dark stay the same when Windows changes."));
         loadThemes();
         flatThemes.addAll(a.flatThemes());
         syncGradientCheck();
@@ -156,8 +166,8 @@ public final class Preferences {
         family.valueProperty().addListener((obs,oldV,newV) -> { if (!loading && newV!=null) { edited(false); workspace.tutorialAction("appearance-font"); } });
 
         Appearance.PaneInfo i=a.info();
-        String[] names={"Show header","Profile name","Connection state","Host","Requested device name",
-                "Show footer","Connection / input status","Screen size","Cursor row:column","Insert indicator","Device name"};
+        String[] names={"Show pane header","Profile name","Connection status","Host address","Requested device name",
+                "Show pane footer","Connection and input status","Screen rows and columns","Cursor row and column","Insert mode","Assigned device name"};
         boolean[] flags={i.header(),i.profile(),i.connection(),i.host(),i.device(),i.footer(),i.status(),i.dimensions(),i.cursor(),i.insert(),i.footerDevice()};
         for (int n=0;n<names.length;n++) {
             CheckBox cb=new CheckBox(names[n]);
@@ -190,7 +200,7 @@ public final class Preferences {
         navigation.setCellFactory(l -> new ListCell<>() {
             @Override protected void updateItem(String item,boolean empty) {
                 super.updateItem(item,empty);
-                setText(empty ? null : item);
+                setText(empty ? null : categoryLabel(item));
                 setGraphic(empty || item==null ? null : Ui.icon(switch(item) {
                     case "Appearance" -> "display"; case "Profiles" -> "layers"; case "Keyboard Shortcuts" -> "keyboard";
                     case "Shortcuts" -> "connect"; case "General" -> "gear"; default -> "refresh";
@@ -281,6 +291,7 @@ public final class Preferences {
     public CheckBox tintCheck() { return tint; }
     public CheckBox reducedMotionCheck() { return reducedMotion; }
     public CheckBox gradientCheck() { return gradients; }
+    static String categoryLabel(String category) { return "Shortcuts".equals(category) ? "Desktop Shortcuts" : category; }
     public Label errorLabel() { return error; }
     public Button reloadButton() { return reloadButton; }
     public Button retryButton() { return retryButton; }
@@ -540,17 +551,17 @@ public final class Preferences {
         VBox body=new VBox(8);
         for (ComboBox<?> cb:List.of(theme,scope,palette,effect,cursorStyle,family)) cb.setMaxWidth(Double.MAX_VALUE);
 
-        body.getChildren().add(section("Colors"));
+        body.getChildren().add(section("Theme and terminal colors"));
         HBox.setHgrow(theme,Priority.ALWAYS);
         theme.setMinWidth(0);
         gradients.setMinWidth(Region.USE_PREF_SIZE);
         HBox themeRow=new HBox(12,theme,gradients);
         themeRow.setAlignment(Pos.CENTER_LEFT);
-        body.getChildren().add(rowNode("Application theme",themeRow,theme));
-        body.getChildren().add(row("Terminal profile",scope));
+        body.getChildren().add(rowNode("App theme",themeRow,theme));
+        body.getChildren().add(row("Apply colors to profile",scope));
         scope.setTooltip(new Tooltip("Palette, primary color, and effect apply to all panes using this profile."));
 
-        body.getChildren().add(row("Text palette",palette));
+        body.getChildren().add(row("Terminal text colors",palette));
         primaryColor.setMaxWidth(Double.MAX_VALUE);
         HBox colorInput=rowNode("Primary color",primaryColor,primaryColor.hue);
         HBox.setHgrow(palettePreviewStrip,Priority.ALWAYS);
@@ -561,7 +572,7 @@ public final class Preferences {
         body.getChildren().add(customRow);
 
         body.getChildren().add(paletteStatus);
-        body.getChildren().add(row("Text effect (opt-in)",effect));
+        body.getChildren().add(row("Terminal text effect",effect));
         cursorStyle.setTooltip(new Tooltip("Replace mode uses an underline or outline; Insert fills the cell. Filled uses a block in both modes."));
         body.getChildren().add(row("Cursor style",cursorStyle));
 
@@ -569,7 +580,7 @@ public final class Preferences {
         targets.put("effect",effect); targets.put("scope",scope);
 
         body.getChildren().add(section("Terminal font"));
-        body.getChildren().add(row("Monospaced family",family));
+        body.getChildren().add(row("Fixed-width font",family));
         targets.put("font",family);
 
         fontPath.setAccessibleText("Local custom TTF or OTF font path");
@@ -582,7 +593,7 @@ public final class Preferences {
             File chosen=chooser.showOpenDialog(dialog);
             if (chosen!=null) fontPath.setText(chosen.getAbsolutePath());
         });
-        body.getChildren().add(rowNode("Custom file (optional)",new HBox(8,fontPath,browse),fontPath));
+        body.getChildren().add(rowNode("Custom font file",new HBox(8,fontPath,browse),fontPath));
 
         Label preview=new Label("Aa 0O 1Il | 0123456789 [] {} @ #");
         preview.setStyle("-fx-font-family: 'Consolas'; -fx-font-size: 15px;");
@@ -611,7 +622,7 @@ public final class Preferences {
         fontStatus.setVisible(false); fontStatus.setManaged(false);
         body.getChildren().add(fontStatus);
 
-        body.getChildren().add(section("Pane information"));
+        body.getChildren().add(section("Pane header and footer"));
         GridPane columns=new GridPane();
         columns.setHgap(24);
         ColumnConstraints half=new ColumnConstraints(); half.setPercentWidth(50);
@@ -623,7 +634,7 @@ public final class Preferences {
             part.getChildren().add(visibility);
             VBox fields=new VBox(7);
             fields.getChildren().addAll(info.subList(start+1,group==1 ? 11 : 5));
-            TitledPane disclosure=new TitledPane("Configure fields",fields);
+            TitledPane disclosure=new TitledPane("Choose what to show",fields);
             disclosure.setAccessibleText((group==0 ? "Header" : "Footer")+" fields");
             disclosure.setExpanded(false); disclosure.setAnimated(false);
             disclosure.getStyleClass().add("fish-fields-disclosure");
@@ -639,7 +650,7 @@ public final class Preferences {
         targets.put("header",info.get(0)); targets.put("footer",info.get(5));
         body.getChildren().add(columns);
 
-        body.getChildren().add(section("Window and focus"));
+        body.getChildren().add(section("Borders and motion"));
         body.getChildren().addAll(window,pane,tint,reducedMotion);
         targets.put("outline",window);
         return body;
@@ -647,13 +658,13 @@ public final class Preferences {
 
     private VBox general() {
         VBox body=new VBox(8);
-        body.getChildren().add(section("Startup"));
+        body.getChildren().add(section("When Fish opens"));
         body.getChildren().addAll(startup,skipQueueNotice);
         targets.put("startup",startup);
 
         body.getChildren().addAll(section("Terminal input"),autoResetTypingErrors);
 
-        body.getChildren().add(section("Installation"));
+        body.getChildren().add(section("Install Fish on this computer"));
         Optional<Path> appImage=UserInstaller.currentAppImage();
         Path targetInstallDir=UserInstaller.defaultInstallDirectory();
         Path systemInstallDir=UserInstaller.defaultSystemInstallDirectory();
@@ -669,11 +680,11 @@ public final class Preferences {
         CheckBox desktopLink=new CheckBox("Also create a Desktop shortcut");
         Label installFeedback=note("");
         installFeedback.setVisible(false); installFeedback.setManaged(false);
-        Button installBtn=Ui.button(alreadyInstalled ? "Installed in user profile" : "Install for current user...",() -> {});
+        Button installBtn=Ui.button(alreadyInstalled ? "Installed for this account" : "Install for my account...",() -> {});
         installBtn.setId("prefs-install-user");
         installBtn.setGraphic(Ui.icon("install"));
         installBtn.setDisable(appImage.isEmpty() || alreadyInstalled);
-        Button systemInstallBtn=Ui.button(alreadySystemInstalled ? "Installed system-wide" : "Install system-wide (Administrator)...",() -> {});
+        Button systemInstallBtn=Ui.button(alreadySystemInstalled ? "Installed for everyone" : "Install for everyone (admin)...",() -> {});
         systemInstallBtn.setId("prefs-install-system");
         systemInstallBtn.setGraphic(Ui.icon("install"));
         systemInstallBtn.setDisable(appImage.isEmpty() || alreadySystemInstalled);
@@ -731,7 +742,7 @@ public final class Preferences {
         installActions.setAlignment(Pos.CENTER_LEFT);
         body.getChildren().addAll(installStatus,desktopLink,installActions,installFeedback);
 
-        body.getChildren().add(section("Kiosk Mode (Administrator)"));
+        body.getChildren().add(section("Kiosk mode (admin only)"));
         Label kioskNote=note("Only desktop shortcuts can open Fish. Panes and settings are locked.");
         Button kioskToggle=Ui.button("",() -> {});
         kioskToggle.setId("prefs-kiosk-toggle");
@@ -763,8 +774,8 @@ public final class Preferences {
         targets.put("kiosk",kioskToggle);
         body.getChildren().addAll(kioskNote,kioskToggle);
 
-        body.getChildren().add(section("Reset"));
-        body.getChildren().add(Ui.button("Revert to factory defaults...",workspace::factoryDefaults));
+        body.getChildren().add(section("Reset this workspace"));
+        body.getChildren().add(Ui.button("Erase workspace settings...",workspace::factoryDefaults));
         return body;
     }
 
@@ -811,10 +822,11 @@ public final class Preferences {
     }
 
     private void loadThemes() {
-        List<Object> items=new ArrayList<>(Arrays.asList(AppTheme.values()));
+        List<Object> items=new ArrayList<>(List.of(AppTheme.System,AppTheme.Light,AppTheme.Charcoal));
+        for (AppTheme named:AppTheme.values()) if (!items.contains(named)) items.add(named);
         items.addAll(workspace.appearanceSettings().themes());
         theme.setItems(FXCollections.observableArrayList(items));
-        theme.setValue(workspace.appearanceSettings().custom().<Object>map(t -> t).orElse(Ui.theme()));
+        theme.setValue(workspace.appearanceSettings().custom().<Object>map(t -> t).orElse(Ui.selectedTheme()));
     }
 
     private Appearance.FontChoice fontChoice() {
@@ -928,7 +940,7 @@ public final class Preferences {
                 try {
                     if (!next.keys().equals(saved.keys())) workspace.applyShortcuts(next.keys());
                     if (!value.equals(previous)) workspace.appearanceSettings(value);
-                    if (next.theme() instanceof AppTheme app && (Ui.theme()!=app || Ui.customTheme())) workspace.applyTheme(app);
+                    if (next.theme() instanceof AppTheme app && (Ui.selectedTheme()!=app || Ui.customTheme())) workspace.applyTheme(app);
                     if (next.tint()!=workspace.highlightActive()) workspace.highlightActive(next.tint());
                     if (next.startup()!=workspace.connectOnStartup()) workspace.connectOnStartup(next.startup());
                     if (next.skipQueueNotice()!=workspace.skipQueueNotice()) workspace.skipQueueNotice(next.skipQueueNotice());

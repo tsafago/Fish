@@ -52,11 +52,18 @@ public final class SessionPane extends BorderPane {
     private final StackPane body=new StackPane();
     private final HBox empty=new HBox();
     private final StackPane loading=new StackPane();
+    private final HostWaitOverlay hostWait=new HostWaitOverlay(() -> {
+        if (workspace.closing() || workspace.settingsSaving()) return;
+        activate();
+        reconnect();
+    });
+    private boolean hostTransportReady, processingHostRecord;
     private final Region dragZone=new Region();
     private final Pane stage=new Pane() {
         @Override protected void layoutChildren() {
             double w=getWidth(),h=getHeight();
             body.resizeRelocate(0,0,w,h);
+            hostWait.resizeRelocate(0,0,w,h);
             double closeH=Math.max(24,close.prefHeight(-1));
             double closeW=Math.max(25,close.prefWidth(-1));
             // Only grow into unused terminal margin, never further over host input.
@@ -200,6 +207,9 @@ public final class SessionPane extends BorderPane {
 
         loading.getChildren().add(spinner);
         body.getChildren().addAll(scroll,empty,loading);
+        hostWait.visibleProperty().addListener((o,oldValue,visible) -> {
+            spinner.setVisible(!visible);
+        });
 
         refreshPresets();
 
@@ -247,7 +257,7 @@ public final class SessionPane extends BorderPane {
         dragZone.setCursor(Cursor.MOVE);
         Tooltip.install(dragZone,headerTooltip);
 
-        stage.getChildren().addAll(body,dragZone,noticeOverlay,resetCallout,zoomHud);
+        stage.getChildren().addAll(body,hostWait,dragZone,noticeOverlay,resetCallout,zoomHud);
         stage.widthProperty().addListener((o,a,b) -> onStageGeometryChanged());
         stage.heightProperty().addListener((o,a,b) -> onStageGeometryChanged());
         setCenter(stage);
@@ -858,7 +868,11 @@ public final class SessionPane extends BorderPane {
             core.getScreen().getOIA().addOIAListener((o,change) -> {
                 if (!pasting) updateOia();
             });
-            network.connect(connectionProfile.host(),connectionProfile.port(),environment,kerberosTicket);
+            network.connect(connectionProfile.host(),connectionProfile.port(),environment,kerberosTicket,() -> Ui.runLater(() -> {
+                if (generation!=token || disposed || network==null) return;
+                hostTransportReady=true;
+                refreshHostWait();
+            }));
             environment.clear();
             updateHeader();
             updateOia();
@@ -875,7 +889,13 @@ public final class SessionPane extends BorderPane {
     private void acceptHostRecord(byte[] record) {
         cancelStartupNotice();
         if (!startupNoticeHandled) startupNoticeResult=null;
-        boolean complete=core.accept(record);
+        boolean complete;
+        processingHostRecord=true;
+        try { complete=core.accept(record); }
+        finally {
+            processingHostRecord=false;
+            refreshHostWait();
+        }
         if (!workspace.skipQueueNotice()) {
             core.getVT().discardStartupNoticeInput();
             return;
@@ -942,6 +962,8 @@ public final class SessionPane extends BorderPane {
 
     private void disconnectNetwork() {
         cancelStartupNotice();
+        hostTransportReady=false;
+        hostWait.update(false);
         startupNoticeHandled=startupNoticeSeen=false;
         startupNoticeResult=null;
         if (kerberosDeadline!=null) { kerberosDeadline.stop(); kerberosDeadline=null; }
@@ -960,6 +982,7 @@ public final class SessionPane extends BorderPane {
         zoomHudHide.stop();
         if (zoomHudFade!=null) zoomHudFade.stop();
         noticeOverlay.dispose();
+        hostWait.dispose();
         spinner.stop();
         disconnect();
         view.dispose();
@@ -1063,6 +1086,7 @@ public final class SessionPane extends BorderPane {
             Ui.runLater(this::updateOia);
             return;
         }
+        refreshHostWait();
         Screen5250 screen=screen();
         Appearance.PaneInfo info=workspace.appearanceSettings().info();
         String dimensions=screen==null ? "" : (info.dimensions() ? "  "+screen.getRows()+"x"+screen.getColumns() : "")
@@ -1094,6 +1118,7 @@ public final class SessionPane extends BorderPane {
             if (showCallout) resetCallout.toFront();
             layoutDirty=true;
         }
+
         if (layoutDirty) { stage.requestLayout(); requestLayout(); }
         int cmdState=(connected() ? 1 : 0)
                 | (busy() ? 2 : 0)
@@ -1104,6 +1129,12 @@ public final class SessionPane extends BorderPane {
             lastCommandState=cmdState;
             workspace.refreshCommands();
         }
+    }
+
+    private void refreshHostWait() {
+        if (processingHostRecord) return;
+        hostWait.update(hostTransportReady && !disposed && core!=null && core.getVT().awaitingHostScreenOrInput()
+                && !recoverableInputError());
     }
 
     private CharsetEncoder encoder() {
@@ -1288,7 +1319,7 @@ public final class SessionPane extends BorderPane {
     }
 
     Node tutorialConnectionTarget() { return connectButton.isVisible() && !busy() ? connectButton : close.isVisible() ? close : this; }
-    Node tutorialCloseTarget() { return close.isVisible() ? close : header.isVisible() ? header : this; }
+    Node tutorialCloseTarget() { return close.isVisible() ? close : null; }
     boolean connecting() { return connecting || credentialOperations>0; }
     Node tutorialDragTarget() { return header.isVisible() ? header : dragZone.isVisible() ? dragZone : this; }
 

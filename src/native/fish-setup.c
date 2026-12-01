@@ -25,6 +25,7 @@
 #include "fish-setup-version.h"
 #include "fish-image-check.h"
 #include "fish-window-fade.h"
+#include "fish-coast-theme.h"
 
 /* Restrained Fish chrome; supports per-user (no admin) by default and optional all-users (UAC) install. */
 #define WIDTH 680
@@ -65,6 +66,8 @@ static DWORD parent_pid=0;
 static HANDLE parent_process=NULL;
 static HANDLE elevated_process=NULL;
 static BOOL demo=FALSE,demo_error=FALSE,demo_launch_error=FALSE,expanded=FALSE,issue=FALSE,fatal=FALSE,contrast=FALSE;
+static CoastTheme theme_override=COAST_AUTO;
+static BOOL dark_theme;
 static int progress_value=-1;
 static HDC paint_dc=NULL;
 static HBITMAP paint_image=NULL;
@@ -76,25 +79,25 @@ static int px(int value) { return MulDiv(value,(int)dpi,96); }
 
 static void reset_art(void);
 static void colors(BOOL force_contrast) {
-    HIGHCONTRASTW high={0}; high.cbSize=sizeof(high);
-    contrast=force_contrast || (SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0) && (high.dwFlags&HCF_HIGHCONTRASTON));
-    background=contrast ? RGB(255,255,255) : RGB(246,247,252);
-    panel=contrast ? background : RGB(251,251,255);
-    text=contrast ? RGB(0,0,0) : RGB(22,25,36);
-    muted=contrast ? text : RGB(69,75,92);
-    accent=contrast ? text : RGB(79,67,161);
-    divider=contrast ? text : RGB(155,162,183);
+    BOOL high=coast_high_contrast();
+    contrast=force_contrast || high;
+    dark_theme=!contrast && coast_is_dark(theme_override,TRUE);
+    background=contrast ? (high ? GetSysColor(COLOR_WINDOW) : RGB(255,255,255)) :
+        dark_theme ? RGB(23,28,33) : RGB(229,247,240);
+    panel=contrast ? background : dark_theme ? RGB(42,49,56) : RGB(251,255,253);
+    text=contrast ? (high ? GetSysColor(COLOR_WINDOWTEXT) : RGB(0,0,0)) :
+        dark_theme ? RGB(247,249,252) : RGB(19,38,43);
+    muted=contrast ? text : dark_theme ? RGB(203,213,225) : RGB(40,71,79);
+    accent=contrast ? text : dark_theme ? RGB(188,216,248) : RGB(66,51,122);
+    divider=contrast ? text : dark_theme ? RGB(125,145,164) : RGB(104,144,146);
     if (field_brush) DeleteObject(field_brush);
     field_brush=CreateSolidBrush(panel);
+    if (window) DwmSetWindowAttribute(window,20,&dark_theme,sizeof(dark_theme));
     reset_art();
 }
 static void control_ground(HWND,HDC);
 static void coast_text(HDC dc,const WCHAR *s,RECT r,UINT flags,COLORREF ink) {
     SetBkMode(dc,TRANSPARENT);
-    if (!contrast) {
-        RECT shadow=r; OffsetRect(&shadow,0,max(1,px(1)));
-        SetTextColor(dc,RGB(236,245,241)); DrawTextW(dc,s,-1,&shadow,flags);
-    }
     SetTextColor(dc,ink); DrawTextW(dc,s,-1,&r,flags);
 }
 static void paint_option(HWND control,HDC dc) {
@@ -106,7 +109,7 @@ static void paint_option(HWND control,HDC dc) {
     HBRUSH brush=CreateSolidBrush(checked ? accent : panel); FillRect(dc,&box,brush); DeleteObject(brush);
     brush=CreateSolidBrush(enabled ? (checked ? accent : divider) : muted); FrameRect(dc,&box,brush); DeleteObject(brush);
     if (checked) {
-        HPEN pen=CreatePen(PS_SOLID,max(1,px(2)),RGB(255,255,255));
+        HPEN pen=CreatePen(PS_SOLID,max(1,px(2)),contrast ? background : dark_theme ? RGB(20,37,55) : RGB(255,255,255));
         HGDIOBJ old=SelectObject(dc,pen);
         MoveToEx(dc,box.left+px(3),box.top+px(7),NULL);
         LineTo(dc,box.left+px(6),box.top+px(10)); LineTo(dc,box.left+px(12),box.top+px(4));
@@ -271,7 +274,7 @@ static void toggle_all_users(void) {
     layout();
 }
 static void start_install(BOOL permit_quarantine) {
-    if (busy || completed || parent_process || fatal) return;
+    if (busy || completed || finishing || parent_process || fatal) return;
     GetWindowTextW(folder,destination,32768);
     normalize_destination();
     system_wide_mode=all_users && SendMessageW(all_users,BM_GETCHECK,0,0)==BST_CHECKED;
@@ -338,14 +341,28 @@ static void close_coast(HWND hwnd) {
     if (!begin_exit_fade(hwnd,motion_enabled && !contrast,&closing_since)) DestroyWindow(hwnd);
 }
 static void end_wash(HWND hwnd) {
-    finishing=FALSE; stop_frames();
+    finishing=FALSE;
     if (finish_launch(ERROR_SUCCESS,updating,launch_after_wash,launch_app)) { close_coast(hwnd); return; }
     issue=TRUE; SetWindowTextW(install,L"Open Fish"); layout(); SetFocus(install);
+}
+static void show_completion(void) {
+    busy=FALSE; completed=TRUE;
+    reboot=setup_result==ERROR_SUCCESS_REBOOT_REQUIRED;
+    issue=reboot || *quarantine_path;
+    wcscpy(status,reboot ? L"Installed. Restart Windows before opening Fish." :
+        updating ? L"Fish " FISH_VERSION L" is up to date." : L"Fish " FISH_VERSION L" is installed.");
+    if (*quarantine_path) wcscpy(status,reboot ? L"Installed. Restart Windows. The original folder is listed in Details."
+            : L"Installed. The original folder was kept. See Details for its location.");
+    SetWindowTextW(install,L"Open Fish");
+    set_progress(100);
+    if (issue) finishing=FALSE;
+    stop_frames(); layout();
+    if (issue && IsWindowVisible(window)) SetFocus(IsWindowVisible(install) ? install : details_button);
 }
 static void begin_wash(BOOL requested) {
     launch_after_wash=requested; finishing=TRUE; submerged_at=0;
     finish_start=GetTickCount64(); finish_from=motion.shown; motion.goal=1;
-    set_progress(100); layout(); advance_frame(frame_timer);
+    layout(); advance_frame(frame_timer);
 }
 static int completion_attempts;
 static BOOL completion_success;
@@ -484,6 +501,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             if (item->hwndItem==description && window) { paint_readout(description,item->hDC); return TRUE; }
             break;
         }
+        case WM_SYSCOLORCHANGE:
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
             colors(FALSE); motion_preference(); RedrawWindow(hwnd,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN); return 0;
@@ -539,7 +557,8 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             }
             if (finishing) {
                 if (!frame_timer && !submerged_at) advance_frame(FALSE);
-                if (submerged_at && GetTickCount64()-submerged_at>=1400) end_wash(hwnd);
+                if (submerged_at && !completed) show_completion();
+                if (finishing && completed && GetTickCount64()-submerged_at>=1400) end_wash(hwnd);
                 return 0;
             }
             if (parent_process && !issue) {
@@ -571,26 +590,27 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             }
             return 0;
         case PHASE:
+            if (!busy || finishing) return 0;
             set_progress(-1);
             wcscpy(status,wp==2 ? L"Checking the installed version\u2026" : updating ? L"Applying the update\u2026" : L"Installing Fish\u2026");
-            SetWindowTextW(updating ? description : progress_bar,status); fill_toward(wp==2 ? .92 : .72); return 0;
+            SetWindowTextW(description,status); SetWindowTextW(progress_bar,status);
+            fill_toward(wp==2 ? .92 : .72); return 0;
         case PREPARING:
-            if (progress_value<0) SetWindowTextW(updating ? description : progress_bar,L"Preparing files\u2026");
-            if (wp>=100) SetWindowTextW(updating ? description : progress_bar,L"Verifying files\u2026");
+            if (!busy || finishing) return 0;
+            if (progress_value<0 || wp>=100) {
+                wcscpy(status,wp>=100 ? L"Verifying files\u2026" : L"Preparing files\u2026");
+                SetWindowTextW(description,status); SetWindowTextW(progress_bar,status);
+            }
             set_progress(wp>=100 ? -1 : (int)wp);
             fill_toward(.48*unit(wp/100.)); return 0;
         case RESULT:
-            if (!busy || completed) return 0;
+            if (!busy || finishing || completed) return 0;
             setup_result=(DWORD)wp;
-            busy=FALSE; stop_frames();
             if (wp==ERROR_SUCCESS || wp==ERROR_SUCCESS_REBOOT_REQUIRED) {
-                completed=TRUE; reboot=wp==ERROR_SUCCESS_REBOOT_REQUIRED;
-                wcscpy(status,reboot ? L"Installed. Restart Windows before opening Fish." : L"Fish " FISH_VERSION L" is installed.");
-                SetWindowTextW(install,L"Open Fish");
-                if (!reboot && !*quarantine_path) { begin_wash(SendMessageW(open_app,BM_GETCHECK,0,0)==BST_CHECKED); return 0; }
-                if (*quarantine_path) wcscpy(status,reboot ? L"Installed. Restart Windows. The original folder is listed in Details."
-                        : L"Installed. The original folder was kept. See Details for its location.");
+                begin_wash(SendMessageW(open_app,BM_GETCHECK,0,0)==BST_CHECKED);
+                return 0;
             } else {
+                busy=FALSE; stop_frames();
                 offer_quarantine=wp==FISH_PARTIAL_FOLDER;
                 can_retry=wp==ERROR_CANCELLED || wp==ERROR_ACCESS_DENIED || wp==ERROR_SHARING_VIOLATION || wp==ERROR_LOCK_VIOLATION ||
                     wp==ERROR_INSTALL_ALREADY_RUNNING || (demo && wp==ERROR_INSTALL_FAILURE);
@@ -650,7 +670,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 case ALL_USERS: if (location_controls() && expanded) toggle_all_users(); break;
             }
             return 0;
-        case WM_CLOSE: if (finishing) end_wash(hwnd); else if (!busy) close_coast(hwnd); return 0;
+        case WM_CLOSE: if (finishing && completed) end_wash(hwnd); else if (!busy) close_coast(hwnd); return 0;
         case WM_DESTROY:
             stop_frames(); KillTimer(hwnd,1);
             if (accessible_properties) {
@@ -687,6 +707,17 @@ static double luminance(COLORREF color) {
     for (int i=0;i<3;i++) values[i]=values[i]<=0.04045 ? values[i]/12.92 : pow((values[i]+0.055)/1.055,2.4);
     return 0.2126*values[0]+0.7152*values[1]+0.0722*values[2];
 }
+static BOOL status_fits(void) {
+    HDC dc=GetDC(description);
+    if (!dc) return FALSE;
+    RECT room; GetClientRect(description,&room);
+    RECT measured=room; WCHAR value[512];
+    GetWindowTextW(description,value,ARRAYSIZE(value));
+    HGDIOBJ old=SelectObject(dc,body_font);
+    DrawTextW(dc,value,-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+    SelectObject(dc,old); ReleaseDC(description,dc);
+    return measured.bottom<=room.bottom && measured.right<=room.right;
+}
 static BOOL option_test_control(HWND target) {
     HDC dc=CreateCompatibleDC(NULL);
     BITMAPINFO info={0}; info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
@@ -722,7 +753,7 @@ static BOOL option_test(void) {
     const UINT scales[]={96,120,144,168,192};
     for (unsigned i=0;i<sizeof(scales)/sizeof(scales[0]);i++) {
         dpi=scales[i]; fonts(); position();
-        valid=option_test_control(open_app) && option_test_control(all_users) && valid;
+        valid=option_test_control(open_app) && option_test_control(all_users) && status_fits() && valid;
     }
     /* Verify toggling all_users switches default target between per-user and system-wide folders. */
     wcscpy(user_default_dest,L"C:\\Users\\Test\\AppData\\Local\\Fish");
@@ -752,7 +783,7 @@ static BOOL option_test(void) {
     busy=TRUE;
     SendMessageW(window,RESULT,ERROR_DIR_NOT_EMPTY,0);
     valid=valid && issue && (GetWindowLongPtrW(options,GWL_STYLE)&WS_VISIBLE)
-        && (GetWindowLongPtrW(details_button,GWL_STYLE)&WS_VISIBLE) && !(GetWindowLongPtrW(install,GWL_STYLE)&WS_VISIBLE);
+        && (GetWindowLongPtrW(details_button,GWL_STYLE)&WS_VISIBLE) && !(GetWindowLongPtrW(install,GWL_STYLE)&WS_VISIBLE) && status_fits();
     SendMessageW(window,WM_COMMAND,MAKEWPARAM(OPTIONS,BN_CLICKED),(LPARAM)options);
     valid=valid && expanded && (GetWindowLongPtrW(change,GWL_STYLE)&WS_VISIBLE);
     select_folder(L"C:\\Example\\Fish");
@@ -772,7 +803,7 @@ static DWORD surf_sample(void) {
 }
 static BOOL motion_test(void) {
     motion=(FillMotion){0}; shore_phase=0;
-    updating=busy=TRUE; issue=FALSE; reset_art(); position();
+    updating=busy=TRUE; issue=completed=finishing=reboot=FALSE; reset_art(); position();
     if (!ensure_art(px(WIDTH),px(logical_height())) || !coast) return FALSE;
     DWORD *nose=art_bits+(size_t)px(104)*art_w+px(379),*tail=art_bits+(size_t)px(62)*art_w+px(658);
     compose_shore(1,0); DWORD filled=*nose;
@@ -798,15 +829,14 @@ static BOOL motion_test(void) {
     if (!valid || (!contrast && !blended)) fprintf(stderr,"Tide sweep failed: dpi=%u contrast=%d tip=%06lx/%06lx tail=%06lx/%06lx blended=%d swells=%d\n",
         dpi,contrast,base,filled,thin_tail,*tail,blended,swells);
     valid=valid && m.shown==m.goal && (contrast || blended);
-    /* With identical progress, only the water moves. Returning to the same phase
-       must produce the exact same picture, including the shell and text ground. */
-    DWORD *shell=art_bits+(size_t)px(61)*art_w+px(627),*paper=art_bits+(size_t)px(70)*art_w+px(40);
+    /* With identical progress, the caustics move but the dry sand stays put. */
+    DWORD *shell=art_bits+(size_t)px(61)*art_w+px(650);
     compose_shore(m.shown,0);
-    DWORD foam=surf_sample(),still_shell=*shell,still_paper=*paper;
+    DWORD foam=surf_sample(),still_shell=*shell;
     shore_phase=1.56; compose_shore(m.shown,shore_phase);
     if (!contrast && surf_sample()==foam) fputs("Tide did not move between phases.\n",stderr);
-    if (*shell!=still_shell || *paper!=still_paper) fputs("Stationary sand/paper sample crossed the surf.\n",stderr);
-    valid=valid && (contrast || surf_sample()!=foam) && *shell==still_shell && *paper==still_paper;
+    if (*shell!=still_shell) fputs("Dry sand moved.\n",stderr);
+    valid=valid && (contrast || surf_sample()!=foam) && *shell==still_shell;
     motion=m; apply_motion_preference(FALSE);
     /* A reduced-motion ribbon also drops its travelling ripple. Compare two
        fully static frames rather than a static frame against animated ink. */
@@ -818,6 +848,15 @@ static BOOL motion_test(void) {
     SendMessageW(window,PHASE,2,0);
     fill_toward(.48); /* A late/duplicate report must never pull the fill backwards. */
     valid=valid && motion.shown==.92 && frame_fill==motion.shown && (GetWindowLongPtrW(progress_bar,GWL_STYLE)&PBS_MARQUEE);
+    wcscpy(status,L"Checking the installed version\u2026");
+    SendMessageW(window,RESULT,ERROR_SUCCESS_REBOOT_REQUIRED,0);
+    valid=valid && busy && finishing && !completed && !reboot && motion.shown==1 && frame_fill==1 &&
+        !wcscmp(status,L"Checking the installed version\u2026");
+    SendMessageW(window,WM_TIMER,1,0);
+    valid=valid && !busy && completed && reboot && !finishing && !wcsncmp(status,L"Installed.",10) && status_fits();
+    busy=TRUE; issue=completed=reboot=FALSE; motion.shown=motion.goal=.72;
+    SendMessageW(window,RESULT,ERROR_INSTALL_FAILURE,0);
+    valid=valid && !busy && issue && !finishing && !completed && motion.shown==.72 && status_fits();
     return valid;
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show) {
@@ -850,8 +889,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     if (preview || interactive || controls) {
         demo=TRUE;
         const WCHAR *theme=preview && count==5 ? args[4] : interactive && count==3 ? args[2] : NULL;
-        /* Older preview commands can still supply a theme name; neither changes the palette. */
-        if (theme && wcscmp(theme,L"light") && wcscmp(theme,L"dark")) { LocalFree(args); return 2; }
+        if (theme) {
+            theme_override=coast_theme_name(theme);
+            if (theme_override==COAST_AUTO) { LocalFree(args); return 2; }
+        }
         if (preview) {
             if (wcslen(args[2])>=32768) { LocalFree(args); return 2; } wcscpy(preview_path,args[2]);
             if (count>=4) {
@@ -918,17 +959,18 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     int start_w=px(WIDTH),start_h=px(logical_height());
     SetWindowPos(window,NULL,work.left+(work.right-work.left-start_w)/2,work.top+(work.bottom-work.top-start_h)/2,
         start_w,start_h,SWP_NOZORDER|SWP_NOACTIVATE);
-    BOOL dark=FALSE; DwmSetWindowAttribute(window,20,&dark,sizeof(dark));
+    DwmSetWindowAttribute(window,20,&dark_theme,sizeof(dark_theme));
     DWORD corner=2; DwmSetWindowAttribute(window,33,&corner,sizeof(corner));
     CoCreateInstance(&CLSID_AccPropServices,NULL,CLSCTX_INPROC_SERVER,&IID_IAccPropServices,(void **)&accessible_properties);
     motion_preference(); set_progress(progress_value); layout();
     if (preview || controls) {
         BOOL valid=controls ? option_test() : render(preview_path);
         if (controls && !valid) fputs("Setup option geometry or state failed.\n",stderr);
-        if (controls) for (int hc=0;hc<=1;hc++) for (UINT scale=96;scale<=144;scale+=48) {
-            dpi=scale; colors(hc); fonts();
+        if (controls) for (int mode=0;mode<3;mode++) for (UINT scale=96;scale<=144;scale+=48) {
+            theme_override=mode==1 ? COAST_DARK : COAST_LIGHT;
+            dpi=scale; colors(mode==2); fonts();
             BOOL pass=motion_test();
-            if (!pass) fprintf(stderr,"Setup motion check failed: high contrast %d at %u DPI.\n",hc,scale);
+            if (!pass) fprintf(stderr,"Setup motion check failed: appearance %d at %u DPI.\n",mode,scale);
             valid=pass && valid;
         }
         DestroyWindow(window);

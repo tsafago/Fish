@@ -105,6 +105,14 @@ public final class KeyboardPreferencesSmoke {
             retired.setProperty("binding.Increase divider","ctrl F7");
             retired.setProperty("binding.Compatibility and connection safety","ctrl F8");
             check(store.decode(retired).shortcuts().equals(state.shortcuts()),"Removing obsolete menu actions preserves other bindings on upgrade");
+            Properties dark=StateStore.properties(state);
+            dark.setProperty("appTheme","Charcoal");
+            dark.setProperty("binding.Theme: Charcoal","ctrl shift F8");
+            StateStore.State darkState=store.decode(dark);
+            check(darkState.appTheme()==AppTheme.Charcoal && AppTheme.System.resolve(true)==AppTheme.Charcoal
+                    && AppTheme.System.resolve(false)==AppTheme.Light
+                    && KeyBindings.effective(darkState.shortcuts()).get(KeyChord.parse("ctrl shift F8")).equals("Theme: Dark"),
+                    "Saved Charcoal and its shortcut keep working as Dark");
             Properties bad=StateStore.properties(state); bad.setProperty("profile."+first.id()+".key.F1","PF1");
             rejects(() -> store.decode(bad),"New-format profile map rejected, never ignored");
             Properties relabeled=StateStore.properties(state); relabeled.setProperty("version","11");

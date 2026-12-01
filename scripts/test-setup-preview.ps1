@@ -66,14 +66,23 @@ public static class FishPreviewWindow {
         }
         return image;
     }
-    public static void CheckCoast(IntPtr root,bool installer,string file) {
+    public static void CheckCoast(IntPtr root,bool installer,string file,bool dark,bool expectSand) {
         var original=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try {
             using (var a=Frame(root)) {
-                var sea=a.GetPixel(a.Width/8,a.Height/8);
-                var sand=a.GetPixel(a.Width*19/20,a.Height*3/4);
-                if (Math.Min(sea.R,Math.Min(sea.G,sea.B))<150 || Math.Min(sand.R,Math.Min(sand.G,sand.B))<150)
-                    throw new Exception("Setup and updates must always use the light palette.");
+                var hc=new HighContrast(); hc.size=(uint)Marshal.SizeOf(typeof(HighContrast));
+                bool plain=Contrast(0x42,hc.size,ref hc,0) && (hc.flags&1)!=0;
+                int seaMatches=0,sandMatches=0,samples=0;
+                for(int y=10;y<=17;y++) for(int x=9;x<=16;x++) {
+                    // A moving caustic can pass over any single probe pixel.
+                    var sea=a.GetPixel(a.Width*x/100,a.Height*y/100);
+                    var sand=a.GetPixel(a.Width*(x+83)/100,a.Height*(y+60)/100);
+                    if(dark ? sea.R<100 : sea.G-sea.R>25) seaMatches++;
+                    if(dark ? sand.R<100 : sand.R-sand.B>30) sandMatches++;
+                    samples++;
+                }
+                bool palette=seaMatches>samples/2 && (!expectSand || sandMatches>samples/2);
+                if (!plain && !palette) throw new Exception("Setup/updates did not use the requested coast palette.");
                 if (!String.IsNullOrEmpty(file)) a.Save(file,ImageFormat.Png);
                 if (!installer) return;
                 System.Threading.Thread.Sleep(540);
@@ -85,9 +94,7 @@ public static class FishPreviewWindow {
                             if(x<a.Width/2) left++; else right++;
                         }
                     int enabled;
-                    var hc=new HighContrast(); hc.size=(uint)Marshal.SizeOf(typeof(HighContrast));
-                    bool animate=Setting(0x1042,0,out enabled,0) && enabled!=0 &&
-                        Contrast(0x42,hc.size,ref hc,0) && (hc.flags&1)==0;
+                    bool animate=Setting(0x1042,0,out enabled,0) && enabled!=0 && !plain;
                     Console.WriteLine("Shore pixels changed (2px samples, left/right): {0}/{1}",left,right);
                     if (animate && left<8)
                         throw new Exception("The live tide did not move on the water side of the installer.");
@@ -124,8 +131,8 @@ public static class FishPreviewWindow {
                     throw new Exception("First-show window was not centered using its physical size.");
                 var action=GetDlgItem(root,101); Rect button; GetWindowRect(action,out button);
                 int body=FontSize(GetDlgItem(root,104)),buttonFont=FontSize(action);
-                if(GetDpiForWindow(action)!=expected || button.r-button.l!=Px(94,scale) || button.b-button.t!=Px(28,scale) ||
-                    button.l-r.l!=Px(575,scale) || button.t-r.t!=Px(174,scale) ||
+                if(GetDpiForWindow(action)!=expected || button.r-button.l!=Px(108,scale) || button.b-button.t!=Px(32,scale) ||
+                    button.l-r.l!=Px(561,scale) || button.t-r.t!=Px(172,scale) ||
                     body!=Px(13,scale) || buttonFont!=Px(13,scale)) throw new Exception("Child button/font/anchor mismatch.");
                 Console.WriteLine("{0}: {1} DPI, window {2}x{3}, button {4}x{5}, body/button font {6}/{7} px",
                     i==0?"First show":"Monitor move",dpi,r.r-r.l,r.b-r.t,button.r-button.l,button.b-button.t,body,buttonFont);
@@ -167,7 +174,7 @@ foreach ($scenario in @('installer','update','update-error','launch-error')) {
         if ($EvidenceDirectory) {
             $file=Join-Path (Resolve-Path -LiteralPath $EvidenceDirectory) "$Theme-$scenario.png"
         }
-        [FishPreviewWindow]::CheckCoast($wnd,($scenario -eq 'installer'),$file)
+        [FishPreviewWindow]::CheckCoast($wnd,($scenario -eq 'installer'),$file,($Theme -eq 'dark'),$true)
         if ($scenario -eq 'installer') {
             if ((Visible 103) -or (Visible 105)) { throw 'Settings were not collapsed.' }
             Click 106; Click 105; Click 103; Click 104; Click 106
@@ -182,7 +189,7 @@ foreach ($scenario in @('installer','update','update-error','launch-error')) {
                 throw 'Expected the installing state on the original action.'
             }
             if ($file) {
-                [FishPreviewWindow]::CheckCoast($wnd,$false,(Join-Path $EvidenceDirectory "$Theme-installing.png"))
+                [FishPreviewWindow]::CheckCoast($wnd,$false,(Join-Path $EvidenceDirectory "$Theme-installing.png"),($Theme -eq 'dark'),$true)
             }
         } else {
             if ((Visible 104) -or (Visible 106) -or (Visible 101)) { throw 'Update exposed installer settings.' }
@@ -205,7 +212,7 @@ foreach ($scenario in @('installer','update','update-error','launch-error')) {
         if (!$indeterminate) { throw 'Missing measured progress or transition to indeterminate MSI work.' }
         if ($file -and $scenario -eq 'update') {
             Start-Sleep -Milliseconds 360
-            [FishPreviewWindow]::CheckCoast($wnd,$false,$file)
+            [FishPreviewWindow]::CheckCoast($wnd,$false,(Join-Path $EvidenceDirectory "$Theme-updating.png"),($Theme -eq 'dark'),$false)
         }
         if ($scenario -in @('installer','update','launch-error')) {
             $clock=[Diagnostics.Stopwatch]::StartNew()

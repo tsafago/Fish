@@ -200,17 +200,20 @@ public final class SettingsTutorialSmoke {
         Workspace w=fixture.workspace; int profilesBefore=w.profileList().size();
         w.openTutorial(TutorialDialog.Guide.GETTING_STARTED,true);
         check(guide(w).card().getScene()==w.scene(),"Tutorial shares the interactive workspace");
-        guide(w).skipStepButton().fire(); check(step(w)==1,"Skip profile selection without host/auth activity");
+        guide(w).nextButton().fire(); check(step(w)==1,"Next advances without host/auth activity");
         w.executeCommand("Add pane"); check(step(w)==2 && w.sessionPanes().size()==1,"Actual Add action progresses intro and reuses a pristine tile");
         w.executeCommand("Add pane");
         ((Button)w.active().tutorialCloseTarget()).fire(); check(step(w)==3 && w.sessionPanes().size()==1,"Actual X progresses intro");
         w.executeCommand(Shortcuts.SETTINGS); check(step(w)==4,"Actual Settings route progresses intro");
         check(w.profileList().size()==profilesBefore && !w.active().busy(),"Intro never creates a profile or connects secretly");
-        guide(w).skipTutorialButton().fire(); check(w.tutorialStatus()==StateStore.Tutorial.SKIPPED && guide(w).ended(),"Skip whole guide at any step");
+        guide(w).closeButton().fire(); check(w.tutorialStatus()==StateStore.Tutorial.SKIPPED && guide(w).ended(),"X ends the guide");
 
-        w.openTutorial(TutorialDialog.Guide.APPEARANCE,false); guide(w).tryItButton().fire();
+        w.openTutorial(TutorialDialog.Guide.APPEARANCE,false); w.preferences("Appearance");
         Preferences p=w.tutorialPreferences(); check(step(w)==1 && p.category().equals("Appearance"),"Guide opens actual Appearance category");
-        ComboBox<?> app=(ComboBox<?>)field(p,"theme"); app.getSelectionModel().select((app.getSelectionModel().getSelectedIndex()+1)%AppTheme.values().length);
+        ComboBox<?> app=(ComboBox<?>)field(p,"theme");
+        check(app.getItems().subList(0,4).equals(List.of(AppTheme.System,AppTheme.Light,AppTheme.Charcoal,AppTheme.Graphite))
+                && AppTheme.Charcoal.toString().equals("Dark"),"System, Light and Dark precede named themes");
+        app.getSelectionModel().select((app.getSelectionModel().getSelectedIndex()+1)%AppTheme.values().length);
         check(step(w)==2,"Actual theme selection progresses");
         ComboBox<?> palette=(ComboBox<?>)field(p,"palette"); palette.getSelectionModel().select((palette.getSelectionModel().getSelectedIndex()+1)%palette.getItems().size());
         check(step(w)==3,"Actual palette selection progresses");
@@ -220,18 +223,21 @@ public final class SettingsTutorialSmoke {
         p.tutorialTarget("theme"); layout(p.dialog()); snapshot(p.dialog(),"appearance-top");
         snapshot(p.dialog(),"appearance-info");
         UsabilityIterationSmoke.settle(() -> !p.saving(),"Appearance did not autosave");
-        check(guide(w).ended() && !p.ended(),"Acknowledged autosave finishes guide and retains Settings");
+        check(!guide(w).ended(),"Autosave does not dismiss the last tutorial step");
+        guide(w).nextButton().fire();
+        check(guide(w).ended() && !p.ended(),"Finish closes only the guide");
         check(w.profileList().get(1).theme().equals("Phosphor"),"Appearance does not silently recolor every profile");
 
-        w.openTutorial(TutorialDialog.Guide.PASSWORD_PROFILE,false); guide(w).tryItButton().fire();
+        w.openTutorial(TutorialDialog.Guide.NEW_PROFILE,false); w.preferences("Profiles");
         check(step(w)==1,"Profile guide selects actual inline editor");
         button(p.dialog(),"New").fire(); check(step(w)==2 && w.profileList().size()==profilesBefore+1,"New creates one profile");
         @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(p.profiles,"authentication");
-        auth.setValue(Profile.Authentication.PASSWORD); check(step(w)==3,"Actual mode change progresses");
-        ((TextField)field(p.profiles,"host")).setText("127.0.0.1"); check(step(w)==4,"Actual host edit progresses");
-        ((TextField)field(p.profiles,"username")).setText("FIXTURE"); check(step(w)==5,"Actual username edit progresses without reading password");
-        ((CheckBox)field(p.profiles,"remember")).fire(); check(step(w)==6,"Actual login preference progresses");
-        p.profiles.deviceField().setText("DSP1"); check(step(w)==7,"Editing optional device progresses");
+        ((TextField)field(p.profiles,"host")).setText("127.0.0.1"); check(step(w)==3,"Actual host edit progresses");
+        auth.setValue(Profile.Authentication.PASSWORD);
+        ((TextField)field(p.profiles,"username")).setText("FIXTURE");
+        guide(w).nextButton().fire();
+        check(step(w)==4,"Guide accepts either authentication method");
+        p.profiles.deviceField().setText("DSP1"); check(step(w)==5,"Editing optional device progresses");
         snapshot(p.dialog(),"profiles-inline");
         guide(w).nextButton().fire();
     }
@@ -241,7 +247,7 @@ public final class SettingsTutorialSmoke {
         check(guide(w).ended() && w.profileList().size()==3,"Autosave keeps one new profile, with no password/ticket operation");
         check(((ComboBox<?>)field(p,"scope")).getItems().size()==3,"New profile immediately available for appearance in same Settings");
 
-        w.openTutorial(TutorialDialog.Guide.KEYBOARD,false); guide(w).tryItButton().fire();
+        w.openTutorial(TutorialDialog.Guide.KEYBOARD,false); w.preferences("Keyboard Shortcuts");
         check(step(w)==1,"Guide opens actual Keyboard Shortcuts");
         KeyboardEditor keyboard=(KeyboardEditor)field(p,"keyboard");
         ((TextField)field(keyboard,"search")).setText("Zoom in"); check(step(w)==2,"Actual search progresses");
@@ -253,7 +259,8 @@ public final class SettingsTutorialSmoke {
         p.dialog().setWidth(760); p.dialog().setHeight(560); layout(p.dialog()); snapshot(p.dialog(),"keyboard");
         Preferences keysEditor=p;
         UsabilityIterationSmoke.settle(() -> !keysEditor.saving(),"Keyboard edits did not autosave");
-        check(guide(w).ended(),"Actual validated autosave completes keyboard guide");
+        guide(w).nextButton().fire();
+        check(guide(w).ended(),"Finish completes keyboard guide after autosave");
         check(w.shortcutLabel("Zoom in").equals(KeyChord.parse("ctrl shift F9").label()),"Custom first chord is primary, not lexical sorting");
         check(KeyChord.list(w.shortcutOverrides().get("Zoom in")).contains(KeyChord.parse("ctrl shift F10")),"Alternative remains fully editable");
         p.closeSettings();
@@ -265,7 +272,7 @@ public final class SettingsTutorialSmoke {
         dragDivider(w,false); check(step(w)==4,"Resizing rows progresses");
         List<SessionPane> order=w.sessionPanes(); w.dock(order.get(0).id(),order.get(1).id(),Layout.Dock.CENTER);
         check(step(w)==5,"Only an actual swap progresses");
-        guide(w).tryItButton().fire(); p=w.tutorialPreferences();
+        w.preferences("General"); p=w.tutorialPreferences();
         ((CheckBox)p.tutorialTarget("startup")).fire(); check(step(w)==6,"Actual startup control progresses");
         Preferences startupEditor=p; UsabilityIterationSmoke.settle(() -> !startupEditor.saving(),"Startup setting did not autosave");
         snapshot(guide(w).hostStage(),"tutorial");
@@ -274,13 +281,15 @@ public final class SettingsTutorialSmoke {
         ((TextField)p.tutorialTarget("shortcut-name")).setText("Tutorial synthetic shortcut");
         ((Button)p.tutorialTarget("shortcut-create")).fire();
         UsabilityIterationSmoke.settle(() -> !w.exportingShortcut(),"Shortcut export did not finish");
-        check(guide(w).ended(),"Creating the desktop shortcut finishes the pane guide");
+        guide(w).nextButton().fire();
+        check(guide(w).ended(),"The primary action finishes the pane guide");
 
         for (TutorialDialog.Guide type:TutorialDialog.Guide.values()) {
             int count=w.profileList().size(); w.openTutorial(type,false); check(step(w)==0,"Replay restarts "+type);
-            guide(w).skipStepButton().fire(); guide(w).backButton().fire();
-            check(step(w)==0 && !guide(w).skipTutorialButton().isDisabled(),"Back and both skips available in "+type);
-            guide(w).skipTutorialButton().fire(); check(w.profileList().size()==count,"Replay/skip causes no profile changes");
+            check(FxTestSupport.children(guide(w).card()).stream().filter(Button.class::isInstance).count()==2,
+                    "Only Next and the title-bar X in "+type);
+            guide(w).nextButton().fire(); check(step(w)==1,"Next advances in "+type);
+            guide(w).closeButton().fire(); check(w.profileList().size()==count,"Replay and close cause no profile changes");
         }
         p.closeSettings();
         Preferences last=p; UsabilityIterationSmoke.settle(last::ended,"Startup option did not finish saving");

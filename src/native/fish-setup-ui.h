@@ -16,6 +16,7 @@ static BOOL location_controls(void) {
 static int logical_height(void) {
     return HEIGHT+(location_controls() && expanded ? 92 : 0);
 }
+#define COAST_DARK dark_theme
 #include "fish-coast.h"
 #include "fish-start-size.h"
 _Static_assert(WIDTH==FISH_START_WIDTH && HEIGHT==FISH_START_HEIGHT,"Opening art must use the setup canvas");
@@ -36,18 +37,18 @@ static void stop_frames(void) {
     if (frame_timer) { KillTimer(window,FRAME_TIMER); frame_timer=FALSE; }
 }
 static void sync_frames(void) {
-    if (!window || !motion_enabled || contrast || issue || (completed && !finishing) || !IsWindowVisible(window) || IsIconic(window)) {
+    if (!window || !motion_enabled || contrast || issue || completed || !IsWindowVisible(window) || IsIconic(window)) {
         stop_frames(); return;
     }
     if (!frame_timer) {
         frame_time=GetTickCount64();
-        frame_timer=SetTimer(window,FRAME_TIMER,32,NULL)!=0;
+        frame_timer=SetTimer(window,FRAME_TIMER,16,NULL)!=0;
     }
 }
 static void motion_step(FillMotion *m,ULONGLONG now,BOOL animate) {
     double gap=m->goal-m->shown;
     if (gap<=0) return;
-    m->shown+=animate ? gap*(-expm1(-(double)(now-m->last)/440.)) : gap;
+    m->shown+=animate ? gap*(-expm1(-fmin(80.,(double)(now-m->last))/440.)) : gap;
     if (m->goal-m->shown<.0005) m->shown=m->goal;
     m->last=now;
 }
@@ -55,7 +56,7 @@ static void advance_frame(BOOL animate) {
     ULONGLONG now=GetTickCount64();
     if (finishing) {
         double t=animate ? unit((double)(now-finish_start)/660.) : 1;
-        motion.shown=finish_from+(1-finish_from)*(t*t*(3-2*t));
+        motion.shown=finish_from+(1-finish_from)*(t*t*t*(10+t*(-15+6*t)));
         if (t==1) motion.shown=1;
     } else motion_step(&motion,now,animate);
     if (animate) {
@@ -88,8 +89,7 @@ static void apply_motion_preference(BOOL enabled) {
     sync_frames();
 }
 static void motion_preference(void) {
-    BOOL enabled=FALSE;
-    apply_motion_preference(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0) && enabled);
+    apply_motion_preference(coast_allows_animation());
 }
 static void set_progress(int value) {
     BOOL was_measured=progress_value>=0;
@@ -137,9 +137,9 @@ static void paint_button(HWND control,HDC dc) {
     } else {
         RECT tx=r; UINT align=DT_CENTER;
         if (control==install || control==change) {
-            COLORREF fill=control==change ? panel : RGB(248,246,255);
+            COLORREF fill=control==change ? panel : dark_theme ? RGB(55,74,95) : RGB(249,249,255);
             fill=contrast ? panel : mix(fill,accent,pushed ? .24 : hot ? .14 : 0);
-            ink=contrast ? text : control==install ? RGB(52,47,85) : ink;
+            ink=contrast || dark_theme ? text : control==install ? RGB(52,47,85) : ink;
             pill(dc,r,6,fill,contrast ? text : control==install ? mix(accent,fill,.48) : divider);
             if (control==install && !busy && !issue && !completed) {
                 tx.right-=px(16);
@@ -209,16 +209,16 @@ static void position(void) {
     int h=logical_height();
     place(minimize,WIDTH-68,0,32,33,TRUE); place(cancel,WIDTH-36,0,31,33,TRUE);
     EnableWindow(cancel,!busy);
-    place(options,26,issue ? h-42 : 131,150,28,config || editable);
+    place(options,26,issue ? h-42 : busy ? 140 : 131,150,28,config || editable);
     place(folder,26,183,397,24,details); place(change,432,181,82,28,details);
     place(all_users,26,219,440,26,details);
     place(open_app,26,h-46,216,28,config);
     BOOL action=(config || can_retry || offer_quarantine || completed) && !finishing && !reboot && !fatal;
-    place(install,WIDTH-105,h-42,94,28,action);
-    place(details_button,WIDTH-(action ? 192 : 105),h-42,80,28,issue && !busy);
+    place(install,WIDTH-119,h-44,108,32,action);
+    place(details_button,WIDTH-(action ? 207 : 115),h-44,84,32,issue && !busy);
     EnableWindow(open_app,!busy); EnableWindow(options,!busy); EnableWindow(install,!busy);
     if (busy && config) SetWindowTextW(install,L"Installing\u2026");
-    place(description,26,100,issue ? WIDTH-52 : 285,issue ? 60 : 27,TRUE);
+    place(description,26,102,issue ? WIDTH-52 : 330,issue ? 66 : compact_view() ? (updating ? 46 : 36) : 26,TRUE);
     /* The fish itself is the native progress element, not a second track below it. */
     place(progress_bar,FISH_X,FISH_Y,FISH_W,FISH_H,compact_view() && !issue && (!completed || finishing));
     SetWindowPos(progress_bar,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
@@ -253,7 +253,7 @@ static void surface(HDC dc,int w,int h,BOOL children) {
     if (children) {
         HWND child=GetWindow(window,GW_CHILD);
         for (HWND c=child ? GetWindow(child,GW_HWNDLAST) : NULL;c;c=GetWindow(c,GW_HWNDPREV)) {
-            if (!(GetWindowLongPtrW(c,GWL_STYLE)&WS_VISIBLE)) continue;
+            if (c==progress_bar || !(GetWindowLongPtrW(c,GWL_STYLE)&WS_VISIBLE)) continue;
             POINT p={0,0}; MapWindowPoints(c,window,&p,1);
             int save=SaveDC(dc); SetViewportOrgEx(dc,p.x,p.y,NULL);
             RECT child; GetClientRect(c,&child); IntersectClipRect(dc,0,0,child.right,child.bottom);

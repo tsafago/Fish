@@ -173,21 +173,25 @@ public final class PaneTransferSmoke {
                 fxRun(() -> view.restoreDisplay(display));
                 System.out.println("Fixture display: "+fx(() -> Screen.getScreens().size()+" monitor(s), output scale "+a.stage().getOutputScaleX()));
                 transact(p,1);
-                // Real right-click menu on the pane; invoke its actual bound command.
+                // The right-click menu still works, but arranging panes uses drag only.
                 fxRun(() -> a.activate(a.sessionPanes().getLast()));
                 long head=client(a,fx(() -> p.tutorialDragTarget().localToScene(28,6)));
                 post(a,0x200,0,head); post(a,0x204,2,head); post(a,0x205,0,head);
                 await(() -> Window.getWindows().stream().anyMatch(w -> w instanceof ContextMenu m && m.getOwnerWindow()==a.stage()),"Pane menu");
                 fxRun(() -> {
                     var menu=(ContextMenu)Window.getWindows().stream().filter(w -> w instanceof ContextMenu m && m.getOwnerWindow()==a.stage()).findFirst().orElseThrow();
-                    var item=menu.getItems().stream().filter(i -> i.getText().equals("Detach pane")).findFirst().orElseThrow();
-                    menu.hide(); item.fire();
+                    check(menu.getItems().stream().noneMatch(i -> Set.of("Detach pane","Swap panes...","Arrange pane...","Undo pane arrangement").contains(i.getText())),
+                            "Pane arrangement actions remain in the context menu");
+                    menu.hide();
                 });
+                drag(p,client(a,new Point2D(a.getWidth()+32,160)),false);
+                await(() -> p.workspace()!=a,"Drag-out did not move the pane");
                 var detached=fx(p::workspace);
-                check(detached!=a && fx(() -> detached.active()==p && detached.paneCount()==1 && !a.hasPane(p.id())),"Menu failed to move the pane");
+                check(fx(() -> detached.active()==p && detached.paneCount()==1 && !a.hasPane(p.id())),"Drag-out did not preserve the pane");
                 fxRun(() -> position(detached,true));
                 transact(p,2);
-                check(!fx(() -> detached.command("Detach pane").isEnabled()),"Lone pane must not create another stage");
+                drag(p,client(detached,new Point2D(detached.getWidth()+32,160)),false);
+                check(fx(() -> p.workspace()==detached && app.windows().size()==2),"Lone pane must not create another stage");
                 long back=over(p,a);
                 drag(p,back,true);
                 check(fx(() -> p.workspace()==detached && app.windows().size()==2),"Escape committed the drop");

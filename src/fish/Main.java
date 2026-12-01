@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.5";
+    public static final String VERSION = "0.10.6";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");
@@ -102,7 +102,6 @@ public final class Main {
             });
             if (claim.forwarded()) return;
             openedClaim=claim;
-            StartupBanner.openOnce();
             Ui.FxBoot.startAsync();
             java.util.concurrent.CompletableFuture<Void> awtWarmup=java.util.concurrent.CompletableFuture.runAsync(() -> {
                 try {
@@ -115,6 +114,7 @@ public final class Main {
             openedHost=host;
             StateStore.State state=demonstration ? demoState(Objects.requireNonNull(host).port()) : WorkspaceRecovery.load(store);
             if (state==null) { claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return; }
+            StartupBanner.openOnce(state.appTheme(),state.appearance().custom().orElse(null));
             java.util.concurrent.CompletableFuture<Void> fontWarmup=awtWarmup.thenRunAsync(() -> {
                 try {
                     java.awt.Font resolved=TerminalFonts.resolve(state.appearance().font());

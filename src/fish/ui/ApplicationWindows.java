@@ -115,7 +115,7 @@ public final class ApplicationWindows {
 
     private SavedLayout recipe(UUID id) {
         return shared.savedLayouts().stream().filter(s -> s.id().equals(id)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Shortcut is unavailable. Open Fish normally and create a new shortcut in Settings > Shortcuts."));
+                .orElseThrow(() -> new IllegalArgumentException("Shortcut is unavailable. Open Fish normally and create a new shortcut in Settings > Desktop Shortcuts."));
     }
 
     public boolean openLayout(UUID id) {

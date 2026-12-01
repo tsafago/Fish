@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "fish-start-dots.h"
+#include "fish-coast-start.h"
 
 static HDESK desktop;
 static WCHAR name[64],command[32768];
@@ -55,56 +55,41 @@ static BOOL CALLBACK report(HWND h,LPARAM ignored) {
     if (IsWindowVisible(h)) { WCHAR title[160]; GetWindowTextW(h,title,ARRAYSIZE(title)); fwprintf(stderr,L"  visible: %ls\n",title); }
     return TRUE;
 }
-/* Use a synthetic even ground to isolate the moving pixels, without touching
-   Windows animation or contrast settings or holding the real splash open. */
 static void check_pulse(void) {
     enum { W=680,H=216,N=W*H };
-    BITMAPINFO *art=calloc(1,sizeof(BITMAPINFOHEADER)+N*4);
-    DWORD *frame=malloc(N*4),*first=malloc(N*4),*pixels=NULL;
-    check(art && frame && first,"offscreen frame");
-    art->bmiHeader=(BITMAPINFOHEADER){.biSize=sizeof(BITMAPINFOHEADER),.biWidth=W,.biHeight=-H,.biPlanes=1,.biBitCount=32};
-    DWORD *base=(DWORD *)((BYTE *)art+sizeof(BITMAPINFOHEADER));
-    for (int i=0;i<N;i++) frame[i]=base[i]=0x9fe0d4;
+    BITMAPINFO art={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=W,.biHeight=-H,.biPlanes=1,.biBitCount=32}};
+    DWORD *first=malloc(N*4),*pixels=NULL;
     HDC dc=CreateCompatibleDC(NULL);
-    HBITMAP image=CreateDIBSection(dc,art,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
-    check(dc && image && pixels,"offscreen DIB"); HGDIOBJ old=SelectObject(dc,image);
-    CoastBanner coast={.art=art,.frame=frame}; RECT r={0,0,W,H};
-    for (int mode=0;mode<3;mode++) {
-        coast.moving=mode==0; coast.plain=mode==2;
-        paint_frame(dc,&r,&coast,0); GdiFlush(); memcpy(first,pixels,N*4);
-        paint_frame(dc,&r,&coast,320); GdiFlush();
-        int changed[3]={0};
-        for (int i=0;i<N;i++) {
-            int x=i%W,y=i/W,k=x<117 ? 0 : x<136 ? 1 : 2;
-            BOOL in_well=hypot(x-(107+k*19),y-108)<8;
-            DWORD c=pixels[i]&0xffffff;
-            if (coast.plain) check(in_well ? c==0 || c==0xffffff : c==0xffffff,"high contrast decoration");
-            if (first[i]!=pixels[i]) { check(in_well && coast.moving,"shore, reduced motion or high contrast moved"); changed[k]++; }
-        }
+    HBITMAP image=CreateDIBSection(dc,&art,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+    check(first && dc && image && pixels,"offscreen DIB"); HGDIOBJ old=SelectObject(dc,image);
+    RECT r={0,0,W,H};
+    for (int dark=0;dark<2;dark++) {
+        paint_start_coast(dc,&r,FALSE,dark,TRUE,0); GdiFlush(); memcpy(first,pixels,N*4);
+        double initial_edge=shore_edges[108];
+        paint_start_coast(dc,&r,FALSE,dark,TRUE,16);
+        check(shore_edges[108]>initial_edge && shore_edges[108]-initial_edge<6,"shore did not interpolate east between ticks");
+        paint_start_coast(dc,&r,FALSE,dark,TRUE,600); GdiFlush();
+        DWORD sea=pixels[40*W+75],sand=pixels[155*W+630];
+        int shifted=0;
+        for (int y=18;y<72;y++) for (int x=22;x<98;x++)
+            if (pixels[y*W+x]!=first[y*W+x]) shifted++;
+        check(shore_edges[108]>initial_edge+40 && shore_edges[108]<W && shifted>200 && sand==first[155*W+630],
+            "startup water/shore did not move east, or dry sand moved");
+        check(dark ? (sea>>16)<100 && (sand>>16)<100 :
+            (int)(sea>>8&255)-(int)(sea>>16)>25 && (int)(sand>>16)-(int)(sand&255)>35,"distinct themed sea and sand");
         for (int k=0;k<3;k++) {
             int p=W*108+107+k*19;
-            check((pixels[p]&0xffffff)!=(coast.plain ? 0xffffff : base[p]),"missing stationary dot");
-            if (coast.moving) check(changed[k]>25 && (k ? first[p]>pixels[p] : first[p]<pixels[p]),"missing staggered pulse");
+            check(first[p]!=pixels[p],"missing staggered dot motion");
         }
+        paint_start_coast(dc,&r,FALSE,dark,FALSE,0); GdiFlush(); memcpy(first,pixels,N*4);
+        paint_start_coast(dc,&r,FALSE,dark,FALSE,600); GdiFlush();
+        check(!memcmp(first,pixels,N*4),"reduced-motion coast moved");
     }
-    SelectObject(dc,old); DeleteObject(image); DeleteDC(dc); free(first); free(frame); free(art);
-}
-
-static void check_water(void) {
-    enum { W=680,H=216,N=W*H };
-    DWORD *ground=malloc(N*4),*frame=malloc(N*4);
-    check(ground && frame,"water motion buffers");
-    for (int i=0;i<N;i++) ground[i]=frame[i]=(i%W)%16*0x071109+0x207080;
-    start_water(frame,ground,W,-H,TRUE,1030);
-    int changed=0;
-    for (int i=0;i<N;i++) if (frame[i]!=ground[i]) {
-        check(i%W<coast_line((i/W+.5)/H),"sand or shoreline animated");
-        changed++;
-    }
-    check(changed>W*H/10,"missing water motion");
-    start_water(frame,ground,W,-H,FALSE,1030);
-    check(!memcmp(frame,ground,N*4),"reduced motion doesn't restore original water");
-    free(frame); free(ground);
+    paint_start_coast(dc,&r,TRUE,TRUE,TRUE,340); GdiFlush();
+    check((pixels[0]&0xffffff)==dib(GetSysColor(COLOR_WINDOW)) &&
+        (pixels[108*W+126]&0xffffff)==dib(GetSysColor(COLOR_WINDOWTEXT)),"ignored high-contrast system colors");
+    reset_art();
+    SelectObject(dc,old); DeleteObject(image); DeleteDC(dc); free(first);
 }
 
 /* Print the fixture HWND only, never the desktop. */
@@ -123,22 +108,17 @@ static void check_frame(HWND hwnd) {
     check(dc && image && bits,"capture surface");
     HGDIOBJ old=SelectObject(dc,image);
     check(PrintWindow(hwnd,dc,PW_CLIENTONLY),"print banner"); GdiFlush();
-    int glyphs=0,lo=255,hi=0,sand=0,aqua=0;
-    for (int j=0;j<h;j++) for (int i=0;i<w;i++) {
-        int x=i*680/w,y=j*216/h; DWORD c=bits[(size_t)j*w+i]; int red=(c>>16)&255;
-        if (x>=24 && x<150 && y>=42 && y<=78 && red<105) glyphs++;
-        if (x>=22 && x<88 && y>=88 && y<158) {
-            lo=min(lo,red); hi=max(hi,red); if ((int)((c>>8)&255)-red>=32) aqua++;
-        }
-        if (x>585 && x<640 && y>145 && y<172 && red>(int)(c&255)+40) sand++;
-    }
     HIGHCONTRASTW hc={.cbSize=sizeof(hc)};
     BOOL plain=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
-    check(glyphs==0 && (plain ? hi==255 && lo==255 && sand==0 : hi-lo>=10 && aqua>20 && sand>20),
-        "visible header or missing pastel water/sand");
+    DWORD water=bits[(size_t)(h/2)*w+MulDiv(90,w,680)]&0xffffff;
+    DWORD sand=bits[(size_t)MulDiv(160,h,216)*w+MulDiv(630,w,680)]&0xffffff;
+    BOOL dark=!plain && (sand>>16)<100;
+    check(plain ? water==dib(GetSysColor(COLOR_WINDOW)) && sand==water : water!=sand,
+        "missing themed water and sand");
     int runs=0; BOOL prior=FALSE;
     for (int i=MulDiv(90,w,680);i<MulDiv(164,w,680);i++) {
-        BOOL ink=((bits[(size_t)(h/2)*w+i]>>16)&255)<110;
+        DWORD color=bits[(size_t)(h/2)*w+i]&0xffffff;
+        BOOL ink=plain ? color==dib(GetSysColor(COLOR_WINDOWTEXT)) : dark ? (color>>16)>135 : (color>>16)<85;
         if (ink && !prior) runs++;
         prior=ink;
     }
@@ -182,6 +162,7 @@ static void transition(BOOL recovery) {
     check(FALSE,"cold start did not yield to the expected window");
 }
 int wmain(int argc,WCHAR **argv) {
+    if (argc==2 && !wcscmp(argv[1],L"--paint-only")) { check_pulse(); return 0; }
     if ((argc!=4 && argc!=5) || swprintf(command,ARRAYSIZE(command),L"\"%ls\"",argv[1])<=0) return 2;
     evidence=argc==5 ? argv[4] : NULL;
     swprintf(name,ARRAYSIZE(name),L"FishBannerTest-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
@@ -190,7 +171,6 @@ int wmain(int argc,WCHAR **argv) {
     check(desktop && SetThreadDesktop(desktop),"create inactive desktop");
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check_pulse();
-    check_water();
     job=CreateJobObjectW(NULL,NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits={0};
     limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

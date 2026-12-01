@@ -112,7 +112,7 @@ public final class ShortcutRefinementSmoke {
         Workspace w=f.workspace; int profiles=w.profileList().size();
         w.executeCommand("Tutorial: Desktop shortcuts");
         check(step(w)==0 && w.savedLayouts().isEmpty() && !w.active().busy(),"Opening guide has no session, profile or recipe side effects");
-        guide(w).skipStepButton().fire(); guide(w).skipStepButton().fire();
+        guide(w).nextButton().fire(); guide(w).nextButton().fire();
         check(step(w)==2,"Shortcut guide can skip profile/add without connecting");
         w.executeCommand("Saved layouts / shortcuts...");
         Preferences p=w.tutorialPreferences();
@@ -141,13 +141,12 @@ public final class ShortcutRefinementSmoke {
         layout(p.dialog());
         image(p.dialog().getScene().getRoot(),"shortcut-settings");
         image(guide(w).card(),"desktop-guide");
-        guide(w).backButton().fire(); check(step(w)==4,"Back remains available after actual export");
-        guide(w).skipTutorialButton().fire(); check(guide(w).ended(),"Guide is skippable at export stage");
+        guide(w).nextButton().fire(); check(guide(w).ended(),"Finish closes the guide after export");
         int saved=w.savedLayouts().size();
         w.executeCommand("Tutorial: Desktop shortcuts");
         check(step(w)==0 && w.profileList().size()==profiles && w.savedLayouts().size()==saved && !w.active().busy(),
                 "Replay resets progress without new sessions, recipes or profile changes");
-        guide(w).skipTutorialButton().fire(); p.closeSettings();
+        guide(w).closeButton().fire(); p.closeSettings();
     }
 
     private static void transactions(Path root,ShortcutFixture shell) throws Exception {

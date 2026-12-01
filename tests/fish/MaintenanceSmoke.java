@@ -89,7 +89,7 @@ public final class MaintenanceSmoke {
         Profile first=Profile.kerberosDefault(),second=first.duplicate(),third=first.duplicate();
         Layout layout=Layout.bounded(List.of(new Layout.Leaf(UUID.randomUUID(),first.id()),new Layout.Leaf(UUID.randomUUID(),second.id())));
         first=first.withLayout(layout.encode()); second=second.withLayout(layout.encode());
-        var updates=new UpdateSettings(false,UpdateSettings.Channel.STABLE,"0.7.2");
+        var updates=new UpdateSettings(false,UpdateSettings.Channel.STABLE,"0.7.2",true);
         StateStore.State state=new StateStore.State(List.of(first,second,third),layout,1200,800,AppTheme.Charcoal,first.id(),
                 Map.of(),false,Appearance.defaults(),StateStore.Tutorial.COMPLETED,true,updates);
         List<Profile> moved=ProfileManagement.move(state.profiles(),second.id(),-1);
@@ -120,9 +120,17 @@ public final class MaintenanceSmoke {
             legacy.remove("addProfile"); legacy.remove("savedLayouts"); legacy.remove("selectedLayout");
             legacy.remove("windows"); legacy.remove("info.footerDevice");
             legacy.remove("updates.startup"); legacy.remove("updates.channel"); legacy.remove("updates.ignoredVersion");
+            legacy.remove("updates.startupPatches");
             var migrated=store.decode(legacy);
             check(migrated.profiles().equals(state.profiles()) && migrated.connectOnStartup(),"Version 10 Kerberos/profile/startup metadata preserved");
             check(migrated.updates().equals(UpdateSettings.defaults()),"Version 10 receives explicit update defaults");
+            var beforePatches=StateStore.properties(state);
+            beforePatches.remove("updates.startupPatches");
+            check(store.decode(beforePatches).updates().equals(new UpdateSettings(false,UpdateSettings.Channel.STABLE,"0.7.2")),
+                    "Existing update preferences retain startup, channel and hidden version with patches off");
+            beforePatches.setProperty("updates.startupPatches","yes");
+            rejects(() -> store.decode(beforePatches),"Invalid patch preference is not silently accepted");
+            check(updates.ignore("0.8.0").startupPatches(),"Hiding a version preserves the patch preference");
             var bad=(Properties)legacy.clone(); bad.setProperty("updates.startup","false");
             rejects(() -> store.decode(bad),"Reject relabeled new preferences");
             StateStore.State loaded=store.load();
@@ -212,6 +220,9 @@ public final class MaintenanceSmoke {
             check(service.check("1.0.0",stable,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade to an older stable release");
             check(service.check("3.0.0",all,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade an opted-in client");
             check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(betaRelease),"Preview preference is not changed by a stable check");
+            check(service.check("0.10.6",stable,false,new Updates.Cancel()).orElseThrow().equals(stableRelease)
+                            && service.check("0.10.6",all,false,new Updates.Cancel()).orElseThrow().equals(betaRelease),
+                    "Startup scope still selects the highest eligible release across pages and channels");
             http.data.put(page(2),bytes(ConfigSchema.json(List.of(release("1.0.0",true),incomplete))));
             check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(stableRelease),
                     "Stable wins a version tie across pages");
@@ -225,34 +236,62 @@ public final class MaintenanceSmoke {
                         "No intermediate version is downloaded");
                 service.launch(download,12345,root);
                 check(platform.launches==1,"Exactly one installer is handed to the synthetic launcher");
+                    }
+                    for (String invalid:List.of(
+                            next("https://evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
+                            next("https://api.github.com/repos/other/Fish/releases?per_page=30&page=2"),
+                            next("https://api.github.com@evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
+                            next(page(1).toString()),next(page(3).toString()),next(page(2)+"&extra=true"),
+                            next(page(2)+"#fragment"),githubNext+", "+githubNext,"<malformed>; rel=\"next")) {
+                        int before=http.requests;
+                        http.links.put(page(1),List.of(invalid));
+                        rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Reject unsafe/inconsistent pagination");
+                        check(http.requests==before+1,"Invalid pagination is not fetched and cannot offer a partial result");
+                    }
+                    http.links.put(page(1),List.of(githubNext));
+                    http.data.remove(page(2));
+                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"A failed later page cannot offer an intermediate release");
+                    http.cancelAfterPage=page(1);
+                    int before=http.requests;
+                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Cancellation between pages cannot offer a partial result");
+                    check(http.requests==before+1,"Cancelled check stops before requesting another page");
+                    http.cancelAfterPage=null;
+                    for (int i=1;i<=10;i++) {
+                        http.data.put(page(i),bytes(ConfigSchema.json(List.of(release("0.10.7",false)))));
+                        http.links.put(page(i),List.of(next(page(i+1).toString())));
+                    }
+                    before=http.requests;
+                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"An incomplete bounded scan cannot offer an intermediate release");
+                    check(http.requests==before+10,"Release collection traversal is bounded");
+                }
             }
-            for (String invalid:List.of(
-                    next("https://evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
-                    next("https://api.github.com/repos/other/Fish/releases?per_page=30&page=2"),
-                    next("https://api.github.com@evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
-                    next(page(1).toString()),next(page(3).toString()),next(page(2)+"&extra=true"),
-                    next(page(2)+"#fragment"),githubNext+", "+githubNext,"<malformed>; rel=\"next")) {
-                int before=http.requests;
-                http.links.put(page(1),List.of(invalid));
-                rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Reject unsafe/inconsistent pagination");
-                check(http.requests==before+1,"Invalid pagination is not fetched and cannot offer a partial result");
-            }
-            http.links.put(page(1),List.of(githubNext));
-            http.data.remove(page(2));
-            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"A failed later page cannot offer an intermediate release");
-            http.cancelAfterPage=page(1);
-            int before=http.requests;
-            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Cancellation between pages cannot offer a partial result");
-            check(http.requests==before+1,"Cancelled check stops before requesting another page");
-            http.cancelAfterPage=null;
-            for (int i=1;i<=10;i++) {
-                http.data.put(page(i),bytes(ConfigSchema.json(List.of(release("0.10.7",false)))));
-                http.links.put(page(i),List.of(next(page(i+1).toString())));
-            }
-            before=http.requests;
-            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"An incomplete bounded scan cannot offer an intermediate release");
-            check(http.requests==before+10,"Release collection traversal is bounded");
-        }
+
+            private static void patchScope() throws IOException {
+                var http=new FakeTransport();
+                var all=UpdateSettings.Channel.PREVIEW_PATCHES;
+                var stable=UpdateSettings.Channel.STABLE;
+                try (Updates service=new Updates(http,new FakePlatform())) {
+                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.10.10",true),
+                            release("0.10.7",false),release("0.10.8",false)))));
+                    check(service.check("0.10.7",all,false,new Updates.Cancel()).isEmpty()
+                                    && service.check("0.10.7",stable,false,new Updates.Cancel()).isEmpty(),
+                            "Automatic checks skip newer same-line patches by default in either channel");
+                    check(service.check("0.10.7",all,true,new Updates.Cancel()).orElseThrow().version().patch()==10
+                                    && service.check("0.10.7",stable,new Updates.Cancel()).orElseThrow().version().patch()==8,
+                            "Opted-in and manual checks include patches without changing channel");
+                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.10.10",true),release("0.11.3",false),
+                            release("0.11.0",false),release("0.12.0",true)))));
+                    check(service.check("0.10.8",stable,false,new Updates.Cancel()).orElseThrow().version().equals(Updates.Version.parse("0.11.3")),
+                            "Jump directly to the latest newer minor line even when it ends in a patch");
+                    check(service.check("0.10.8",all,false,new Updates.Cancel()).orElseThrow().version().equals(Updates.Version.parse("0.12.0")),
+                            "Keep a newer beta minor eligible in the all-releases channel");
+                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.12.0",false),release("2.0.0",true),
+                            release("0.10.8",false),release("1.0.0",false),release("0.11.3",false)))));
+                    check(service.check("0.10.8",all,false,new Updates.Cancel()).orElseThrow().version().major()==2
+                                    && service.check("0.10.8",stable,false,new Updates.Cancel()).orElseThrow().version().major()==1
+                                    && service.check("2.1.0",all,false,new Updates.Cancel()).isEmpty(),
+                            "Select the latest major release without allowing downgrades");
+                }
     }
     private static final class FakePlatform implements Updates.Platform {
         int inspections,launches; boolean refuse;
@@ -303,6 +342,7 @@ public final class MaintenanceSmoke {
         Path root=Files.createTempDirectory("Fish-071-fixtures-");
         try {
             versions();
+            patchScope();
             if (!Arrays.asList(args).contains("--updates-only")) state(root);
             downloads(root);
             pagination(root);

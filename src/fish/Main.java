@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.7";
+    public static final String VERSION = "0.10.8";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");

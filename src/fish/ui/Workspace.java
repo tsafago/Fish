@@ -315,6 +315,7 @@ public final class Workspace {
 
         shell.getStyleClass().add("fish-window-shell");
         shell.getChildren().addAll(windowTop,windowBottom,windowLeft,windowRight,activeOutline);
+        activeOutline.setViewOrder(-3.0);
         updateWindowOutline();
 
         menuBar=buildMenus();
@@ -641,7 +642,12 @@ public final class Workspace {
 
     public boolean closing() { return closing || application!=null && application.closing(); }
     public UpdateSettings updateSettings() { return updateSettings; }
-    public void updateSettings(UpdateSettings value) { updateSettings=Objects.requireNonNull(value); changed(); }
+    public void updateSettings(UpdateSettings value) { applyUpdateSettings(value); changed(); }
+    private void applyUpdateSettings(UpdateSettings value) {
+        UpdateSettings previous=updateSettings;
+        updateSettings=Objects.requireNonNull(value);
+        if (!previous.equals(value)) updates.settingsChanged(previous,value);
+    }
     public Path dataDirectory() { return store.file().getParent(); }
 
     public void showTutorial() { openTutorial(false); }
@@ -952,6 +958,11 @@ public final class Workspace {
         return r;
     }
 
+    private static double fullDevicePixels(double size,double scale) {
+        // The last partial pixel can be clipped by the scene during fractional-DPI resize.
+        return Math.floor(size*scale+1e-6);
+    }
+
     private void layoutWindowOutline() {
         boolean vis=showFallbackOutline && shell.getWidth()>0 && shell.getHeight()>0;
         windowTop.setVisible(vis);
@@ -962,8 +973,8 @@ public final class Workspace {
         double s=Ui.scaleFor(shell);
         double px=Ui.hairline(s);
         double w=shell.getWidth(),h=shell.getHeight();
-        double rightX=Math.max(0,(Math.ceil(w*s-1e-6)-1.0)/s);
-        double bottomY=Math.max(0,(Math.ceil(h*s-1e-6)-1.0)/s);
+        double rightX=Math.max(0,(fullDevicePixels(w,s)-1.0)/s);
+        double bottomY=Math.max(0,(fullDevicePixels(h,s)-1.0)/s);
         String style="-fx-background-color: "+Ui.hex(ColorRole.DIVIDER)+";";
         for (Region r:List.of(windowTop,windowBottom,windowLeft,windowRight)) Ui.setStyleIfChanged(r,style);
         windowTop.resizeRelocate(0,0,rightX+px,px);
@@ -987,9 +998,9 @@ public final class Workspace {
         if (Math.abs(start.getY()-content.localToScene(0,0).getY())<=1 && chrome.isVisible()) top--;
         top=Math.max(0,top);
         double right=Math.abs(end.getX()-contentEnd.getX())<=1
-                ? Math.ceil(shell.getWidth()*s-1e-6) : Math.round(end.getX()*s)+1;
+                ? fullDevicePixels(shell.getWidth(),s) : Math.round(end.getX()*s)+1;
         double bottom=Math.abs(end.getY()-contentEnd.getY())<=1
-                ? Math.ceil(shell.getHeight()*s-1e-6) : Math.round(end.getY()*s)+1;
+                ? fullDevicePixels(shell.getHeight(),s) : Math.round(end.getY()*s)+1;
         int bg=background.getRGB()&0xffffff;
         int ink=Ui.color(ColorRole.FOCUS).getRGB()&0xffffff;
         if (HostPalette.contrastRatio(ink,bg)<3.25)
@@ -2133,7 +2144,7 @@ public final class Workspace {
         if (!ids.contains(lastProfile)) lastProfile=replacement;
         Appearance previous=appearance;
         appearance=value.appearance(); highlightActive=value.highlightActive();
-        connectOnStartup=value.connectOnStartup(); updateSettings=value.updates(); tutorialStatus=value.tutorial(); keyboardRecovery=value.keyboardRecovery();
+        connectOnStartup=value.connectOnStartup(); applyUpdateSettings(value.updates()); tutorialStatus=value.tutorial(); keyboardRecovery=value.keyboardRecovery();
         applyQueueNoticeSetting(value.skipQueueNotice());
         autoResetTypingErrors=value.autoResetTypingErrors();
         shortcuts.apply(value.shortcuts(),profileList());

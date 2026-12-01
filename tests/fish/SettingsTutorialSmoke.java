@@ -178,7 +178,7 @@ public final class SettingsTutorialSmoke {
         @SuppressWarnings("unchecked") ListView<String> nav=(ListView<String>)field(p,"navigation");
         check(List.copyOf(nav.getItems()).equals(List.of("Appearance","Profiles","Shortcuts","Keyboard Shortcuts","General","Updates")),
                 "Direct understandable category index");
-        for (String control:List.of("theme","palette","effect","font","header","footer","outline"))
+        for (String control:List.of("theme","palette","font","header","footer","outline"))
             check(p.tutorialTarget(control)!=null,"Real inline Appearance control: "+control);
         for (String title:List.of("Copy selection / screen","Paste into fields","Add pane","Zoom in")) {
             AppCommand command=w.commands().stream().filter(c -> c.title.equals(title)).findFirst().orElseThrow();
@@ -187,18 +187,32 @@ public final class SettingsTutorialSmoke {
         }
         check(w.shortcutLabel("Copy selection / screen").equals(KeyChord.parse("ctrl C").label()),"Common Copy chord is primary");
         p.select("Profiles"); check(p.profiles.getParent()!=null && button(p.dialog(),"New")!=null,"Actual profile editor inline, not a launcher");
-        @SuppressWarnings("unchecked") ComboBox<String> profilePalette=(ComboBox<String>)field(p.profiles,"terminalColors");
+        ComboBox<String> profilePalette=p.profiles.terminalColorCombo();
+        check(Preferences.paletteLabel("Orchid").equals("Purple")
+                && Preferences.paletteLabel("Crimson vivid").equals("Vivid red")
+                && Preferences.paletteLabel("Amber").equals("Soft orange"),"Familiar color labels leave stored palette keys intact");
+        Profile other=w.profileList().getLast();
         profilePalette.setValue("Amber");
+        p.profiles.terminalEffectCombo().setValue("Soft glow");
         check(w.profileList().getFirst().theme().equals("Amber"),"Profiles saves its own palette override");
+        check(w.profileList().getFirst().effect().equals("Soft glow") && w.profileList().getLast().equals(other),
+                "Profile appearance edits cannot touch another profile");
+        p.profiles.terminalEffectCombo().setValue("None");
         profilePalette.setValue(Profile.INHERIT_PALETTE);
         p.select("Appearance");
-        ((CheckBox)field(p,"defaultColors")).fire();
+        check(p.paletteCombo().getAccessibleText().equals("Default terminal color")
+                && !p.paletteCombo().getItems().contains(Profile.INHERIT_PALETTE),
+                "Appearance directly edits the default palette, not a workstation");
         p.paletteCombo().setValue("Orchid");
         check(w.active().terminalPalette().equals("Orchid") && w.active().profile().theme().equals(Profile.INHERIT_PALETTE),
                 "Editing the default updates an inheriting pane without replacing the sentinel");
         profilePalette.setValue("Mint");
         check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals("Orchid"),
                 "A profile override does not replace the default");
+        p.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
+        p.primaryHex().setText("#7054a0");
+        check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals("#7054A0"),
+                "Custom default RGB persists in the shared setting without replacing a profile override");
         profilePalette.setValue("Phosphor");
         p.select("Profiles");
         @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(p.profiles,"authentication");
@@ -208,6 +222,33 @@ public final class SettingsTutorialSmoke {
         check(!((CheckBox)field(p.profiles,"remember")).isSelected(),"Mode toggling retains the user's later off choice");
         p.closeSettings();
         UsabilityIterationSmoke.settle(p::ended,"Profile mode edits did not finish saving");
+        StateStore.State saved=fixture.store.load();
+        check(saved.appearance().terminalPalette().equals("#7054A0") && saved.profiles().getFirst().theme().equals("Phosphor")
+                && saved.profiles().getLast().equals(other),"Default RGB and explicit palette round-trip independently");
+    }
+
+    private static void compactSettings(Fixture fixture) throws Exception {
+        Preferences p=new Preferences(fixture.workspace,"General");
+        try {
+            Stage stage=p.dialog();
+            stage.setWidth(stage.getMinWidth());
+            stage.setHeight(stage.getMinHeight());
+            Ui.setScaleOverride(1.5);
+            layout(stage);
+            ComboBox<?> shortcut=(ComboBox<?>)p.tutorialTarget("startup-layout");
+            HBox row=(HBox)shortcut.getParent();
+            Label label=(Label)row.getChildren().getFirst();
+            check(label.getLabelFor()==shortcut && shortcut.getLayoutX()-label.getBoundsInParent().getMaxX()<=13
+                            && shortcut.getBoundsInParent().getMaxX()<=row.getWidth()+.5,
+                    "Default Fish shortcut label and selector sit together inside the minimum-width General form");
+            check(children(stage).stream().noneMatch(n -> n instanceof Label l && l.getText().startsWith("If a chosen Desktop shortcut")),
+                    "The startup selector has no redundant helper paragraph");
+            if (evidence!=null) FxTestSupport.writeSnapshot(stage.getScene().getRoot(),1.5,evidence.resolve("general-min-150.png"));
+            p.select("Appearance"); layout(stage);
+            if (evidence!=null) FxTestSupport.writeSnapshot(stage.getScene().getRoot(),1.5,evidence.resolve("appearance-min-150.png"));
+            p.select("Profiles"); layout(stage);
+            if (evidence!=null) FxTestSupport.writeSnapshot(stage.getScene().getRoot(),1.5,evidence.resolve("profiles-min-150.png"));
+        } finally { Ui.setScaleOverride(0); p.forceDispose(); }
     }
 
     private static void tutorials(Fixture fixture) throws Exception {
@@ -259,7 +300,7 @@ public final class SettingsTutorialSmoke {
     private static void keyboardAndPanes(Fixture fixture) throws Exception {
         Workspace w=fixture.workspace; Preferences p=w.tutorialPreferences();
         check(guide(w).ended() && w.profileList().size()==3,"Autosave keeps one new profile, with no password/ticket operation");
-        check(((ComboBox<?>)field(p,"scope")).getItems().size()==3,"New profile immediately available for appearance in same Settings");
+        check(p.profiles.profileListView().getItems().size()==3,"New profile immediately available in the profile editor");
 
         w.openTutorial(TutorialDialog.Guide.KEYBOARD,false); w.preferences("Keyboard Shortcuts");
         check(step(w)==1,"Guide opens actual Keyboard Shortcuts");
@@ -326,7 +367,7 @@ public final class SettingsTutorialSmoke {
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders"))) {
             migration(root);
             try (Fixture fixture=new Fixture(root,"flows",false)) {
-                edt(() -> { topology(fixture); tutorials(fixture); return null; });
+                edt(() -> { topology(fixture); compactSettings(fixture); tutorials(fixture); return null; });
                 await(() -> !fixture.workspace.tutorialPreferences().saving(),"Profile autosave did not settle");
                 edt(() -> { keyboardAndPanes(fixture); fixture.workspace.preferences("Updates"); return null; });
                 await(() -> !button(fixture.workspace.tutorialPreferences().dialog(),"Update...").isDisabled(),"Injected release notes did not arrive");

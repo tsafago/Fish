@@ -468,7 +468,8 @@ public final class StateStore implements AutoCloseable {
                     usability ? Tutorial.valueOf(required(properties,"tutorial.status")) : Tutorial.SKIPPED,
                     Integer.parseInt(version)>=9 && bool(properties,"connectOnStartup"),
                     Integer.parseInt(version)>=11 ? new UpdateSettings(bool(properties,"updates.startup"),
-                            UpdateSettings.Channel.valueOf(required(properties,"updates.channel")),required(properties,"updates.ignoredVersion"))
+                            UpdateSettings.Channel.valueOf(required(properties,"updates.channel")),required(properties,"updates.ignoredVersion"),
+                            properties.containsKey("updates.startupPatches") && bool(properties,"updates.startupPatches"))
                             : UpdateSettings.defaults(),recovery,windows,
                     recipes ? UUID.fromString(required(properties,"addProfile")) : last,savedLayouts,selectedLayout,
                     recipes ? readDisplays(properties,"",bounded,version) : Map.of(),
@@ -572,6 +573,7 @@ public final class StateStore implements AutoCloseable {
         if (state.autoResetTypingErrors) properties.setProperty("autoResetTypingErrors","true");
         properties.setProperty("startup.layout",state.startupLayout()==null ? "" : state.startupLayout().toString());
         properties.setProperty("updates.startup",Boolean.toString(state.updates.startup()));
+        properties.setProperty("updates.startupPatches",Boolean.toString(state.updates.startupPatches()));
         properties.setProperty("updates.channel",state.updates.channel().name());
         properties.setProperty("updates.ignoredVersion",state.updates.ignoredVersion());
         properties.setProperty("highlightActive",Boolean.toString(state.highlightActive));

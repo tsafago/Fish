@@ -43,10 +43,10 @@ Arrange the panes you want, then open **Settings > Desktop Shortcuts** and click
 
 ## Appearance and updates
 
-In **Settings > Appearance > App theme**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. To change terminal text for one profile, open **Settings > Profiles** and choose **Terminal text colors**. Choose **Use default colors** to follow the shared palette, which you can change with **Edit default terminal colors** in Appearance. Existing explicit palettes stay as they are.
+In **Settings > Appearance > App theme**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. Set **Default terminal color** in **Appearance**. In **Profiles**, set the selected profile's **Terminal color** and **Terminal effect**, or choose **Use default** to follow Appearance. Existing explicit palettes stay as they are.
 
 The active pane's outline highlights its existing edges without taking up space; you can turn it off in **Appearance**. **Keep a faint cursor while it blinks** is on by default so you can still find the cursor between blinks.
 
 Under **Settings > General > Default Fish shortcut**, choose **Restore the last session** (the default) or a layout made in **Shortcuts**. If the matching Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session. Custom layout shortcuts always open their own layout.
 
-**Settings > Updates** checks for a newer Fish and shows what's changed. Updating closes active sessions. Turn off startup checks here if you prefer to check yourself.
+**Settings > Updates** checks for a newer Fish and shows what's changed. When Fish opens, it looks for newer minor or major releases. Turn on **Include patch updates in startup checks** if you also want notices for patches on your current release line. **Check for updates** always includes patches in your update channel. Updating closes active sessions; you can also turn off startup checks entirely.

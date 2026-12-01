@@ -16,6 +16,7 @@ import fish.model.Profile;
 
 public final class ProfilesEditor extends BorderPane {
     private final ComboBox<String> terminalColors=new ComboBox<>(Preferences.paletteOptions(true));
+    private final ComboBox<String> terminalEffect=new ComboBox<>(FXCollections.observableArrayList(Profile.EFFECTS));
     private final PrimaryColorBar terminalHue=new PrimaryColorBar(this::terminalColorChanged);
     private String customTerminalColor;
     private final Workspace workspace;
@@ -98,9 +99,9 @@ public final class ProfilesEditor extends BorderPane {
         terminalColors.setMaxWidth(Double.MAX_VALUE);
         terminalColors.setCellFactory(list -> Preferences.newPaletteCell());
         terminalColors.setButtonCell(Preferences.newPaletteCell());
-        terminalColors.setTooltip(new Tooltip("Use default colors follows Settings > Appearance. Some custom app themes supply their own host colors."));
+        terminalColors.setTooltip(new Tooltip("Use default follows the Default terminal color in Appearance. Some custom app themes supply their own terminal colors."));
         setPaletteAvailability(Ui.customTheme());
-        field(connection,row++,"Terminal text colors",terminalColors);
+        field(connection,row++,"Terminal color",terminalColors);
         HBox customColors=new HBox(8,terminalHue,terminalHue.hex);
         HBox.setHgrow(terminalHue,Priority.ALWAYS);
         customColors.visibleProperty().bind(terminalColors.valueProperty().isEqualTo(Preferences.CUSTOM_COLOR));
@@ -118,6 +119,9 @@ public final class ProfilesEditor extends BorderPane {
         terminalHue.hue.pressedProperty().addListener((o,was,pressed) -> {
             if (!pressed && Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) autoSave();
         });
+        terminalEffect.setMaxWidth(Double.MAX_VALUE);
+        field(connection,row++,"Terminal effect",terminalEffect);
+        terminalEffect.valueProperty().addListener((o,old,value) -> { if (value!=null) autoSave(); });
         field(connection,row++,"Sign in with",authentication);
         transport.setWrapText(true);
         transport.setMaxWidth(Double.MAX_VALUE);
@@ -239,6 +243,9 @@ public final class ProfilesEditor extends BorderPane {
     public TextField deviceField() { return device; }
     public TextField usernameField() { return username; }
     public PasswordField passwordField() { return password; }
+    public ComboBox<String> terminalColorCombo() { return terminalColors; }
+    public ComboBox<String> terminalEffectCombo() { return terminalEffect; }
+    public TextField terminalColorHex() { return terminalHue.hex; }
     public ComboBox<Profile.Authentication> authenticationCombo() { return authentication; }
     public CheckBox automaticCheck() { return automatic; }
     public CheckBox rememberCheck() { return remember; }
@@ -311,6 +318,7 @@ public final class ProfilesEditor extends BorderPane {
         selected=profile;
         loading=true;
         loadTerminalColor(profile.theme());
+        terminalEffect.setValue(profile.effect());
         name.setText(profile.name()); host.setText(profile.host());
         device.setText(profile.device()); username.setText(profile.username()); password.clear();
         authentication.setValue(profile.authentication());
@@ -464,10 +472,14 @@ public final class ProfilesEditor extends BorderPane {
         if (Objects.equals(palette,selected.theme())) palette=p.theme();
         else if (!p.theme().equals(selected.theme()))
             throw new IllegalArgumentException("Terminal colors changed elsewhere. Discard edits to reload this profile.");
+        String effect=terminalEffect.getValue();
+        if (Objects.equals(effect,selected.effect())) effect=p.effect();
+        else if (!p.effect().equals(selected.effect()))
+            throw new IllegalArgumentException("The terminal effect changed elsewhere. Discard edits to reload this profile.");
         UUID source=loginSource();
         return new Profile(p.id(),name.getText(),host.getText(),p.port(),device.getText(),
                 source==null ? username.getText() : "",!kerberos() && source==null && automatic.isSelected(),
-                !kerberos() && source==null && remember.isSelected(),p.codePage(),palette,p.effect(),
+                !kerberos() && source==null && remember.isSelected(),p.codePage(),palette,effect,
                 p.zoom(),p.keymap(),p.savedLayout(),source,authentication.getValue(),p.kerberosServer());
     }
 
@@ -492,7 +504,7 @@ public final class ProfilesEditor extends BorderPane {
                 // Still autosave name and device; keep the saved login and its endpoint together.
                 Profile old=currentProfile();
                 p=new Profile(old.id(),p.name(),old.host(),old.port(),p.device(),old.username(),old.automaticSignOn(),
-                        old.rememberPassword(),old.codePage(),p.theme(),old.effect(),old.zoom(),old.keymap(),
+                        old.rememberPassword(),old.codePage(),p.theme(),p.effect(),old.zoom(),old.keymap(),
                         old.savedLayout(),old.loginSource(),old.authentication(),old.kerberosServer());
             }
             applyProfile(p);
@@ -511,6 +523,7 @@ public final class ProfilesEditor extends BorderPane {
             list.getSelectionModel().select(p);
             String shown=Preferences.CUSTOM_COLOR.equals(terminalColors.getValue()) ? customTerminalColor : terminalColors.getValue();
             if (!Objects.equals(shown,p.theme())) loadTerminalColor(p.theme());
+            terminalEffect.setValue(p.effect());
             selected=p;
         } finally { loading=false; }
         changed();
@@ -596,6 +609,7 @@ public final class ProfilesEditor extends BorderPane {
         credentialSaving=value;
         for (Node n:List.of(name,host,device,loginFrom,authentication,list,add,duplicate,done,use)) n.setDisable(value);
         setPaletteAvailability(workspace.appearanceSettings().custom().isPresent());
+        terminalEffect.setDisable(value);
         updateLoginControls();
         refreshStatus();
     }

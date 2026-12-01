@@ -1,7 +1,6 @@
 package fish.ui;
 
 import java.io.IOException;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -25,6 +24,8 @@ public final class UpdateController implements AutoCloseable {
     private final TransientNotice notice;
     private final Timeline startupTimer;
     private Updates.Cancel startupCancel;
+    private Updates.Release startupOffer;
+    private static final Updates.Version INSTALLED=Updates.Version.parse(Main.VERSION);
     private Updates.Release offered;
     private Stage dialog;
     private Updates.Cancel dialogCancel;
@@ -49,8 +50,8 @@ public final class UpdateController implements AutoCloseable {
         notice=new TransientNotice(() -> { if (workspace.active()!=null) workspace.active().focusTerminal(); });
         notice.action("Update...",this::manual);
         notice.action("Hide version",() -> {
-            if (offered!=null) workspace.updateSettings(workspace.updateSettings().ignore(offered.version().toString()));
-            notice.dismiss();
+            if (startupOffer!=null)
+                workspace.updateSettings(workspace.updateSettings().ignore(startupOffer.version().toString()));
         });
         startupTimer=new Timeline(new KeyFrame(Duration.millis(2400),e -> checkStartup()));
     }
@@ -61,26 +62,55 @@ public final class UpdateController implements AutoCloseable {
     void startup() { if (!closed) startupTimer.playFromStart(); }
 
     public void checkStartup() {
-        if (closed || workspace.closing() || !workspace.updateSettings().startup()) return;
+        UpdateSettings policy=workspace.updateSettings();
+        if (closed || workspace.closing() || !policy.startup()) return;
+        cancelStartupCheck();
         startupCancel=new Updates.Cancel(); Updates.Cancel cancel=startupCancel;
-        UpdateSettings.Channel reqChannel=workspace.updateSettings().channel();
         CompletableFuture.supplyAsync(() -> {
-            try { return service.check(Main.VERSION,reqChannel,cancel); }
+            try { return service.check(Main.VERSION,policy.channel(),policy.startupPatches(),cancel); }
             catch (IOException e) { throw new java.io.UncheckedIOException(e); }
         }).whenComplete((result,err) -> Ui.runLater(() -> {
-            if (closed || workspace.closing() || dialog!=null || !workspace.updateSettings().startup()
-                    || reqChannel!=workspace.updateSettings().channel()) return;
+            if (startupCancel!=cancel) return;
+            startupCancel=null;
+            UpdateSettings current=workspace.updateSettings();
+            if (closed || workspace.closing() || dialog!=null || !current.startup()) return;
             if (err!=null) {
                 System.getLogger(UpdateController.class.getName()).log(System.Logger.Level.DEBUG,"Startup update check: "+err.getMessage());
                 return;
             }
-            if (result.isPresent() && !result.get().version().toString().equals(workspace.updateSettings().ignoredVersion())) {
-                offered=result.get();
+            if (result.isPresent() && allowsStartupOffer(result.get(),current)) {
+                startupOffer=result.get();
                 notice.setErrorStyle(false);
-                notice.showMessage("Fish "+offered.version()+" is available",false);
+                notice.showMessage("Fish "+startupOffer.version()+" is available",false);
                 workspace.layoutOverlays();
             }
         }));
+    }
+
+    void settingsChanged(UpdateSettings previous,UpdateSettings current) {
+        if (startupOffer!=null && !allowsStartupOffer(startupOffer,current)) dismissStartupOffer();
+        if (startupCancel!=null && (!current.startup() || previous.channel()!=current.channel()
+                || previous.startupPatches()!=current.startupPatches())) {
+            cancelStartupCheck();
+            if (current.startup()) checkStartup();
+        }
+        refreshAvailability();
+    }
+
+    private static boolean allowsStartupOffer(Updates.Release release,UpdateSettings policy) {
+        return policy.startup() && (policy.startupPatches() || !release.version().sameReleaseLine(INSTALLED))
+                && (!release.preview() || policy.channel()==UpdateSettings.Channel.PREVIEW_PATCHES)
+                && !release.version().toString().equals(policy.ignoredVersion());
+    }
+
+    private void dismissStartupOffer() {
+        startupOffer=null;
+        notice.dismiss();
+    }
+
+    private void cancelStartupCheck() {
+        if (startupCancel!=null) startupCancel.cancel();
+        startupCancel=null;
     }
 
     void settings() { workspace.preferences("Updates"); }
@@ -93,8 +123,7 @@ public final class UpdateController implements AutoCloseable {
 
     void ensureCheck() {
         if (!checked && dialog!=null) {
-            if (startupCancel!=null) startupCancel.cancel();
-            notice.dismiss(); checked=true; checkAction.run();
+            checked=true; checkAction.run();
         }
     }
 
@@ -155,6 +184,8 @@ public final class UpdateController implements AutoCloseable {
         body.setCenter(notes);
 
         Runnable check=() -> {
+            cancelStartupCheck();
+            dismissStartupOffer();
             if (download!=null && !handedOff) { cleanup(download); download=null; }
             if (dialogCancel!=null) dialogCancel.cancel();
             Updates.Cancel cancel=new Updates.Cancel(); dialogCancel=cancel;
@@ -257,7 +288,7 @@ public final class UpdateController implements AutoCloseable {
 
     @Override public void close() {
         closed=true; startupTimer.stop(); notice.dispose();
-        if (startupCancel!=null) startupCancel.cancel();
+        cancelStartupCheck();
         if (dialogCancel!=null) dialogCancel.cancel();
         if (dialog!=null) dialog.close();
         if (download!=null && !handedOff) cleanup(download);

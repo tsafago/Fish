@@ -2,13 +2,13 @@
 
 Fish is a keyboard-driven 5250 terminal for Windows 10 and 11 (x64). Open up to eight IBM i sessions in one window.
 
-**[Download Fish 0.10.7 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.7)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
+**[Download Fish 0.10.8 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.8)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
 
 ## Install
 
-Run `Fish-0.10.7-setup.exe` to install for your Windows account. No administrator access or separate Java installation is required. Installing for all users requires administrator approval.
+Run `Fish-0.10.8-setup.exe` to install for your Windows account. No administrator access or separate Java installation is required. Installing for all users requires administrator approval.
 
-For a portable copy, extract `Fish-0.10.7-windows-x64.zip` and open `Fish\Fish.exe`. Keep `Fish.exe` with its `app` and `runtime` folders. The release includes SHA-256 checksums. The beta is unsigned; follow your organization's software policy.
+For a portable copy, extract `Fish-0.10.8-windows-x64.zip` and open `Fish\Fish.exe`. Keep `Fish.exe` with its `app` and `runtime` folders. The release includes SHA-256 checksums. The beta is unsigned; follow your organization's software policy.
 
 Use **Windows Installed apps** for an MSI installation. For a PowerShell installation, use its matching `Uninstall-Fish.ps1`. New uninstallers keep settings, saved layouts and credentials; they do not close running programs or remove other Fish installations. Close the copy of Fish you are uninstalling first.
 
@@ -22,7 +22,7 @@ On failure, **Details** shows the step, path and Windows error. If setup recogni
 
 Open **Edit > Settings > Profiles**, enter your host address, then choose the profile beside **+** and click **+**. Use **Help > Quick guide** for the basics or **Help > Keyboard reference** for your current shortcuts. Run `Fish.exe --demo` to try a local sample without connecting to an IBM i.
 
-Use **Settings > Updates** to check for a new version. Back up `workspace.xml` before a downgrade. Existing desktop shortcuts still open their saved pane arrangements.
+Use **Settings > Updates** to check for a new version, including patches. Startup checks skip patches on the installed release line unless you opt in. Back up `workspace.xml` before a downgrade. Existing desktop shortcuts still open their saved pane arrangements.
 
 ### Connection security
 
@@ -39,11 +39,11 @@ Start with `Setup-Fish.cmd` in the complete source download, or clone this repos
 .\build.ps1 Maintenance
 .\build.ps1 Check
 .\build.ps1 Test
-.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.7\Fish
-.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.7\Fish
+.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.8\Fish
+.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.8\Fish
 ```
 
-`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.7-setup.exe --preview-update dark`.
+`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.8-setup.exe --preview-update dark`.
 
 The [configuration reference](AI-CONFIG.md) documents the offline `--config` CLI. `src\fish` contains the Java application; `src\core-adapter` integrates TN5250J and `src\native` contains the Windows bridges and setup. See [DESIGN.md](DESIGN.md) for implementation details.
 

@@ -807,7 +807,7 @@
     },
     "name": {
       "constraints": "1..80 characters; display name, not identity.",
-      "default": "Local IBM i",
+      "default": "Default",
       "type": "text"
     },
     "port": {
@@ -1060,13 +1060,18 @@
       ]
     },
     "updates.ignoredVersion": {
-      "constraints": "Exact X.Y.Z hidden only from startup notices; future versions notify again. Manual checks ignore this preference. PREVIEW_PATCHES selects the latest newer release (including betas) across patch, minor, and major versions; STABLE selects the latest newer non-prerelease across all versions.",
+      "constraints": "Exact X.Y.Z hidden only from startup notices. Manual checks ignore this preference.",
       "default": "",
       "type": "numeric-version-or-empty"
     },
     "updates.startup": {
       "constraints": "Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent.",
       "default": true,
+      "type": "boolean"
+    },
+    "updates.startupPatches": {
+      "constraints": "Include newer releases with the same major and minor number in startup checks. When false, startup checks only find a newer minor or major version. Manual checks always include patches in the configured channel.",
+      "default": false,
       "type": "boolean"
     },
     "version": {

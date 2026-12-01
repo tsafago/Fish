@@ -2,7 +2,7 @@
 
 ## Start here
 
-Fish 0.10.7 beta exposes its complete local configuration without an AI service, network
+Fish 0.10.8 beta exposes its complete local configuration without an AI service, network
 API, special agent or MCP server. An ordinary local tool can export an XML snapshot,
 edit entries, validate it and apply it while Fish is closed. **Never generate a
 partial workspace or replace settings with defaults to fix a parse error.**
@@ -115,7 +115,7 @@ The catalog lists exact field types/defaults/limits and all dynamic prefixes:
 | Terminal cursor | appearance.cursorStyle: OUTLINE (default: outline replace / filled Insert), IBM (underline replace / filled Insert), FILLED (both modes) |
 | Reserved legacy keys | appearance.retired, newline-separated valid shortcut strokes |
 | Tutorial | tutorial.status: NEW, IN_PROGRESS, COMPLETED, SKIPPED |
-| Updates | updates.startup, updates.channel, updates.ignoredVersion |
+| Updates | updates.startup, updates.startupPatches, updates.channel, updates.ignoredVersion |
 | Export only | config.format=1 and config.baseRevision; never copied into workspace.xml by apply |
 
 `CONFIG-SCHEMA.json` contains the exact action titles, host actions/defaults,
@@ -152,8 +152,10 @@ saved layouts, lastProfile and loginSource dependents. At least one profile rema
 The in-app Up/Down/Delete controls perform those repairs and block login-source
 deletion. Deletion never deletes a source's OS credential.
 
-`updates.startup` is a boolean, default true. `updates.channel` is PREVIEW_PATCHES
-(all newer releases across patch/minor/major versions, including betas/previews) or STABLE (newer non-preview releases across patch/minor/major versions).
+`updates.startup` is a boolean, default true. `updates.startupPatches` defaults to false;
+startup checks only offer newer minor or major release lines unless it is true. Manual
+checks always include patches. `updates.channel` is independent: PREVIEW_PATCHES
+includes betas and STABLE excludes them.
 `updates.ignoredVersion` is empty or exact numeric X.Y.Z, no leading v. It suppresses
 only that startup notice, not manual checks or future versions. The endpoint is
 fixed public tsafago/Fish, not configurable; no executable/download URL hook exists.

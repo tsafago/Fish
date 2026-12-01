@@ -117,10 +117,10 @@ public final class MaintenanceUiSmoke {
                 Stage d=dialog();
                 if (d!=null) {
                     if (d.getOnCloseRequest()!=null) d.getOnCloseRequest().handle(new javafx.stage.WindowEvent(d,javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
-                    d.close();
                 }
                 return null;
             });
+            await(() -> dialog()==null,"Settings did not close after saving");
         }
         @Override public void close() throws Exception {
             if (closed.getCount()!=0) edt(() -> { workspace.close(false); return null; });
@@ -193,6 +193,35 @@ public final class MaintenanceUiSmoke {
         }
     }
     private static void updateUi(Fixture fixture) throws Exception {
+        UpdateController controller=fixture.controller();
+        TransientNotice notice=controller.noticeBanner();
+        edt(() -> { controller.checkStartup(); return null; });
+        await(() -> field(controller,"startupCancel")==null,"Default startup check did not settle");
+        edt(() -> { check(!notice.isVisible(),"Startup does not offer a same-line patch by default"); return null; });
+        fixture.manualReady();
+        edt(() -> {
+            Stage dialog=fixture.dialog();
+            CheckBox patch=(CheckBox)button(dialog,"Include patch updates in startup checks");
+            check(!patch.isSelected() && !patch.isDisabled(),"Patch notices are opt-in when checking on startup");
+            dialog.setWidth(dialog.getMinWidth()); dialog.setHeight(dialog.getMinHeight());
+            FxTestSupport.layout(dialog);
+            check(patch.getWidth()>patch.getGraphicTextGap() && patch.getWidth()>=patch.prefWidth(-1)-1,
+                    "Patch setting fits the minimum dialog");
+            FxTestSupport.writeSnapshot(dialog.getScene().getRoot(),1.5,Path.of("build","updates-min-150.png"));
+            patch.fire();
+            return null;
+        });
+        await(() -> fixture.workspace.updateSettings().startupPatches(),"Patch preference was not applied");
+        fixture.closeDialog();
+        edt(() -> { controller.checkStartup(); return null; });
+        await(notice::isVisible,"Opted-in startup check did not offer the patch");
+        edt(() -> {
+            var policy=fixture.workspace.updateSettings();
+            fixture.workspace.updateSettings(new UpdateSettings(true,policy.channel(),policy.ignoredVersion(),false));
+            check(!notice.isVisible(),"Turning off the option dismisses an already offered patch");
+            fixture.workspace.updateSettings(policy);
+            return null;
+        });
         edt(() -> { invoke(fixture.controller(),"checkStartup"); return null; });
         await(() -> ((TransientNotice)field(fixture.controller(),"notice")).isVisible(),"Startup notice missing");
         edt(() -> {
@@ -231,6 +260,7 @@ public final class MaintenanceUiSmoke {
         check(fixture.platform.launches.get()==1,"Exactly one injected installer handoff, never a real process");
         try (StateStore reopened=new StateStore(fixture.directory)) {
             check(reopened.load().updates().ignoredVersion().equals(Http.VERSION),"Handoff saves update choices before closing");
+            check(reopened.load().updates().startupPatches(),"Opt-in persists alongside the hidden version");
         }
     }
     private static void reset(Fixture fixture) throws Exception {
@@ -252,9 +282,10 @@ public final class MaintenanceUiSmoke {
         Ui.install();
         Path root=Files.createTempDirectory("Fish-maintenance-ui-fixtures-");
         try {
-            try (Fixture fixture=new Fixture(root,"profiles")) { profilesAndNotices(fixture); }
+            boolean updatesOnly=List.of(args).contains("--updates-only");
+            if (!updatesOnly) try (Fixture fixture=new Fixture(root,"profiles")) { profilesAndNotices(fixture); }
             try (Fixture fixture=new Fixture(root,"updates")) { updateUi(fixture); }
-            try (Fixture fixture=new Fixture(root,"reset")) { reset(fixture); }
+            if (!updatesOnly) try (Fixture fixture=new Fixture(root,"reset")) { reset(fixture); }
             edt(() -> { for (Window window:Window.getWindows()) check(!window.isShowing(),"No fixture ever opens a desktop window"); return null; });
         } catch (Throwable t) {
             t.printStackTrace();

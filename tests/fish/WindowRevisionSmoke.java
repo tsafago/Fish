@@ -139,7 +139,7 @@ public final class WindowRevisionSmoke {
                     && !footer.contains("verified") && !footer.contains("IBM-3477"),"Default footer is concise and shows actual host-allocated device");
             first.applyShortcuts(Map.of("New window","ctrl shift W"));
             check(second.shortcutOverrides().equals(first.shortcutOverrides()),"App-global exact shortcut changes propagate immediately");
-            first.updateSettings(new UpdateSettings(false,UpdateSettings.Channel.STABLE,""));
+            first.updateSettings(new UpdateSettings(false,UpdateSettings.Channel.STABLE,"",true));
             check(second.updateSettings().equals(first.updateSettings()),"Updates share one coherent preference set");
 
             Preferences editor=new Preferences(first,"Appearance");
@@ -163,8 +163,9 @@ public final class WindowRevisionSmoke {
             second.putProfile(concurrent.withDisplay(concurrent.theme(),Profile.FLUX));
             apply.invoke(colors,false);
             check(!((Label)field(colors,"error")).getText().contains("changed"),"Clean applied palette choice rebases a concurrent effect instead of reporting a stale draft");
-            check(first.active().profile().theme().equals("Amber") && first.active().profile().effect().equals(Profile.FLUX),
-                    "Concurrent effect and immediately applied palette both remain intact");
+            check(first.appearanceSettings().terminalPalette().equals("Amber") && second.appearanceSettings().terminalPalette().equals("Amber")
+                            && first.active().profile().theme().equals(concurrent.theme()) && first.active().profile().effect().equals(Profile.FLUX),
+                    "Global palette reaches both windows without changing a profile's explicit colors or concurrent effect");
             ((Button)field(colors,"reloadButton")).fire();
             colors.forceDispose();
             set(first,"preferences",null);

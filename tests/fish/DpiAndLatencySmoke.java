@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -87,33 +88,36 @@ public final class DpiAndLatencySmoke {
                         12,
                         "All 3 demo 5250 sessions connected with active fields.");
 
-                for (AppTheme theme : List.of(AppTheme.Charcoal, AppTheme.Paper, AppTheme.OLED)) {
+                for (double scale : List.of(1.0,1.5,2.0)) {
+                    verifyFocusOutlineEdges(workspace,scale,968,662);
+                    verifyFocusOutlineEdges(workspace,scale,969,663);
+                }
+                if (!List.of(args).contains("--outline-only")) {
+                    for (AppTheme theme : List.of(AppTheme.Charcoal, AppTheme.Paper, AppTheme.OLED)) {
+                        fx(() -> {
+                            Ui.applyTheme(theme);
+                            workspace.appearanceSettings(workspace.appearanceSettings().withTheme("", workspace.appearanceSettings().themes()));
+                            return null;
+                        });
+                        verifyStrictOnePixelBordersAndUnderlines(workspace, 1.0, 968, 662, theme.name());
+                        verifyStrictOnePixelBordersAndUnderlines(workspace, 1.5, 968, 662, theme.name());
+                        verifyStrictOnePixelBordersAndUnderlines(workspace, 1.5, 969, 663, theme.name() + "-odd");
+                    }
                     fx(() -> {
-                        Ui.applyTheme(theme);
-                        workspace.appearanceSettings(workspace.appearanceSettings().withTheme("", workspace.appearanceSettings().themes()));
+                        Ui.applyTheme(AppTheme.Charcoal);
+                        workspace.setSize(968, 662);
                         return null;
                     });
-                    verifyStrictOnePixelBordersAndUnderlines(workspace, 1.0, 968, 662, theme.name());
-                    verifyStrictOnePixelBordersAndUnderlines(workspace, 1.5, 968, 662, theme.name());
-                    // Odd logical dimensions (969x663 -> .5 physical split offsets at 1.5x)
-                    verifyStrictOnePixelBordersAndUnderlines(workspace, 1.5, 969, 663, theme.name() + "-odd");
+                    verifyZeroActivePaneShift(workspace, 1.0);
+                    verifyZeroActivePaneShift(workspace, 1.5);
+                    verifyKeystrokePasteSelectionAndDoubleBuffer(workspace);
+                    verifyResizeDividerAndMouseDockLatency(workspace);
+                    verifyHeaderButtonSingleFireAndDialogClose(workspace);
+                    verifyClickInPaneFocusCursorAndImmediateInput(workspace);
+                    verifyTutorialsHighlightAndPositioning(workspace);
+                    verifySmoothCrispContinuousResize(workspace);
+                    verifyPolish090Features(workspace, root);
                 }
-
-                fx(() -> {
-                    Ui.applyTheme(AppTheme.Charcoal);
-                    workspace.setSize(968, 662);
-                    return null;
-                });
-
-                verifyZeroActivePaneShift(workspace, 1.0);
-                verifyZeroActivePaneShift(workspace, 1.5);
-                verifyKeystrokePasteSelectionAndDoubleBuffer(workspace);
-                verifyResizeDividerAndMouseDockLatency(workspace);
-                verifyHeaderButtonSingleFireAndDialogClose(workspace);
-                verifyClickInPaneFocusCursorAndImmediateInput(workspace);
-                verifyTutorialsHighlightAndPositioning(workspace);
-                verifySmoothCrispContinuousResize(workspace);
-                verifyPolish090Features(workspace, root);
             } finally {
                 fx(() -> {
                     Ui.setScaleOverride(0);
@@ -130,6 +134,45 @@ public final class DpiAndLatencySmoke {
             Ui.finishTestRun();
         }
         System.out.println("PASS DPI & latency: " + checks + " 1px-border, 150%-scanline, 0px-shift, 0.9.0 polish, and latency checks.");
+    }
+
+    private static void verifyFocusOutlineEdges(Workspace w,double scale,int width,int height) throws Exception {
+        fx(() -> {
+            Ui.setScaleOverride(scale);
+            w.setSize(width,height);
+            var split=(Workspace.WorkspaceSplit)FxTestSupport.field(w,"tree");
+            var stacked=(Workspace.WorkspaceSplit)split.secondChild();
+            double oldSplit=split.userRatio(),oldStacked=stacked.userRatio();
+            split.setUserRatio(.413);
+            stacked.setUserRatio(.617);
+            var root=(Region)w.scene().getRoot();
+            Region content=w.contentPane();
+            for (SessionPane pane : w.sessionPanes()) {
+                w.activate(pane);
+                BufferedImage image=FxTestSupport.snapshot(w,scale);
+                Bounds b=pane.localToScene(pane.getLayoutBounds());
+                Bounds c=content.localToScene(content.getLayoutBounds());
+                int left=(int)Math.round(b.getMinX()*scale);
+                int top=(int)Math.round(b.getMinY()*scale)-(Math.abs(b.getMinY()-c.getMinY())<=1 ? 1 : 0);
+                int right=Math.abs(b.getMaxX()-c.getMaxX())<=1
+                        ? (int)Math.floor(root.getWidth()*scale+1e-6)-1 : (int)Math.round(b.getMaxX()*scale);
+                int bottom=Math.abs(b.getMaxY()-c.getMaxY())<=1
+                        ? (int)Math.floor(root.getHeight()*scale+1e-6)-1 : (int)Math.round(b.getMaxY()*scale);
+                int x=(left+right)/2,y=(top+bottom)/2;
+                var ink=(Integer)FxTestSupport.field(w,"activeOutlineInk");
+                String at=" pane "+w.paneName(pane.id())+" @"+scale+" "+width+"x"+height;
+                for (int[] point : new int[][]{{x,top},{x,bottom},{left,y},{right,y},{left,bottom},{right,bottom}}) {
+                    check(closeRgb(image.getRGB(point[0],point[1]),ink,4),
+                            "Visible square focus edge at "+Arrays.toString(point)+at+
+                                    ": expected "+Integer.toHexString(ink)+", got "+Integer.toHexString(image.getRGB(point[0],point[1])));
+                }
+                check(!closeRgb(image.getRGB(right-1,y),ink,4) && !closeRgb(image.getRGB(x,bottom-1),ink,4),
+                        "Focus outline remains one device pixel"+at);
+            }
+            split.setUserRatio(oldSplit);
+            stacked.setUserRatio(oldStacked);
+            return null;
+        });
     }
 
     private static void verifyStrictOnePixelBordersAndUnderlines(
@@ -261,10 +304,13 @@ public final class DpiAndLatencySmoke {
                 int midLeftY = (int) Math.round(snap.getHeight() * 0.5);
                 assertOuterEdgeSinglePixel(snap, 0, midLeftY, 1, 0,
                         "Outer left window outline (" + label + "@" + scale + "x)");
-                assertOuterEdgeSinglePixel(snap, snap.getWidth() - 1, midLeftY, -1, 0,
+                var root=(Region)w.scene().getRoot();
+                int lastX=(int)Math.floor(root.getWidth()*scale+1e-6)-1;
+                int lastY=(int)Math.floor(root.getHeight()*scale+1e-6)-1;
+                assertOuterEdgeSinglePixel(snap, lastX, midLeftY, -1, 0,
                         "Outer right window outline (" + label + "@" + scale + "x)");
                 int bottomClearX = (int) Math.round(snap.getWidth() * 0.72);
-                assertOuterEdgeSinglePixel(snap, bottomClearX, snap.getHeight() - 1, 0, -1,
+                assertOuterEdgeSinglePixel(snap, bottomClearX, lastY, 0, -1,
                         "Outer bottom window outline (" + label + "@" + scale + "x)");
 
                 // 6. 5250 EXTENDED_5250_UNDERLINE scanlines across all 3 panes: strictly 1 physical pixel (never doubled at 1.5x!).

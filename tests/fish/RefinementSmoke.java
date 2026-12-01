@@ -54,7 +54,7 @@ public final class RefinementSmoke {
 
         w.preferences("Appearance");
         Preferences colorPrefs=w.tutorialPreferences();
-        javafx.scene.Node colorRow=colorPrefs.primaryHue().getParent().getParent().getParent();
+        javafx.scene.Node colorRow=colorPrefs.primaryHex().getParent().getParent().getParent();
         colorPrefs.paletteCombo().setValue(Profile.THEMES.getFirst());
         check(!colorRow.isVisible() && !colorRow.isManaged(),"Named palettes do not show or reserve space for color editing.");
         colorPrefs.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
@@ -67,8 +67,8 @@ public final class RefinementSmoke {
         hue.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,"","",
                 javafx.scene.input.KeyCode.RIGHT,false,false,false,false));
         check(hue.getValue()>198 && !oldHex.equals(colorPrefs.primaryHex().getText())
-                && colorPrefs.primaryHex().getText().equals(w.active().profile().theme()),
-                "Right arrow fine-tunes the selected hue and updates profile ink.");
+                && colorPrefs.primaryHex().getText().equals(w.appearanceSettings().terminalPalette()),
+                "Right arrow fine-tunes the selected hue and updates the default terminal color.");
         UsabilityIterationSmoke.settle(() -> !colorPrefs.saving(),"Custom primary color autosave did not settle");
         colorPrefs.forceDispose();
     }

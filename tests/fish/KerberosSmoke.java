@@ -107,6 +107,7 @@ public final class KerberosSmoke {
         Profile fresh;
         try (StateStore store=new StateStore(root.resolve("fresh"))) {
             StateStore.State state=store.load(); fresh=state.profiles().getFirst();
+            check(fresh.name().equals("Default"),"A fresh workspace calls its built-in profile Default.");
             check(fresh.host().equals("10.1.2.3") && fresh.port()==23 && fresh.authentication()==Profile.Authentication.KERBEROS
                     && !fresh.rememberPassword() && !fresh.automaticSignOn() && fresh.loginSource()==null,"Fresh workspace seeds the requested real Kerberos profile.");
             check(state.lastProfile().equals(fresh.id()) && state.layout().leaves().getFirst().profile().equals(fresh.id())
@@ -117,6 +118,10 @@ public final class KerberosSmoke {
             StateStore.State changed=new StateStore.State(List.of(replacement),new Layout.Leaf(UUID.randomUUID(),replacement.id()),900,600);
             store.save(changed);
             check(store.load().profiles().equals(List.of(replacement)),"A user-deleted default is not resurrected.");
+            Profile matchingName=Profile.createKerberos("Local IBM i");
+            StateStore.State imported=new StateStore.State(List.of(matchingName),new Layout.Leaf(UUID.randomUUID(),matchingName.id()),900,600);
+            store.save(imported);
+            check(store.load().equals(imported),"An existing profile is not renamed on a legacy display-name match.");
         }
         check(fresh.withLayout("").withZoom(1.2).withDisplay("Cool","None").withKeys(Map.of()).authentication()==Profile.Authentication.KERBEROS
                 && fresh.duplicate().authentication()==Profile.Authentication.KERBEROS,"All display/layout/duplication transforms preserve authentication mode.");

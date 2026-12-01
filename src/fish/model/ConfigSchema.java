@@ -42,8 +42,9 @@ public final class ConfigSchema {
         fields.put("autoResetTypingErrors",field("boolean",false,"Recover from local 5250 operator errors without submitting or retrying the rejected input. A paste stops at the first rejection. Host errors are not reset."));
         fields.put("startup.layout",field("uuid-or-empty","","Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected."));
         fields.put("updates.startup",field("boolean",true,"Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent."));
+        fields.put("updates.startupPatches",field("boolean",false,"Include newer releases with the same major and minor number in startup checks. When false, startup checks only find a newer minor or major version. Manual checks always include patches in the configured channel."));
         fields.put("updates.channel",enumeration("PREVIEW_PATCHES",Arrays.stream(UpdateSettings.Channel.values()).map(Enum::name).toList()));
-        fields.put("updates.ignoredVersion",field("numeric-version-or-empty","","Exact X.Y.Z hidden only from startup notices; future versions notify again. Manual checks ignore this preference. PREVIEW_PATCHES selects the latest newer release (including betas) across patch, minor, and major versions; STABLE selects the latest newer non-prerelease across all versions."));
+        fields.put("updates.ignoredVersion",field("numeric-version-or-empty","","Exact X.Y.Z hidden only from startup notices. Manual checks ignore this preference."));
         fields.put("appearance.outline",field("boolean",true,"Contrasting inset outline identifies the active pane in the focused window. Shared internal edges keep one owner."));
         fields.put("appearance.windowOutline",field("boolean",true,"true or false; optional 1px whole-window perimeter outline."));
         fields.put("appearance.reducedMotion",field("boolean",false,"true or false; disables subtle UI micro-animations and pauses animated terminal text effects."));
@@ -63,7 +64,7 @@ public final class ConfigSchema {
         Appearance.PaneInfo info=Appearance.PaneInfo.defaults();
         boolean[] defaults={info.header(),info.footer(),info.profile(),info.connection(),info.host(),info.device(),info.status(),info.dimensions(),info.cursor(),info.insert(),info.footerDevice()};
         for (int i=0;i<flags.length;i++) fields.put("info."+flags[i],field("boolean",defaults[i],"true or false; hidden/empty information rows reserve no band."));
-        profile.put("name",field("text","Local IBM i","1..80 characters; display name, not identity."));
+        profile.put("name",field("text",Profile.DEFAULT_NAME,"1..80 characters; display name, not identity."));
         profile.put("host",field("hostname-or-ip","10.1.2.3","0..253 characters, no whitespace/control characters. Empty is offline/unconfigured. New-profile default only; existing hosts are unchanged."));
         profile.put("port",field("integer",23,"1..65535; plain TN5250 TCP only."));
         profile.put("authentication",enumeration("KERBEROS",Arrays.stream(Profile.Authentication.values()).map(Enum::name).toList()));

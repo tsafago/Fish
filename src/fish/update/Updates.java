@@ -38,6 +38,7 @@ public final class Updates implements AutoCloseable {
             if (result==0) result=Integer.compare(minor,value.minor);
             return result==0 ? Integer.compare(patch,value.patch) : result;
         }
+        public boolean sameReleaseLine(Version value) { return major==value.major && minor==value.minor; }
         @Override public String toString() { return major+"."+minor+"."+patch; }
     }
     public record Asset(String name,URI url,long size,String hash) {}
@@ -85,6 +86,9 @@ public final class Updates implements AutoCloseable {
     }
     public Updates() { this(new UpdateHttp(),new UpdateSupport()); }
     public Optional<Release> check(String current,UpdateSettings.Channel channel,Cancel cancel) throws IOException {
+        return check(current,channel,true,cancel);
+    }
+    public Optional<Release> check(String current,UpdateSettings.Channel channel,boolean includePatches,Cancel cancel) throws IOException {
         Version installed=Version.parse(current);
         Release newest=null;
         for (int index=0;index<RELEASE_PAGES.size();index++) {
@@ -92,7 +96,7 @@ public final class Updates implements AutoCloseable {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             List<String> links=transport.fetchReleasePage(RELEASE_PAGES.get(index),out,MAX_RELEASE_JSON,cancel);
             cancel.check();
-            Release candidate=select(out.toByteArray(),installed,channel).orElse(null);
+            Release candidate=select(out.toByteArray(),installed,channel,includePatches).orElse(null);
             if (preferred(candidate,newest)) newest=candidate;
             boolean more=hasNextPage(links,index+2);
             cancel.check();
@@ -134,6 +138,9 @@ public final class Updates implements AutoCloseable {
                 || candidate.version.equals(newest.version) && newest.preview && !candidate.preview);
     }
     public static Optional<Release> select(byte[] json,Version current,UpdateSettings.Channel channel) throws IOException {
+        return select(json,current,channel,true);
+    }
+    private static Optional<Release> select(byte[] json,Version current,UpdateSettings.Channel channel,boolean includePatches) throws IOException {
         if (json.length>MAX_RELEASE_JSON) throw new IOException("Release JSON exceeds its size limit.");
         Object parsed=Json.parse(utf8(json));
         if (!(parsed instanceof List<?> list) || list.size()>100) throw new IOException("Invalid GitHub release list.");
@@ -143,6 +150,7 @@ public final class Updates implements AutoCloseable {
                 Release release=release(value);
                 Version version=release.version;
                 if (version.compareTo(current)<=0) continue;
+                if (!includePatches && version.sameReleaseLine(current)) continue;
                 if (release.preview && channel!=UpdateSettings.Channel.PREVIEW_PATCHES) continue;
                 if (preferred(release,newest)) newest=release;
             } catch (IllegalArgumentException | ArithmeticException e) {

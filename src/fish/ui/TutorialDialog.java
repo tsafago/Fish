@@ -203,7 +203,7 @@ public final class TutorialDialog {
             case APPEARANCE -> List.of(
                     s("Open Appearance","Open Edit > Settings and select Appearance on the left.","Appearance","theme","settings-Appearance"),
                     s("App theme","Keep System to follow Windows, or choose a theme for every Fish window.","Appearance","theme","appearance-theme"),
-                    s("Terminal text colors","Choose a profile under Apply colors to profile, then select Terminal text colors. Choose Custom color to pick your own.","Appearance","palette","appearance-palette"),
+                    s("Default terminal color","Choose the color profiles use by default. Choose Custom color to pick your own, or set a different color for one profile in Profiles.","Appearance","palette","appearance-palette"),
                     s("Terminal font","Choose a Fixed-width font or browse to a local .ttf/.otf file and click Check font.","Appearance","font","appearance-font"),
                     s("Pane header","Toggle Show pane header and choose which details appear above each pane.","Appearance","header","appearance-header"),
                     s("Pane footer","Toggle Show pane footer and choose which details appear below each pane.","Appearance","footer","appearance-footer"),

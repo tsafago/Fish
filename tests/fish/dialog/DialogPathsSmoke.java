@@ -205,8 +205,7 @@ public final class DialogPathsSmoke {
     void settings() throws Exception {
         var settings=fx(() -> w.preferencesDialog("Appearance")); painted(settings,() -> w.preferences("Appearance"));
         var p=fx(w::tutorialPreferences); var s=p.dialog(); frame(s,"Settings");
-        combo(p.themeCombo(),"Application theme"); combo(p.paletteCombo(),"Workstation palette");
-        combo(p.scopeCombo(),"Workstation scope"); combo(p.effectCombo(),"Terminal effect");
+        combo(p.themeCombo(),"Application theme"); combo(p.paletteCombo(),"Default terminal color");
         combo(p.cursorStyleCombo(),"Cursor style"); combo(p.familyCombo(),"Font family");
         run(() -> {
             var disclosures=s.getScene().getRoot().lookupAll(".titled-pane").stream().filter(TitledPane.class::isInstance)
@@ -222,7 +221,10 @@ public final class DialogPathsSmoke {
         for (String page:List.of("Profiles","Shortcuts","Keyboard Shortcuts","General","Updates")) {
             run(() -> p.navigationList().getSelectionModel().select(page));
             expect(fx(() -> page.equals(p.category())),page+" rail navigation");
-            if (page.equals("Keyboard Shortcuts")) {
+            if (page.equals("Profiles")) {
+                combo(p.profiles.terminalColorCombo(),"Profile terminal color");
+                combo(p.profiles.terminalEffectCombo(),"Profile terminal effect");
+            } else if (page.equals("Keyboard Shortcuts")) {
                 run(() -> { p.keyboard.searchField().setText("Add pane"); p.keyboard.selectAction("Add pane"); });
                 expect(fx(() -> !p.keyboard.actionTable().getItems().isEmpty()),"Keyboard action search lost match");
                 modal("Keyboard migration",() -> button(s,"Previous shortcuts...").fire(),KeyCode.ESCAPE,0);

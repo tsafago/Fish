@@ -82,17 +82,17 @@ static DWORD stage_source(HANDLE self,ULONGLONG offset,const Footer *identity,co
     return *hold!=INVALID_HANDLE_VALUE ? ERROR_SUCCESS : ERROR_CRC;
 }
 
-static BOOL image_entry(const WCHAR *relative) {
-    for (unsigned i=0;image_entries[i];i++) if (!_wcsicmp(relative,image_entries[i])) return TRUE;
-    return FALSE;
+#define LEGACY_REMOVE_ROOT L"RM_RF48431AECBD69377EA800D62616352F20"
+static void legacy_root_key(WCHAR key[64],const WCHAR *version) {
+    swprintf(key,64,L"Software\\Fish\\Fish\\%ls",version);
 }
-/* The released RemoveFolderEx reads this separate registry value. A stale
-   path must not allow it to walk a different tree than the one we inspected. */
-static BOOL released_root_matches(const WCHAR *dest) {
+/* A stale RemoveFolderEx root must not let MSI walk outside the inspected tree. */
+static BOOL legacy_root_matches(const WCHAR *dest,const WCHAR *version) {
     const HKEY hives[]={HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE};
+    WCHAR key[64]; legacy_root_key(key,version);
     for (unsigned i=0;i<2;i++) {
         WCHAR stored[MAX_PATH]; DWORD bytes=sizeof(stored);
-        LONG result=RegGetValueW(hives[i],L"Software\\Fish\\Fish\\0.10.4",L"RM_RF48431AECBD69377EA800D62616352F20",
+        LONG result=RegGetValueW(hives[i],key,LEGACY_REMOVE_ROOT,
                 RRF_RT_REG_SZ|RRF_SUBKEY_WOW6464KEY,NULL,stored,&bytes);
         if (result==ERROR_FILE_NOT_FOUND || result==ERROR_PATH_NOT_FOUND) continue;
         if (result!=ERROR_SUCCESS) return FALSE;
@@ -101,10 +101,16 @@ static BOOL released_root_matches(const WCHAR *dest) {
     }
     return TRUE;
 }
+#include "fish-setup-inventory.h"
+
+static BOOL image_entry(const WCHAR *relative) {
+    for (unsigned i=0;image_entries[i];i++) if (!_wcsicmp(relative,image_entries[i])) return TRUE;
+    return FALSE;
+}
 /* Older jpackage MSIs recursively removed the install directory. Refuse an
    upgrade if it could remove files outside the packaged inventory. */
 enum ImageOwner { FRESH, LEGACY, CURRENT, QUARANTINE };
-static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner) {
+static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner,PriorImage *prior) {
     size_t len=wcslen(path);
     if (len>32490) return FALSE;
     wcscat(path,L"\\*");
@@ -120,11 +126,13 @@ static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner)
         if (!wcscmp(entry.cFileName,L".") || !wcscmp(entry.cFileName,L"..")) continue;
         swprintf(path+len,32768-len,L"\\%ls",entry.cFileName);
         BOOL known=image_entry(path+base+1);
+        if (!known && owner==LEGACY && prior && !(entry.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
+            known=retired_file(prior,path,base);
         ok=owner==QUARANTINE ? !(entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)
             : owner!=FRESH && (known ? !(entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) : owner==CURRENT);
         if (!ok) issue_at(L"Check folder contents",path,(entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)
             ? ERROR_REPARSE_POINT_ENCOUNTERED : ERROR_DIR_NOT_EMPTY);
-        if (ok && (known || owner==QUARANTINE) && entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ok=directory_owned(path,base,owner);
+        if (ok && (known || owner==QUARANTINE) && entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ok=directory_owned(path,base,owner,prior);
         path[len]=0;
     } while (ok && FindNextFileW(h,&entry));
     if (ok && GetLastError()!=ERROR_NO_MORE_FILES) {
@@ -284,6 +292,7 @@ static DWORD run_msi(void) {
     WCHAR *walk=HeapAlloc(GetProcessHeap(),0,32768*sizeof(WCHAR));
     if (!walk) return ERROR_OUTOFMEMORY;
     HANDLE input=INVALID_HANDLE_VALUE,hold=INVALID_HANDLE_VALUE,old=INVALID_HANDLE_VALUE;
+    PriorImage prior={.product=prev};
     PWSTR base=NULL; DWORD result=ERROR_BAD_PATHNAME; BOOL recache_first=FALSE;
     issue_at(L"Validate install destination",destination,0);
     if (!safe_local_path(destination) || wcslen(destination)>MAX_PATH-30) goto done;
@@ -310,16 +319,18 @@ static DWORD run_msi(void) {
     if ((result=package_product(source,cur))) goto done;
     issue_at(L"Match Windows Installer registration",destination,0);
     if ((result=check_registered(destination,cur,prev))) goto done;
-    if (!_wcsicmp(prev,RELEASED_PRODUCT) && !released_root_matches(destination)) { result=ERROR_BAD_CONFIGURATION; goto done; }
+    if (!_wcsicmp(prev,RELEASED_PRODUCT) && !legacy_root_matches(destination,L"0.10.4")) { result=ERROR_BAD_CONFIGURATION; goto done; }
     wcscpy(walk,destination);
-    if (!directory_owned(walk,wcslen(walk),!*prev ? FRESH : !_wcsicmp(prev,cur) ? CURRENT : LEGACY)) {
+    BOOL owned=directory_owned(walk,wcslen(walk),!*prev ? FRESH : !_wcsicmp(prev,cur) ? CURRENT : LEGACY,&prior);
+    close_inventory(&prior);
+    if (!owned) {
         result=problem_code ? problem_code : ERROR_DIR_NOT_EMPTY;
         if (*prev || system_wide_mode || _wcsicmp(destination,user_default_dest) || result!=ERROR_DIR_NOT_EMPTY ||
                 !partial_fish(destination)) goto done;
         /* Verify existing children too: refuse links and any unidentified path.
            A known image can contain user files, which the rename does not touch. */
         wcscpy(walk,destination);
-        if (!directory_owned(walk,wcslen(walk),QUARANTINE)) { result=problem_code; goto done; }
+        if (!directory_owned(walk,wcslen(walk),QUARANTINE,NULL)) { result=problem_code; goto done; }
         if (!allow_quarantine) { result=FISH_PARTIAL_FOLDER; goto done; }
         issue_at(L"Move the incomplete Fish folder aside",destination,0);
         if ((result=quarantine_folder(destination,quarantine_path))) goto done;

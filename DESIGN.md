@@ -61,7 +61,7 @@ The 5250 grid always has a solid background. Scrollbars sit outside the form gut
 OLED Amber, High Contrast, High Contrast Light, Lagoon, Afterglow and Eye Saver token sets;
 `ColorRole` inventories every semantic UI, host, effect and logo RGB role.
 `ColorTheme` supplies complete named maps; `Ui` applies them to every owned UI route.
-Text palette in **Settings > Appearance** offers built-in workstation palettes or a custom RGB color per profile. Only the custom option shows the inline hue slider, exact hex field and preview of generated terminal ink.
+Terminal text colors in **Settings > Appearance** offers built-in workstation palettes or a custom RGB color as a shared default or per-profile override. **Settings > Profiles** also exposes the per-profile override. New profiles inherit by default; existing explicit palettes remain overrides. Only the custom option shows the inline hue slider and exact hex field; Appearance also previews the generated terminal ink.
 `Ui` generates live JavaFX CSS stylesheets (`data:text/css;base64,...`) from semantic color tokens for all scenes, controls, popups, scrollbars and split dividers. `HostPalette` defines
 sixteen host colors independently, including darker foregrounds for Paper.
 Never collapse host color, reverse, underline, blink or non-display distinctions
@@ -209,13 +209,12 @@ accessible name. Collapsed combo values never use selection coloring just
 because the combo has focus; focus stays on its border. Newly added panes use
 the titlebar's selected profile and connect once; restored panes preserve their
 own profiles. No visible A1/A2 IDs.
-One subtly tinted active surface spans header, terminal and
-footer; a constant-inset, physical-pixel outer focus border replaces the old terminal-only focus box
-and header underline. The optional pane-background tint and active outline can be disabled independently;
-outline off means zero border insets/paint, not a transparent spacer. Shared pane
-dividers, titlebar edges and an enabled window perimeter own their boundaries:
-the pane outline never adds a parallel second divider. OLED
-remains true black. Activating a pane never replaces its border or reshow/validates
+One subtly tinted active surface spans header, terminal and footer. A square,
+one-device-pixel focus outline follows the existing pane boundaries, painting
+over divider and titlebar lines and along the window edge without consuming
+layout space or receiving mouse input. The pane-background tint and focus
+outline can be disabled independently. OLED
+remains true black. Activating a pane never changes its layout or reshows
 an already-visible card. A terminal status line reports connection, inhibition,
 dimensions and cursor position, with Reset visible only for the core's actual
 recoverable input-error state. Header/footer visibility and all existing text

@@ -50,6 +50,10 @@ public final class ApplicationWindows {
     public void restore(StateStore.State state) { restore(state,null); }
 
     public void restore(StateStore.State state,UUID launchLayout) {
+        restore(state,launchLayout,launchLayout!=null);
+    }
+
+    public void restore(StateStore.State state,UUID launchLayout,boolean explicit) {
         shared=state.withWindows(List.of());
         Ui.surfacePreferences(state.appearance().flatThemes());
         Ui.applyTheme(state.appTheme(),state.appearance().custom().orElse(null));
@@ -59,10 +63,12 @@ public final class ApplicationWindows {
         }
         if (launchLayout!=null) {
             SavedLayout recipe=recipe(launchLayout);
-            List<StateStore.WindowState> retained=new ArrayList<>();
-            retained.add(windowState(state)); retained.addAll(state.windows()); dormant=List.copyOf(retained);
+            if (explicit) {
+                List<StateStore.WindowState> retained=new ArrayList<>();
+                retained.add(windowState(state)); retained.addAll(state.windows()); dormant=List.copyOf(retained);
+            }
             Workspace window=createRecipe(recipe);
-            start(window,true);
+            start(window,explicit);
             if (!KioskMode.isEnabled()) saveTimer.playFromStart();
             return;
         }
@@ -97,6 +103,10 @@ public final class ApplicationWindows {
     public boolean newWindow() { return newWindow(windows.isEmpty() ? null : windows.getFirst()); }
 
     public int openRequest(UUID layout) {
+        return openRequest(layout,false);
+    }
+
+    public int openRequest(UUID layout,boolean defaultShortcut) {
         if (closing || saving()) return 0;
         if (layout==null) {
             if (KioskMode.isEnabled()) {
@@ -105,6 +115,10 @@ public final class ApplicationWindows {
                 dialog.show();
                 dialog.toFront();
                 return 1;
+            }
+            if (defaultShortcut && !demonstration) {
+                UUID preferred=LayoutShortcuts.defaultStartupLayout(shared,store.directory());
+                if (preferred!=null) return openLayout(preferred,false) ? 1 : 0;
             }
             return newWindow() ? 1 : 0;
         }
@@ -119,9 +133,13 @@ public final class ApplicationWindows {
     }
 
     public boolean openLayout(UUID id) {
+        return openLayout(id,true);
+    }
+
+    private boolean openLayout(UUID id,boolean explicit) {
         if (closing || saving()) return false;
         Workspace window=createRecipe(recipe(id));
-        start(window,true);
+        start(window,explicit);
         if (!KioskMode.isEnabled()) saveTimer.playFromStart();
         return true;
     }

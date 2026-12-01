@@ -970,29 +970,37 @@ public class TerminalView extends Region {
                 target.setTransform(1,0,0,1,Math.rint(target.getTranslateX()),Math.rint(target.getTranslateY()));
                 cells.setTransform(target);
                 cells.setStroke(new java.awt.BasicStroke(1));
-                Color[] palette=HostPalette.colors(pane.profile().theme());
+                Color[] palette=HostPalette.colors(pane.terminalPalette());
                 String effect=pane.profile().effect();
                 if (effect.equals(Profile.FLUX)) prepareFlux(palette,cols);
                 paintSharedInk(cells,palette,effect,rows,cols,phase,dpiX,dpiY,viewX,viewY,viewW,viewH);
-                if (hasTerminalFocus() && pane.connected() && screen.isCursorActive() && cursorPhase)
-                    paintCursor(cells,screen,rows,cols);
+                if (hasTerminalFocus() && pane.connected() && screen.isCursorActive() && (cursorPhase || pane.faintCursor()))
+                    paintCursor(cells,screen,rows,cols,!cursorPhase);
             } finally { cells.dispose(); }
         } finally { g.dispose(); }
     }
 
-    private void paintCursor(Graphics2D cells,Screen5250 screen,int rows,int cols) {
+    private void paintCursor(Graphics2D cells,Screen5250 screen,int rows,int cols,boolean faint) {
         int pos=Math.max(0,Math.min(screen.getCurrentPos()-1,rows*cols-1));
         int col=pos%cols,row=pos/cols;
         int x=colX(col),y=rowY(row);
         int width=Math.max(1,colX(col+1)-x),height=Math.max(1,rowY(row+1)-y);
         Appearance.CursorStyle style=pane.cursorStyle();
         Color fill=Ui.color(ColorRole.CURSOR);
+        if (faint) fill=new Color(fill.getRed(),fill.getGreen(),fill.getBlue(),72);
         if (!screen.getOIA().isInsertMode() && style!=Appearance.CursorStyle.FILLED) {
             cells.setColor(fill);
             cells.fillRect(x,y+height-1,width,1);
-            if (style==Appearance.CursorStyle.OUTLINE) {
-                cells.fillRect(x,y,width,1); cells.fillRect(x,y,1,height); cells.fillRect(x+width-1,y,1,height);
+            if (style==Appearance.CursorStyle.OUTLINE && height>1) {
+                cells.fillRect(x,y,width,1);
+                cells.fillRect(x,y+1,1,height-2);
+                if (width>1) cells.fillRect(x+width-1,y+1,1,height-2);
             }
+            return;
+        }
+        if (faint) {
+            cells.setColor(fill);
+            cells.fillRect(x,y,width,height);
             return;
         }
         BufferedImage image=new BufferedImage(width,height,BufferedImage.TYPE_INT_RGB);

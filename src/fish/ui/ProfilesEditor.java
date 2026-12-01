@@ -15,6 +15,9 @@ import javafx.scene.layout.*;
 import fish.model.Profile;
 
 public final class ProfilesEditor extends BorderPane {
+    private final ComboBox<String> terminalColors=new ComboBox<>(Preferences.paletteOptions(true));
+    private final PrimaryColorBar terminalHue=new PrimaryColorBar(this::terminalColorChanged);
+    private String customTerminalColor;
     private final Workspace workspace;
     private final Runnable close;
     private final ObservableList<Profile> items=FXCollections.observableArrayList();
@@ -92,6 +95,29 @@ public final class ProfilesEditor extends BorderPane {
         field(connection,row++,"IBM i address",host);
         field(connection,row++,"Device name",device);
         device.setTooltip(new Tooltip("Optional. Leave blank to let IBM i assign a device name."));
+        terminalColors.setMaxWidth(Double.MAX_VALUE);
+        terminalColors.setCellFactory(list -> Preferences.newPaletteCell());
+        terminalColors.setButtonCell(Preferences.newPaletteCell());
+        terminalColors.setTooltip(new Tooltip("Use default colors follows Settings > Appearance. Some custom app themes supply their own host colors."));
+        setPaletteAvailability(Ui.customTheme());
+        field(connection,row++,"Terminal text colors",terminalColors);
+        HBox customColors=new HBox(8,terminalHue,terminalHue.hex);
+        HBox.setHgrow(terminalHue,Priority.ALWAYS);
+        customColors.visibleProperty().bind(terminalColors.valueProperty().isEqualTo(Preferences.CUSTOM_COLOR));
+        customColors.managedProperty().bind(customColors.visibleProperty());
+        wide(connection,row++,customColors);
+        terminalColors.valueProperty().addListener((o,old,value) -> {
+            if (loading || value==null) return;
+            if (Preferences.CUSTOM_COLOR.equals(value)) {
+                if (customTerminalColor==null) customTerminalColor=Profile.formatCustomColor(
+                        HostPalette.primaryPreviewRgb(selected.terminalPalette(workspace.appearanceSettings())));
+                terminalHue.setColor(customTerminalColor);
+            }
+            autoSave();
+        });
+        terminalHue.hue.pressedProperty().addListener((o,was,pressed) -> {
+            if (!pressed && Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) autoSave();
+        });
         field(connection,row++,"Sign in with",authentication);
         transport.setWrapText(true);
         transport.setMaxWidth(Double.MAX_VALUE);
@@ -232,6 +258,22 @@ public final class ProfilesEditor extends BorderPane {
         if (!current.equals(selected) || !items.equals(workspace.profileList())) refreshList(current);
     }
 
+    void setPaletteAvailability(boolean customTheme) {
+        for (Node node:List.of(terminalColors,terminalHue,terminalHue.hex))
+            node.setDisable(credentialSaving || customTheme);
+    }
+
+    private void terminalColorChanged(String hex) {
+        customTerminalColor=hex;
+        if (!terminalHue.hue.isPressed()) autoSave();
+    }
+
+    private void loadTerminalColor(String value) {
+        customTerminalColor=Profile.isCustomColor(value) ? value : null;
+        terminalColors.setValue(customTerminalColor!=null ? Preferences.CUSTOM_COLOR : value);
+        if (customTerminalColor!=null) terminalHue.setColor(customTerminalColor);
+    }
+
     public void focusName() { name.requestFocus(); }
 
     public Node tutorialTarget(String control) {
@@ -268,6 +310,7 @@ public final class ProfilesEditor extends BorderPane {
     private void load(Profile profile) {
         selected=profile;
         loading=true;
+        loadTerminalColor(profile.theme());
         name.setText(profile.name()); host.setText(profile.host());
         device.setText(profile.device()); username.setText(profile.username()); password.clear();
         authentication.setValue(profile.authentication());
@@ -417,10 +460,14 @@ public final class ProfilesEditor extends BorderPane {
         Profile p=currentProfile();
         if (!p.withDisplay(selected.theme(),selected.effect()).equals(selected))
             throw new IllegalArgumentException("This profile changed elsewhere. Discard edits to reload it.");
+        String palette=Preferences.CUSTOM_COLOR.equals(terminalColors.getValue()) ? customTerminalColor : terminalColors.getValue();
+        if (Objects.equals(palette,selected.theme())) palette=p.theme();
+        else if (!p.theme().equals(selected.theme()))
+            throw new IllegalArgumentException("Terminal colors changed elsewhere. Discard edits to reload this profile.");
         UUID source=loginSource();
         return new Profile(p.id(),name.getText(),host.getText(),p.port(),device.getText(),
                 source==null ? username.getText() : "",!kerberos() && source==null && automatic.isSelected(),
-                !kerberos() && source==null && remember.isSelected(),p.codePage(),p.theme(),p.effect(),
+                !kerberos() && source==null && remember.isSelected(),p.codePage(),palette,p.effect(),
                 p.zoom(),p.keymap(),p.savedLayout(),source,authentication.getValue(),p.kerberosServer());
     }
 
@@ -445,7 +492,7 @@ public final class ProfilesEditor extends BorderPane {
                 // Still autosave name and device; keep the saved login and its endpoint together.
                 Profile old=currentProfile();
                 p=new Profile(old.id(),p.name(),old.host(),old.port(),p.device(),old.username(),old.automaticSignOn(),
-                        old.rememberPassword(),old.codePage(),old.theme(),old.effect(),old.zoom(),old.keymap(),
+                        old.rememberPassword(),old.codePage(),p.theme(),old.effect(),old.zoom(),old.keymap(),
                         old.savedLayout(),old.loginSource(),old.authentication(),old.kerberosServer());
             }
             applyProfile(p);
@@ -462,6 +509,8 @@ public final class ProfilesEditor extends BorderPane {
             int index=items.indexOf(selected);
             if (index>=0) items.set(index,p);
             list.getSelectionModel().select(p);
+            String shown=Preferences.CUSTOM_COLOR.equals(terminalColors.getValue()) ? customTerminalColor : terminalColors.getValue();
+            if (!Objects.equals(shown,p.theme())) loadTerminalColor(p.theme());
             selected=p;
         } finally { loading=false; }
         changed();
@@ -546,6 +595,7 @@ public final class ProfilesEditor extends BorderPane {
     private void setCredentialSaving(boolean value) {
         credentialSaving=value;
         for (Node n:List.of(name,host,device,loginFrom,authentication,list,add,duplicate,done,use)) n.setDisable(value);
+        setPaletteAvailability(workspace.appearanceSettings().custom().isPresent());
         updateLoginControls();
         refreshStatus();
     }

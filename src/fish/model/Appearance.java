@@ -4,7 +4,13 @@ import java.util.*;
 
 /** Workspace-wide appearance; profiles retain their host palette and effect. */
 public record Appearance(boolean outline,boolean windowOutline,PaneInfo info,FontChoice font,String selectedTheme,List<ColorTheme> themes,
-                         Set<String> retiredShortcuts,CursorStyle cursorStyle,boolean reducedMotion,Set<AppTheme> flatThemes) {
+                         Set<String> retiredShortcuts,CursorStyle cursorStyle,boolean reducedMotion,Set<AppTheme> flatThemes,
+                         String terminalPalette,boolean faintCursor) {
+    public Appearance(boolean outline,boolean windowOutline,PaneInfo info,FontChoice font,String selectedTheme,List<ColorTheme> themes,
+                      Set<String> retiredShortcuts,CursorStyle cursorStyle,boolean reducedMotion,Set<AppTheme> flatThemes) {
+        this(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes,
+                Profile.DEFAULT_PALETTE,true);
+    }
     public Appearance(boolean outline,boolean windowOutline,PaneInfo info,FontChoice font,String selectedTheme,List<ColorTheme> themes,
                       Set<String> retiredShortcuts,CursorStyle cursorStyle,boolean reducedMotion) {
         this(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,Set.of());
@@ -42,6 +48,7 @@ public record Appearance(boolean outline,boolean windowOutline,PaneInfo info,Fon
         if (themes.size()>32) throw new IllegalArgumentException("Up to 32 custom themes are supported.");
         retiredShortcuts=Set.copyOf(retiredShortcuts);
         flatThemes=Set.copyOf(flatThemes);
+        terminalPalette=Profile.normalizeTheme(terminalPalette);
         Set<String> names=new HashSet<>();
         for (ColorTheme theme:themes) if (!names.add(theme.name().toLowerCase(Locale.ROOT)))
             throw new IllegalArgumentException("Custom theme names must be unique.");
@@ -51,11 +58,11 @@ public record Appearance(boolean outline,boolean windowOutline,PaneInfo info,Fon
     public static Appearance defaults() {
         return new Appearance(true,true,PaneInfo.defaults(),FontChoice.defaults(),"",List.of(),Set.of("ctrl alt K"));
     }
-    public Appearance withTheme(String selected,List<ColorTheme> values) { return new Appearance(outline,windowOutline,info,font,selected,values,retiredShortcuts,cursorStyle,reducedMotion,flatThemes); }
-    public Appearance withLayout(boolean border,PaneInfo values) { return new Appearance(border,windowOutline,values,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes); }
-    public Appearance withWindowOutline(boolean value) { return new Appearance(outline,value,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes); }
-    public Appearance withFont(FontChoice value) { return new Appearance(outline,windowOutline,info,value,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes); }
-    public Appearance withCursorStyle(CursorStyle value) { return new Appearance(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,value,reducedMotion,flatThemes); }
-    public Appearance withReducedMotion(boolean value) { return new Appearance(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,value,flatThemes); }
+    public Appearance withTheme(String selected,List<ColorTheme> values) { return new Appearance(outline,windowOutline,info,font,selected,values,retiredShortcuts,cursorStyle,reducedMotion,flatThemes,terminalPalette,faintCursor); }
+    public Appearance withLayout(boolean border,PaneInfo values) { return new Appearance(border,windowOutline,values,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes,terminalPalette,faintCursor); }
+    public Appearance withWindowOutline(boolean value) { return new Appearance(outline,value,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes,terminalPalette,faintCursor); }
+    public Appearance withFont(FontChoice value) { return new Appearance(outline,windowOutline,info,value,selectedTheme,themes,retiredShortcuts,cursorStyle,reducedMotion,flatThemes,terminalPalette,faintCursor); }
+    public Appearance withCursorStyle(CursorStyle value) { return new Appearance(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,value,reducedMotion,flatThemes,terminalPalette,faintCursor); }
+    public Appearance withReducedMotion(boolean value) { return new Appearance(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,cursorStyle,value,flatThemes,terminalPalette,faintCursor); }
     public Optional<ColorTheme> custom() { return themes.stream().filter(t -> t.name().equals(selectedTheme)).findFirst(); }
 }

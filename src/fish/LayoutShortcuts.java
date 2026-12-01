@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import fish.model.SavedLayout;
+import fish.model.StateStore;
 
 /** Typed Windows Shell links; arguments are a saved UUID and a workspace path, never commands. */
 public final class LayoutShortcuts {
@@ -189,6 +190,20 @@ public final class LayoutShortcuts {
     }
 
     private record OwnedLink(Path file,Path target,UUID id) {}
+
+    public static UUID defaultStartupLayout(StateStore.State state,Path data) {
+        UUID id=state.startupLayout();
+        if (id==null || state.savedLayouts().stream().noneMatch(s -> s.id().equals(id))) return null;
+        try {
+            return workspaceLinks(desktop(),data).stream().anyMatch(link -> id.equals(link.id())
+                    && link.target().isAbsolute() && Files.isRegularFile(link.target(),LinkOption.NOFOLLOW_LINKS)) ? id : null;
+        } catch (IOException | UnsatisfiedLinkError e) {
+            System.getLogger(LayoutShortcuts.class.getName()).log(System.Logger.Level.WARNING,
+                    "Could not check the saved Desktop shortcut. Restoring the last session without changing the saved choice.");
+            return null;
+        }
+    }
+
     private static List<OwnedLink> workspaceLinks(Path folder,Path data) throws IOException {
         List<OwnedLink> result=new ArrayList<>();
         try (var entries=Files.newDirectoryStream(folder,"*.lnk")) {

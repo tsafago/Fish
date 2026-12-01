@@ -821,9 +821,9 @@
       "type": "boolean"
     },
     "theme": {
-      "constraints": "Exact built-in palette name (Phosphor, Cool, Warm, Amber, Ice, Orchid, High contrast, IBM vivid, Mint, Rose, OLED green, OLED amber, Azure vivid, Crimson vivid) or #RRGGBB custom primary color (normalized uppercase; secondary IBM 5250 slots auto-adjust for contrast and hue separation).",
-      "default": "Phosphor",
-      "type": "palette-or-rgb"
+      "constraints": "Default inherits appearance.terminalPalette. An exact built-in palette name (Phosphor, Cool, Warm, Amber, Ice, Orchid, High contrast, IBM vivid, Mint, Rose, OLED green, OLED amber, Azure vivid, Crimson vivid) or #RRGGBB is an explicit override (normalized uppercase; secondary IBM 5250 slots auto-adjust for contrast and hue separation).",
+      "default": "Default",
+      "type": "palette-or-rgb-or-default"
     },
     "username": {
       "constraints": "Same naming rule as device. Blank when loginSource is set. Ignored for KERBEROS (Windows identity/EIM supplies the user).",
@@ -874,13 +874,18 @@
         "FILLED"
       ]
     },
+    "appearance.faintCursor": {
+      "constraints": "Keep the cursor faintly visible between blinks when the terminal cursor is otherwise visible.",
+      "default": true,
+      "type": "boolean"
+    },
     "appearance.flatThemes": {
       "constraints": "Optional comma-separated application theme names with surface gradients turned off. Empty enables gradients for all themes.",
       "default": "",
       "type": "string"
     },
     "appearance.outline": {
-      "constraints": "Active-pane outline; shared internal edges have one owner.",
+      "constraints": "Contrasting inset outline identifies the active pane in the focused window. Shared internal edges keep one owner.",
       "default": true,
       "type": "boolean"
     },
@@ -898,6 +903,11 @@
       "constraints": "Empty for builtin appTheme, otherwise exact custom theme name.",
       "default": "",
       "type": "text"
+    },
+    "appearance.terminalPalette": {
+      "constraints": "Default terminal text colors for inheriting profiles. Built-in palette name or #RRGGBB custom primary color.",
+      "default": "Phosphor",
+      "type": "palette-or-rgb"
     },
     "appearance.themes": {
       "constraints": "0..32; all theme indices 0 through count-1 must be complete.",
@@ -1023,6 +1033,11 @@
       "constraints": "Experimental: press Enter once per connection for the specific English message-queue-in-use notice. Other program messages are not skipped.",
       "default": true,
       "type": "boolean"
+    },
+    "startup.layout": {
+      "constraints": "Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected.",
+      "default": "",
+      "type": "uuid-or-empty"
     },
     "tutorial.status": {
       "constraints": "Exact case-sensitive value.",

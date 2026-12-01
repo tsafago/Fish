@@ -35,9 +35,9 @@ public final class LaunchBrokerSmoke {
         // Stock java.exe on non-UTF-8 Windows has a lossy argv code page; Fish.exe has UTF-8 activation.
         Path root=Path.of(new String(Base64.getUrlDecoder().decode(args[1]),java.nio.charset.StandardCharsets.UTF_8));
         UUID initial=args.length>3 ? UUID.fromString(args[3]) : null;
-        var claim=LaunchBroker.claim(root,args[2],initial,id -> {
+        var claim=LaunchBroker.claim(root,args[2],initial,false,(id,ordinary) -> {
             if (id!=null && !Set.of(new UUID(0,1),new UUID(0,2)).contains(id)) return 2;
-            try { Files.writeString(root.resolve("requests"),id==null ? "window\n" : "layout "+id+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND); }
+            try { Files.writeString(root.resolve("requests"),ordinary ? "default shortcut\n" : id==null ? "window\n" : "layout "+id+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND); }
             catch (IOException e) { throw new UncheckedIOException(e); }
             return 1;
         });
@@ -118,6 +118,9 @@ public final class LaunchBrokerSmoke {
             List<String> requests=Files.readAllLines(named.resolve("requests"));
             check(requests.size()==2 && requests.contains("layout "+new UUID(0,1)) && requests.contains("layout "+new UUID(0,2)),
                     "Concurrent shortcuts deliver each distinct UUID exactly once");
+            check(LaunchBroker.claim(named,"synthetic-075",null,true,(layout,ordinary) -> 0).forwarded()
+                    && Files.readAllLines(named.resolve("requests")).getLast().equals("default shortcut"),
+                    "Default Fish shortcut has its own broker route and does not masquerade as an explicit layout");
             try { LaunchBroker.claim(named,"synthetic-075",UUID.randomUUID(),ignored -> 0); throw new AssertionError("Stale layout silently substituted"); }
             catch (IOException expected) { check(expected.getMessage().contains("unavailable"),"Deleted layout references fail actionably, without retrying forever"); }
             Files.createFile(named.resolve("stop")); check(namedOwner.waitFor(5,TimeUnit.SECONDS),"Named owner closes cleanly");

@@ -2,7 +2,7 @@
 
 ## Start here
 
-Fish 0.10.6 beta exposes its complete local configuration without an AI service, network
+Fish 0.10.7 beta exposes its complete local configuration without an AI service, network
 API, special agent or MCP server. An ordinary local tool can export an XML snapshot,
 edit entries, validate it and apply it while Fish is closed. **Never generate a
 partial workspace or replace settings with defaults to fix a parse error.**
@@ -123,6 +123,13 @@ enum values, all color roles (including all host colors, gradients, logo and glo
 layout grammar and constraints. Use `schema` for the running binary's authoritative
 catalog rather than hardcoding a different release's definitions.
 
+`appearance.terminalPalette` sets shared terminal text colors (palette name or
+custom RGB). A profile's `theme=Default` inherits it; named palettes and custom
+RGB stay explicit. `appearance.faintCursor` defaults to true.
+
+`startup.layout` is empty to restore the last session. A saved layout UUID is
+used by the default Fish shortcut only while its matching Desktop link is available.
+
 Fresh workspaces seed/select a KERBEROS profile at `10.1.2.3:23` with auto/remember
 false, loginSource empty, kerberosServer empty, connectOnStartup true.
 The user explicitly changed new/factory startup connections to **ON** in 0.7.3.
@@ -151,6 +158,8 @@ deletion. Deletion never deletes a source's OS credential.
 only that startup notice, not manual checks or future versions. The endpoint is
 fixed public tsafago/Fish, not configurable; no executable/download URL hook exists.
 Export contains no tokens, download state or installation commands.
+Fish selects the highest newer version with compatible release assets in the chosen
+channel, rather than asking users to apply intermediate releases.
 
 Format 18 retains `windows` (the additional-window count) and complete
 `window.{zero-based-index}.layout/width/height/lastProfile/addProfile` entries. The primary

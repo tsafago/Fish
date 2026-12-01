@@ -40,14 +40,17 @@ public final class ConfigSchema {
         fields.put("connectOnStartup",field("boolean",true,"Ordinary restored-window startup only. New/factory default on; existing off stays off. Explicit Add, New window, Restore profile layout and --layout connect their intended panes once asynchronously even when off. No automatic retries after failure/disconnect; incomplete login stays offline with Reconnect guidance. Kerberos still requires IBM i/domain setup."));
         fields.put("skipQueueNotice",field("boolean",true,"Experimental: press Enter once per connection for the specific English message-queue-in-use notice. Other program messages are not skipped."));
         fields.put("autoResetTypingErrors",field("boolean",false,"Recover from local 5250 operator errors without submitting or retrying the rejected input. A paste stops at the first rejection. Host errors are not reset."));
+        fields.put("startup.layout",field("uuid-or-empty","","Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected."));
         fields.put("updates.startup",field("boolean",true,"Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent."));
         fields.put("updates.channel",enumeration("PREVIEW_PATCHES",Arrays.stream(UpdateSettings.Channel.values()).map(Enum::name).toList()));
         fields.put("updates.ignoredVersion",field("numeric-version-or-empty","","Exact X.Y.Z hidden only from startup notices; future versions notify again. Manual checks ignore this preference. PREVIEW_PATCHES selects the latest newer release (including betas) across patch, minor, and major versions; STABLE selects the latest newer non-prerelease across all versions."));
-        fields.put("appearance.outline",field("boolean",true,"Active-pane outline; shared internal edges have one owner."));
+        fields.put("appearance.outline",field("boolean",true,"Contrasting inset outline identifies the active pane in the focused window. Shared internal edges keep one owner."));
         fields.put("appearance.windowOutline",field("boolean",true,"true or false; optional 1px whole-window perimeter outline."));
         fields.put("appearance.reducedMotion",field("boolean",false,"true or false; disables subtle UI micro-animations and pauses animated terminal text effects."));
         fields.put("appearance.flatThemes",field("string","","Optional comma-separated application theme names with surface gradients turned off. Empty enables gradients for all themes."));
         fields.put("appearance.cursorStyle",enumeration("OUTLINE",Arrays.stream(Appearance.CursorStyle.values()).map(Enum::name).toList()));
+        fields.put("appearance.faintCursor",field("boolean",true,"Keep the cursor faintly visible between blinks when the terminal cursor is otherwise visible."));
+        fields.put("appearance.terminalPalette",field("palette-or-rgb",Profile.DEFAULT_PALETTE,"Default terminal text colors for inheriting profiles. Built-in palette name or #RRGGBB custom primary color."));
         root.put("cursorStyles",Map.of("IBM","Underline in replace mode; filled block in Insert. IBM-documented mode-aware style.",
                 "OUTLINE","Outline in replace mode; filled block in Insert (default).","FILLED","Filled block in both modes."));
         fields.put("appearance.selected",field("text","","Empty for builtin appTheme, otherwise exact custom theme name."));
@@ -71,7 +74,7 @@ public final class ConfigSchema {
         profile.put("remember",field("boolean",false,"False for KERBEROS and linked profiles. New independent PASSWORD profiles default true; existing explicit off choices remain off. Configuration never touches OS credentials, creates passwords, or acquires tickets."));
         profile.put("loginSource",field("uuid-or-empty","","PASSWORD only: explicit independent PASSWORD source with username and remember=true for THIS target host. No self references, chains or cycles. KERBEROS must be empty; Windows identity is used directly."));
         profile.put("codePage",enumeration("37",Profile.CODE_PAGES));
-        profile.put("theme",field("palette-or-rgb","Phosphor","Exact built-in palette name ("+String.join(", ",Profile.THEMES)+") or #RRGGBB custom primary color (normalized uppercase; secondary IBM 5250 slots auto-adjust for contrast and hue separation)."));
+        profile.put("theme",field("palette-or-rgb-or-default",Profile.INHERIT_PALETTE,"Default inherits appearance.terminalPalette. An exact built-in palette name ("+String.join(", ",Profile.THEMES)+") or #RRGGBB is an explicit override (normalized uppercase; secondary IBM 5250 slots auto-adjust for contrast and hue separation)."));
         profile.put("effect",enumeration("None",Profile.EFFECTS));
         profile.put("zoom",field("number",1,"Finite 0.5..3; existing fit/manual behavior retained."));
         profile.put("layout",field("layout-or-empty","","Empty or saved bounded layout; every profile ID must exist."));

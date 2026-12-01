@@ -316,12 +316,15 @@ public final class SessionPane extends BorderPane {
 
     private void layoutActiveOutline(double s) {
         boolean show=workspace.appearanceSettings().outline() && workspace.active()==this;
+        if (workspace.active()==this) workspace.layoutPaneOutline(s,
+                Ui.customTheme() && !workspace.highlightActive() ? Ui.color(ColorRole.HOST_0) : surfaceColor);
         if (!show) {
             outlineLeft.setVisible(false);
             outlineRight.setVisible(false);
             outlineBottom.setVisible(false);
             return;
         }
+
         boolean frame=workspace.appearanceSettings().windowOutline();
         Region content=workspace.contentPane();
         double w=getWidth(),h=getHeight();
@@ -602,6 +605,8 @@ public final class SessionPane extends BorderPane {
     }
 
     Appearance.CursorStyle cursorStyle() { return workspace.appearanceSettings().cursorStyle(); }
+    boolean faintCursor() { return workspace.appearanceSettings().faintCursor(); }
+    String terminalPalette() { return profile.terminalPalette(workspace.appearanceSettings()); }
 
     public void updateHeader() {
         boolean isActive=workspace.active()==this;

@@ -173,6 +173,9 @@ public final class Workspace {
     private final Scene scene;
     private final Region windowTop=windowOutlineBar(),windowBottom=windowOutlineBar(),
             windowLeft=windowOutlineBar(),windowRight=windowOutlineBar();
+    private final Region activeOutline=windowOutlineBar();
+    private int activeOutlineInk=-1;
+    private double activeOutlineStroke;
     private boolean showFallbackOutline;
     private final BorderPane shell=new BorderPane() {
         @Override protected void layoutChildren() {
@@ -244,6 +247,7 @@ public final class Workspace {
     private StateStore.Tutorial tutorialStatus;
     private TutorialDialog tutorial;
     private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors;
+    private UUID startupLayout;
     private UpdateSettings updateSettings;
     private Map<String,String> keyboardRecovery;
     private final UpdateController updates;
@@ -283,6 +287,7 @@ public final class Workspace {
         keyboardRecovery=state.keyboardRecovery();
         addProfile=state.addProfile();
         savedLayouts=state.savedLayouts();
+        startupLayout=state.startupLayout();
         selectedLayout=state.selectedLayout();
         if (initializeTheme) {
             Ui.surfacePreferences(appearance.flatThemes());
@@ -309,7 +314,7 @@ public final class Workspace {
         logicalHeight=Math.max(260,Math.min(state.height(),screenBounds.getHeight()));
 
         shell.getStyleClass().add("fish-window-shell");
-        shell.getChildren().addAll(windowTop,windowBottom,windowLeft,windowRight);
+        shell.getChildren().addAll(windowTop,windowBottom,windowLeft,windowRight,activeOutline);
         updateWindowOutline();
 
         menuBar=buildMenus();
@@ -448,6 +453,7 @@ public final class Workspace {
         stage.focusedProperty().addListener((o,a,focused) -> {
             if (!focused) { cancelPaneDrag(); hidePopup(); }
             else if (active!=null) active.view().restartCursor();
+            if (active!=null) active.requestLayout();
         });
         stage.showingProperty().addListener((o,a,showing) -> {
             if (!showing) { paneWindowHandle=0; cancelPaneDrag(); }
@@ -715,7 +721,14 @@ public final class Workspace {
                 || !Objects.equals(Ui.customTheme() ? Ui.colorTheme() : null,value.custom().orElse(null)))
             Ui.applyTheme(Ui.selectedTheme(),appearance.custom().orElse(null));
         else updateWindowOutline();
-        panes.values().forEach(p -> { if (font) p.view().fontChanged(); p.updateHeader(); });
+        boolean palette=!previous.terminalPalette().equals(value.terminalPalette());
+        boolean cursor=previous.faintCursor()!=value.faintCursor() || previous.cursorStyle()!=value.cursorStyle();
+        panes.values().forEach(p -> {
+            if (font) p.view().fontChanged();
+            if (palette && Profile.INHERIT_PALETTE.equals(p.profile().theme())) p.view().displayChanged();
+            if (cursor) p.view().restartCursor();
+            p.updateHeader();
+        });
         constrainWindow();
         tutorialChanged();
         changed();
@@ -786,6 +799,12 @@ public final class Workspace {
     }
     public void connectOnStartup(boolean value) {
         connectOnStartup=value; command("Connect panes on startup").setSelected(value); changed();
+    }
+    UUID startupLayout() { return startupLayout; }
+    void startupLayout(UUID id) {
+        if (id!=null && savedLayouts.stream().noneMatch(s -> s.id().equals(id)))
+            throw new IllegalArgumentException("This Desktop shortcut layout is no longer available.");
+        if (!Objects.equals(startupLayout,id)) { startupLayout=id; changed(); }
     }
     public void executeCommand(String title) { command(title).execute(); }
 
@@ -953,6 +972,41 @@ public final class Workspace {
         windowRight.resizeRelocate(rightX,0,px,bottomY+px);
     }
 
+    void layoutPaneOutline(double s,java.awt.Color background) {
+        if (!appearance.outline() || (stage.isShowing() && !stage.isFocused())
+                || active.getScene()!=scene || active.getWidth()<=0 || active.getHeight()<=0) {
+            activeOutline.setVisible(false);
+            return;
+        }
+        Point2D start=active.localToScene(0,0),end=active.localToScene(active.getWidth(),active.getHeight());
+        Point2D contentEnd=content.localToScene(content.getWidth(),content.getHeight());
+        double px=Ui.hairline(s);
+        // A divider occupies the first pixel on its trailing side; the title bar rule is just above the panes.
+        long left=Math.round(start.getX()*s);
+        long top=Math.round(start.getY()*s);
+        if (Math.abs(start.getY()-content.localToScene(0,0).getY())<=1 && chrome.isVisible()) top--;
+        top=Math.max(0,top);
+        double right=Math.abs(end.getX()-contentEnd.getX())<=1
+                ? Math.ceil(shell.getWidth()*s-1e-6) : Math.round(end.getX()*s)+1;
+        double bottom=Math.abs(end.getY()-contentEnd.getY())<=1
+                ? Math.ceil(shell.getHeight()*s-1e-6) : Math.round(end.getY()*s)+1;
+        int bg=background.getRGB()&0xffffff;
+        int ink=Ui.color(ColorRole.FOCUS).getRGB()&0xffffff;
+        if (HostPalette.contrastRatio(ink,bg)<3.25)
+            ink=HostPalette.contrastRatio(0,bg)>HostPalette.contrastRatio(0xffffff,bg) ? 0 : 0xffffff;
+        int softened=ColorTheme.mix(ink,bg,.20);
+        if (HostPalette.contrastRatio(softened,bg)>=3.25) ink=softened;
+        if (activeOutlineInk!=ink || activeOutlineStroke!=px) {
+            activeOutlineInk=ink;
+            activeOutlineStroke=px;
+            var paint=javafx.scene.paint.Color.rgb((ink>>16)&255,(ink>>8)&255,ink&255);
+            activeOutline.setBorder(new Border(new BorderStroke(paint,BorderStrokeStyle.SOLID,
+                    CornerRadii.EMPTY,new BorderWidths(px))));
+        }
+        activeOutline.resizeRelocate(left/s,top/s,(right-left)/s,(bottom-top)/s);
+        activeOutline.setVisible(true);
+    }
+
     private void updateWindowOutline() {
         boolean wantOutline=appearance!=null && appearance.windowOutline();
         boolean hasClass=shell.getStyleClass().contains("fish-window-outlined");
@@ -1037,6 +1091,7 @@ public final class Workspace {
         content.getChildren().add(tree);
         constrainWindow();
         if (active==null || !live.contains(active.id())) active=live.isEmpty() ? null : panes.get(layout.leaves().getFirst().pane());
+        if (active==null) activeOutline.setVisible(false);
         panes.values().forEach(SessionPane::updateHeader);
         refreshShortcutLabels();
         refreshCommands();
@@ -1099,7 +1154,7 @@ public final class Workspace {
         stateBuildCount++;
         return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
-                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors);
+                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout);
     }
 
     private Map<UUID,SavedLayout.Display> displayState() {
@@ -1448,6 +1503,7 @@ public final class Workspace {
         if (remaining!=null) { layout=remaining; buildTree(); }
         else {
             active=null; tree=null; cachedSessionPanes=List.of(); content.getChildren().clear();
+            activeOutline.setVisible(false);
         }
     }
 
@@ -2072,6 +2128,7 @@ public final class Workspace {
         }
         profiles.clear(); incoming.forEach(p -> profiles.put(p.id(),p));
         savedLayouts=value.savedLayouts(); selectedLayout=value.selectedLayout(); refreshAddProfiles();
+        startupLayout=value.startupLayout();
         for (Layout.Leaf leaf:layout.leaves()) if (!ids.contains(leaf.profile())) layout=layout.replaceProfile(leaf.profile(),replacement);
         if (!ids.contains(lastProfile)) lastProfile=replacement;
         Appearance previous=appearance;
@@ -2084,6 +2141,10 @@ public final class Workspace {
         for (SessionPane pane:panes.values()) {
             Profile next=profiles.getOrDefault(pane.profile().id(),incoming.getFirst());
             pane.updateProfile(next); pane.refreshKeys();
+            if (!previous.terminalPalette().equals(appearance.terminalPalette()) && Profile.INHERIT_PALETTE.equals(next.theme()))
+                pane.view().displayChanged();
+            if (previous.faintCursor()!=appearance.faintCursor() || previous.cursorStyle()!=appearance.cursorStyle())
+                pane.view().restartCursor();
             if (!previous.font().equals(appearance.font())) pane.view().fontChanged();
         }
         updateWindowOutline(); refreshShortcutLabels(); refreshCommands();
@@ -2140,7 +2201,7 @@ public final class Workspace {
                     writer.save(snapshot);
                 });
                 Ui.runLater(() -> {
-                    savedLayouts=snapshot.savedLayouts(); selectedLayout=snapshot.selectedLayout();
+                    savedLayouts=snapshot.savedLayouts(); selectedLayout=snapshot.selectedLayout(); startupLayout=snapshot.startupLayout();
                     changed(); finishShortcutWrite(); done.accept(result);
                 });
             } catch (java.io.IOException | RuntimeException e) {

@@ -187,6 +187,20 @@ public final class SettingsTutorialSmoke {
         }
         check(w.shortcutLabel("Copy selection / screen").equals(KeyChord.parse("ctrl C").label()),"Common Copy chord is primary");
         p.select("Profiles"); check(p.profiles.getParent()!=null && button(p.dialog(),"New")!=null,"Actual profile editor inline, not a launcher");
+        @SuppressWarnings("unchecked") ComboBox<String> profilePalette=(ComboBox<String>)field(p.profiles,"terminalColors");
+        profilePalette.setValue("Amber");
+        check(w.profileList().getFirst().theme().equals("Amber"),"Profiles saves its own palette override");
+        profilePalette.setValue(Profile.INHERIT_PALETTE);
+        p.select("Appearance");
+        ((CheckBox)field(p,"defaultColors")).fire();
+        p.paletteCombo().setValue("Orchid");
+        check(w.active().terminalPalette().equals("Orchid") && w.active().profile().theme().equals(Profile.INHERIT_PALETTE),
+                "Editing the default updates an inheriting pane without replacing the sentinel");
+        profilePalette.setValue("Mint");
+        check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals("Orchid"),
+                "A profile override does not replace the default");
+        profilePalette.setValue("Phosphor");
+        p.select("Profiles");
         @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(p.profiles,"authentication");
         auth.setValue(Profile.Authentication.PASSWORD);
         check(((CheckBox)field(p.profiles,"automatic")).isSelected() && ((CheckBox)field(p.profiles,"remember")).isSelected(),"First password-mode switch enables creation defaults");
@@ -226,7 +240,7 @@ public final class SettingsTutorialSmoke {
         check(!guide(w).ended(),"Autosave does not dismiss the last tutorial step");
         guide(w).nextButton().fire();
         check(guide(w).ended() && !p.ended(),"Finish closes only the guide");
-        check(w.profileList().get(1).theme().equals("Phosphor"),"Appearance does not silently recolor every profile");
+        check(w.profileList().get(1).theme().equals(Profile.INHERIT_PALETTE),"Appearance does not silently recolor every profile");
 
         w.openTutorial(TutorialDialog.Guide.NEW_PROFILE,false); w.preferences("Profiles");
         check(step(w)==1,"Profile guide selects actual inline editor");

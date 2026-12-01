@@ -56,12 +56,13 @@ public final class UsabilitySmoke {
     private static void configurations(Path root) throws Exception {
         Path dir=Files.createDirectory(root.resolve("config")),candidate=root.resolve("candidate.xml");
         Profile login=new Profile(UUID.randomUUID(),"Login","",23,"","FIXTURE",true,true,"37","Mint",Profile.FLUX,.8,Map.of(),"");
-        Profile target=new Profile(UUID.randomUUID(),"Linked","",23,"","",false,false,"500","Orchid","None",1.3,Map.of(),"",login.id());
+        Profile target=new Profile(UUID.randomUUID(),"Linked","",23,"","",false,false,"500",Profile.INHERIT_PALETTE,"None",1.3,Map.of(),"",login.id());
         Layout layout=Layout.bounded(List.of(new Layout.Leaf(UUID.randomUUID(),login.id()),new Layout.Leaf(UUID.randomUUID(),target.id())));
         login=login.withLayout(layout.encode());
         ColorTheme theme=new ColorTheme("Config fixture",ColorTheme.builtin(AppTheme.Lagoon).colors());
         Appearance a=new Appearance(false,false,new Appearance.PaneInfo(false,true,false,true,false,true,false,true,false,true),
-                new Appearance.FontChoice("Automatic",""),theme.name(),List.of(theme),Set.of("ctrl alt K","ctrl alt Y"));
+                new Appearance.FontChoice("Automatic",""),theme.name(),List.of(theme),Set.of("ctrl alt K","ctrl alt Y"),
+                Appearance.CursorStyle.OUTLINE,false,Set.of(),"Orchid",false);
         StateStore.State state=new StateStore.State(List.of(login,target),layout,910,610,AppTheme.Afterglow,target.id(),
                 Map.of("Next pane","ctrl F10","Host F1","ctrl F1"),false,a,StateStore.Tutorial.COMPLETED,true);
         try (StateStore store=new StateStore(dir)) { store.save(state); }
@@ -90,6 +91,10 @@ public final class UsabilitySmoke {
                     && loaded.shortcuts().equals(state.shortcuts()) && loaded.width()==1010 && loaded.appearance().info().header() && loaded.connectOnStartup(),
                     "Unedited profiles, key provenance, saved layouts and every theme role survive bulk edits.");
             check(!oldRevision.equals(store.revision()),"Applied bytes have a new revision.");
+            check(!loaded.appearance().faintCursor() && loaded.appearance().terminalPalette().equals("Orchid")
+                    && loaded.profiles().getFirst().terminalPalette(loaded.appearance()).equals("Mint")
+                    && Profile.effective(loaded.profiles().getLast(),loaded.profiles()).terminalPalette(loaded.appearance()).equals("Orchid"),
+                    "Global palette and faint-cursor preference persist; linked login does not inherit the login source's override.");
             check(cli(dir,"apply",candidate,new ByteArrayOutputStream())!=0,"A running/locked workspace cleanly rejects config apply.");
         }
         rejected(dir,candidate,exported,"stale revision");

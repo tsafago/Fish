@@ -35,7 +35,9 @@ public final class Preferences {
     private final CheckBox gradients=new CheckBox("Use gradient backgrounds");
     private final Set<AppTheme> flatThemes=EnumSet.noneOf(AppTheme.class);
     private final ComboBox<Profile> scope=new ComboBox<>();
-    private final ComboBox<String> palette=new ComboBox<>(paletteOptions());
+    private final CheckBox defaultColors=new CheckBox("Edit default terminal colors");
+    private final CheckBox faintCursor=new CheckBox("Keep a faint cursor while it blinks");
+    private final ComboBox<String> palette=new ComboBox<>();
     private final PrimaryColorBar primaryColor=new PrimaryColorBar(this::primaryChanged);
     private final HBox palettePreviewStrip=new HBox(10);
     private final Label[] palettePreviewSamples={
@@ -44,11 +46,13 @@ public final class Preferences {
     private final ComboBox<String> effect=new ComboBox<>(FXCollections.observableArrayList(Profile.EFFECTS));
     private final ComboBox<Appearance.CursorStyle> cursorStyle=new ComboBox<>(FXCollections.observableArrayList(Appearance.CursorStyle.values()));
     private final ComboBox<String> family=new ComboBox<>();
+    private final ComboBox<StartupChoice> startupChoice=new ComboBox<>();
     private final TextField fontPath=new TextField();
     private final Map<UUID,Display> displays=new LinkedHashMap<>(),originalDisplays=new LinkedHashMap<>();
     private final Map<UUID,String> customColors=new LinkedHashMap<>();
     private final Map<String,Node> targets=new HashMap<>();
     private UUID displayProfile;
+    private String terminalPalette,defaultCustomColor;
     private boolean loading,saving,ended,syncing,applying,unsaved,closeRequested,conflict,editPending;
     private final Timeline edits=new Timeline(new KeyFrame(Duration.millis(300),e -> apply()));
     private final Timeline writes=new Timeline(new KeyFrame(Duration.millis(200),e -> persist()));
@@ -64,15 +68,18 @@ public final class Preferences {
     private Draft saved;
     private Shared baseline;
 
-    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,boolean skipQueueNotice,boolean autoResetTypingErrors,UpdateSettings updates,Map<String,String> keys) {}
+    private record StartupChoice(UUID id,String label) {
+        @Override public String toString() { return label; }
+    }
+    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,UpdateSettings updates,Map<String,String> keys) {}
     private Shared currentShared() {
         return new Shared(workspace.appearanceSettings(),Ui.selectedTheme(),workspace.highlightActive(),workspace.connectOnStartup(),
-                workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.updateSettings(),workspace.shortcutOverrides());
+                workspace.startupLayout(),workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.updateSettings(),workspace.shortcutOverrides());
     }
     private record Display(String palette,String effect) {}
-    private record Draft(boolean startup,boolean skipQueueNotice,boolean autoResetTypingErrors,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
-                         Appearance.PaneInfo info,Appearance.CursorStyle cursorStyle,UpdateSettings updates,Map<String,String> keys,Map<UUID,Display> displays) {
-        Draft withDisplays(Map<UUID,Display> value) { return new Draft(startup,skipQueueNotice,autoResetTypingErrors,theme,font,window,pane,tint,reducedMotion,flatThemes,info,cursorStyle,updates,keys,Map.copyOf(value)); }
+    private record Draft(boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
+                         Appearance.PaneInfo info,Appearance.CursorStyle cursorStyle,String terminalPalette,boolean faintCursor,UpdateSettings updates,Map<String,String> keys,Map<UUID,Display> displays) {
+        Draft withDisplays(Map<UUID,Display> value) { return new Draft(startup,startupLayout,skipQueueNotice,autoResetTypingErrors,theme,font,window,pane,tint,reducedMotion,flatThemes,info,cursorStyle,terminalPalette,faintCursor,updates,keys,Map.copyOf(value)); }
     }
 
     public Preferences(Workspace workspace,String category) {
@@ -80,7 +87,11 @@ public final class Preferences {
         this.dialog=Ui.dialogStage(workspace.stage(),"Settings",false);
         Appearance a=workspace.appearanceSettings();
         cursorStyle.setValue(a.cursorStyle());
+        faintCursor.setSelected(a.faintCursor());
+        terminalPalette=a.terminalPalette();
         startup=new CheckBox("Reconnect restored panes when Fish opens"); startup.setSelected(workspace.connectOnStartup());
+        loadStartupChoices(workspace.startupLayout());
+        startupChoice.setOnAction(e -> { if (!loading && startupChoice.getValue()!=null) edited(false); });
         skipQueueNotice=new CheckBox("Skip the message queue in-use notice");
         skipQueueNotice.setId("prefs-skip-queue-notice");
         skipQueueNotice.setSelected(workspace.skipQueueNotice());
@@ -130,11 +141,13 @@ public final class Preferences {
         loadDisplay();
 
         scope.valueProperty().addListener((obs,oldV,newV) -> { if (!loading && newV!=null) { loadDisplay(); refresh(); } });
+        defaultColors.setOnAction(e -> loadDisplay());
         palette.valueProperty().addListener((obs,oldV,newV) -> {
-            if (!loading && newV!=null && displayProfile!=null) {
+            if (!loading && newV!=null && (defaultColors.isSelected() || displayProfile!=null)) {
                 if (CUSTOM_COLOR.equals(newV)) {
                     String hex=activeCustomHex();
-                    customColors.put(displayProfile,hex);
+                    if (defaultColors.isSelected()) defaultCustomColor=hex;
+                    else customColors.put(displayProfile,hex);
                     primaryColor.setColor(hex);
                 }
                 displayChanged("appearance-palette");
@@ -156,6 +169,7 @@ public final class Preferences {
             }
         });
         cursorStyle.valueProperty().addListener((obs,oldV,newV) -> { if (!loading && newV!=null) edited(false); });
+        faintCursor.setOnAction(e -> edited(false));
 
         List<String> families=new ArrayList<>();
         families.add("Automatic");
@@ -400,22 +414,26 @@ public final class Preferences {
         }
     }
 
-    private static javafx.collections.ObservableList<String> paletteOptions() {
+    static javafx.collections.ObservableList<String> paletteOptions(boolean inherit) {
         List<String> items=new ArrayList<>(Profile.THEMES);
+        if (inherit) items.addFirst(Profile.INHERIT_PALETTE);
         items.add(CUSTOM_COLOR);
         return FXCollections.observableArrayList(items);
     }
 
     private String activeCustomHex() {
+        if (defaultColors.isSelected()) return defaultCustomColor!=null ? defaultCustomColor
+                : Profile.formatCustomColor(HostPalette.primaryPreviewRgb(terminalPalette));
         if (displayProfile!=null && customColors.containsKey(displayProfile)) return customColors.get(displayProfile);
         Display display=displays.get(displayProfile);
-        return Profile.formatCustomColor(HostPalette.primaryPreviewRgb(display==null ? Profile.THEMES.getFirst() : display.palette()));
+        return Profile.formatCustomColor(HostPalette.primaryPreviewRgb(display==null || Profile.INHERIT_PALETTE.equals(display.palette())
+                ? terminalPalette : display.palette()));
     }
 
     private String effectivePaletteValue() {
         String selected=palette.getValue();
         if (CUSTOM_COLOR.equals(selected)) return activeCustomHex();
-        return selected!=null ? selected : "Phosphor";
+        return selected!=null ? selected : terminalPalette;
     }
 
     private static Region colorSwatch(int rgb,double size) {
@@ -430,13 +448,14 @@ public final class Preferences {
         return dot;
     }
 
-    private ListCell<String> newPaletteCell() {
+    static ListCell<String> newPaletteCell() {
         return new ListCell<>() {
             @Override protected void updateItem(String item,boolean empty) {
                 super.updateItem(item,empty);
                 if (empty || item==null) { setText(null); setGraphic(null); return; }
-                setText(item);
-                setGraphic(CUSTOM_COLOR.equals(item) ? null : colorSwatch(HostPalette.primaryPreviewRgb(item),11));
+                boolean inherited=Profile.INHERIT_PALETTE.equals(item);
+                setText(inherited ? "Use default colors" : item);
+                setGraphic(inherited || CUSTOM_COLOR.equals(item) ? null : colorSwatch(HostPalette.primaryPreviewRgb(item),11));
                 setGraphicTextGap(8);
             }
         };
@@ -457,8 +476,9 @@ public final class Preferences {
     }
 
     private void primaryChanged(String hex) {
-        if (loading || displayProfile==null || !CUSTOM_COLOR.equals(palette.getValue())) return;
-        customColors.put(displayProfile,hex);
+        if (loading || !CUSTOM_COLOR.equals(palette.getValue())) return;
+        if (defaultColors.isSelected()) defaultCustomColor=hex;
+        else if (displayProfile!=null) customColors.put(displayProfile,hex);
         refreshInkPreview();
         workspace.tutorialAction("appearance-palette");
         // The samples follow the pointer; coalesce profile writes during continuous drags.
@@ -468,7 +488,7 @@ public final class Preferences {
     private void refreshInkPreview() {
         String effective=effectivePaletteValue();
 
-        java.awt.Color[] slots=HostPalette.colors(effective);
+        java.awt.Color[] slots=HostPalette.colors(Profile.INHERIT_PALETTE.equals(effective) ? terminalPalette : effective);
         int bgRgb=Ui.color(ColorRole.HOST_0).getRGB()&0xffffff;
         int borderRgb=Ui.color(ColorRole.DIVIDER).getRGB()&0xffffff;
         palettePreviewStrip.setStyle(String.format(Locale.ROOT,
@@ -486,15 +506,21 @@ public final class Preferences {
     private void loadDisplay() {
         Profile profile=scope.getValue();
         if (profile==null) return;
+        boolean wasLoading=loading;
         loading=true;
         try {
             displayProfile=profile.id();
             Display value=displays.get(profile.id());
+            boolean defaults=defaultColors.isSelected();
+            scope.setDisable(defaults);
+            effect.setDisable(defaults);
+            palette.setItems(paletteOptions(!defaults));
             if (value!=null) {
-                String pal=value.palette();
+                String pal=defaults ? terminalPalette : value.palette();
                 if (Profile.isCustomColor(pal)) {
                     String hex=Profile.normalizeTheme(pal);
-                    customColors.put(profile.id(),hex);
+                    if (defaults) defaultCustomColor=hex;
+                    else customColors.put(profile.id(),hex);
                     palette.setValue(CUSTOM_COLOR);
                     primaryColor.setColor(hex);
                 } else {
@@ -502,13 +528,14 @@ public final class Preferences {
                 }
                 effect.setValue(value.effect());
             }
-        } finally { loading=false; }
+        } finally { loading=wasLoading; }
         refreshColorControls();
     }
 
     private void displayChanged(String action) {
         if (loading || displayProfile==null) return;
-        displays.put(displayProfile,new Display(effectivePaletteValue(),effect.getValue()));
+        if (defaultColors.isSelected()) terminalPalette=effectivePaletteValue();
+        else displays.put(displayProfile,new Display(effectivePaletteValue(),effect.getValue()));
         refresh();
         workspace.tutorialAction(action);
     }
@@ -517,6 +544,7 @@ public final class Preferences {
         boolean isCustom=theme.getValue() instanceof ColorTheme;
         palette.setDisable(isCustom);
         primaryColor.setDisable(isCustom);
+        profiles.setPaletteAvailability(isCustom);
         palettePreviewStrip.setOpacity(isCustom ? 0.55 : 1.0);
         paletteStatus.setText(isCustom ? "This legacy custom application theme supplies host colors. Choose a built-in theme to use profile palettes or custom colors." : "");
         paletteStatus.setVisible(isCustom);
@@ -558,6 +586,8 @@ public final class Preferences {
         HBox themeRow=new HBox(12,theme,gradients);
         themeRow.setAlignment(Pos.CENTER_LEFT);
         body.getChildren().add(rowNode("App theme",themeRow,theme));
+        defaultColors.setTooltip(new Tooltip("Applies to profiles set to Use default colors. Existing overrides stay the same."));
+        body.getChildren().add(defaultColors);
         body.getChildren().add(row("Apply colors to profile",scope));
         scope.setTooltip(new Tooltip("Palette, primary color, and effect apply to all panes using this profile."));
 
@@ -575,6 +605,7 @@ public final class Preferences {
         body.getChildren().add(row("Terminal text effect",effect));
         cursorStyle.setTooltip(new Tooltip("Replace mode uses an underline or outline; Insert fills the cell. Filled uses a block in both modes."));
         body.getChildren().add(row("Cursor style",cursorStyle));
+        body.getChildren().add(faintCursor);
 
         targets.put("theme",theme); targets.put("palette",palette); targets.put("primary-color",primaryColor.hue);
         targets.put("effect",effect); targets.put("scope",scope);
@@ -659,6 +690,10 @@ public final class Preferences {
     private VBox general() {
         VBox body=new VBox(8);
         body.getChildren().add(section("When Fish opens"));
+        startupChoice.setMaxWidth(Double.MAX_VALUE);
+        body.getChildren().add(row("Default Fish shortcut",startupChoice));
+        targets.put("startup-layout",startupChoice);
+        body.getChildren().add(note("If a chosen Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session."));
         body.getChildren().addAll(startup,skipQueueNotice);
         targets.put("startup",startup);
 
@@ -833,11 +868,34 @@ public final class Preferences {
         return new Appearance.FontChoice(Objects.toString(family.getValue(),"Automatic"),fontPath.getText().strip());
     }
 
+    private UUID selectedStartupLayout() {
+        StartupChoice choice=startupChoice.getValue();
+        return choice==null ? null : choice.id();
+    }
+
+    private void loadStartupChoices(UUID selected) {
+        List<StartupChoice> choices=new ArrayList<>();
+        choices.add(new StartupChoice(null,"Restore the last session"));
+        for (SavedLayout layout:workspace.savedLayouts())
+            choices.add(new StartupChoice(layout.id(),"Open layout: "+layout.name()));
+        StartupChoice choice=choices.stream().filter(c -> Objects.equals(c.id(),selected)).findFirst().orElse(null);
+        if (choice==null) {
+            choice=new StartupChoice(selected,"Layout unavailable (restore the last session)");
+            choices.add(choice);
+        }
+        boolean wasLoading=loading;
+        loading=true;
+        try {
+            if (!startupChoice.getItems().equals(choices)) startupChoice.getItems().setAll(choices);
+            if (!Objects.equals(startupChoice.getValue(),choice)) startupChoice.setValue(choice);
+        } finally { loading=wasLoading; }
+    }
+
     private Draft draft() {
-        return new Draft(startup.isSelected(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),theme.getValue(),fontChoice(),window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
+        return new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),theme.getValue(),fontChoice(),window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
                 new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
                         info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
-                cursorStyle.getValue(),
+                cursorStyle.getValue(),terminalPalette,faintCursor.isSelected(),
                 updateChoices(),keyboard.draft(),Map.copyOf(displays));
     }
 
@@ -848,7 +906,8 @@ public final class Preferences {
 
     private void edited(boolean typing) {
         if (saved==null || ended || loading || syncing || applying) return;
-        if (displayProfile!=null) displays.put(displayProfile,new Display(effectivePaletteValue(),effect.getValue()));
+        if (defaultColors.isSelected()) terminalPalette=effectivePaletteValue();
+        else if (displayProfile!=null) displays.put(displayProfile,new Display(effectivePaletteValue(),effect.getValue()));
         if (typing) { editPending=true; edits.playFromStart(); refresh(); }
         else apply();
     }
@@ -897,10 +956,10 @@ public final class Preferences {
             Map<String,String> keys=saved.keys();
             try { keys=keyboard.draft(); }
             catch (IllegalArgumentException e) { validation=e.getMessage(); }
-            Draft next=new Draft(startup.isSelected(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
+            Draft next=new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
                     new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
                             info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
-                    cursorStyle.getValue(),
+                    cursorStyle.getValue(),terminalPalette,faintCursor.isSelected(),
                     updateChoices(),keys,Map.copyOf(displays));
             for (Profile profile:workspace.profileList()) {
                 Display desired=next.displays().get(profile.id()),previous=saved.displays().get(profile.id());
@@ -935,7 +994,7 @@ public final class Preferences {
             if (!next.equals(saved)) {
                 Appearance previous=workspace.appearanceSettings();
                 Appearance value=new Appearance(next.pane(),next.window(),next.info(),next.font(),
-                        next.theme() instanceof ColorTheme custom ? custom.name() : "",previous.themes(),previous.retiredShortcuts(),next.cursorStyle(),next.reducedMotion(),next.flatThemes());
+                        next.theme() instanceof ColorTheme custom ? custom.name() : "",previous.themes(),previous.retiredShortcuts(),next.cursorStyle(),next.reducedMotion(),next.flatThemes(),next.terminalPalette(),next.faintCursor());
                 workspace.beginSettings();
                 try {
                     if (!next.keys().equals(saved.keys())) workspace.applyShortcuts(next.keys());
@@ -943,6 +1002,7 @@ public final class Preferences {
                     if (next.theme() instanceof AppTheme app && (Ui.selectedTheme()!=app || Ui.customTheme())) workspace.applyTheme(app);
                     if (next.tint()!=workspace.highlightActive()) workspace.highlightActive(next.tint());
                     if (next.startup()!=workspace.connectOnStartup()) workspace.connectOnStartup(next.startup());
+                    if (!Objects.equals(next.startupLayout(),workspace.startupLayout())) workspace.startupLayout(next.startupLayout());
                     if (next.skipQueueNotice()!=workspace.skipQueueNotice()) workspace.skipQueueNotice(next.skipQueueNotice());
                     if (next.autoResetTypingErrors()!=workspace.autoResetTypingErrors()) workspace.autoResetTypingErrors(next.autoResetTypingErrors());
                     if (!next.updates().equals(workspace.updateSettings())) workspace.updateSettings(next.updates());
@@ -999,7 +1059,10 @@ public final class Preferences {
         try {
             Appearance a=workspace.appearanceSettings();
             cursorStyle.setValue(a.cursorStyle());
+            faintCursor.setSelected(a.faintCursor());
+            terminalPalette=a.terminalPalette(); defaultCustomColor=null;
             startup.setSelected(workspace.connectOnStartup()); window.setSelected(a.windowOutline()); pane.setSelected(a.outline());
+            loadStartupChoices(workspace.startupLayout());
             skipQueueNotice.setSelected(workspace.skipQueueNotice());
             autoResetTypingErrors.setSelected(workspace.autoResetTypingErrors());
             tint.setSelected(workspace.highlightActive()); reducedMotion.setSelected(a.reducedMotion()); checkUpdates.setSelected(workspace.updateSettings().startup());
@@ -1025,6 +1088,7 @@ public final class Preferences {
     public void sharedChanged() {
         shortcuts.refresh();
         if (saved==null || applying || syncing || ended) return;
+        loadStartupChoices(selectedStartupLayout());
         if (!Objects.equals(baseline,currentShared())) {
             boolean pending;
             try { pending=conflict || !draft().equals(saved); }
@@ -1037,6 +1101,7 @@ public final class Preferences {
                         && live.theme()==baseline.theme()
                         && live.tint()==baseline.tint()
                         && live.startup()==baseline.startup()
+                        && Objects.equals(live.startupLayout(),baseline.startupLayout())
                         && live.skipQueueNotice()==baseline.skipQueueNotice()
                         && live.autoResetTypingErrors()==baseline.autoResetTypingErrors()
                         && Objects.equals(live.updates(),baseline.updates())

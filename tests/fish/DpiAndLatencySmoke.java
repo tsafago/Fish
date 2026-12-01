@@ -146,6 +146,32 @@ public final class DpiAndLatencySmoke {
                 FxTestSupport.layout(w);
 
                 BufferedImage snap = FxTestSupport.snapshot(w, scale);
+                Region outline=(Region)FxTestSupport.field(w,"activeOutline");
+                check(outline.isVisible() && outline.isMouseTransparent() && !outline.isManaged(),
+                        "The active pane's outline cannot intercept mouse input or change layout");
+                Bounds focused=outline.localToScene(outline.getLayoutBounds());
+                Bounds activePane=w.active().localToScene(w.active().getLayoutBounds());
+                int cornerX=(int)Math.round(focused.getMinX()*scale);
+                int cornerY=(int)Math.round(focused.getMinY()*scale);
+                int focusSeamX=(int)Math.round(activePane.getMaxX()*scale);
+                int midY=(int)Math.round(focused.getCenterY()*scale);
+                int outlineRgb=snap.getRGB(focusSeamX,midY);
+                check(cornerX==0 && cornerY==Math.round(activePane.getMinY()*scale)-1
+                                && Math.round(focused.getMaxX()*scale)==focusSeamX+1,
+                        "The left pane highlights the window edge, titlebar rule and shared divider");
+                check(closeRgb(snap.getRGB(cornerX,cornerY),outlineRgb,4)
+                                && closeRgb(snap.getRGB(cornerX,midY),outlineRgb,4),
+                        "The outline paints the square corner and existing perimeter pixel");
+                Appearance withFocus=w.appearanceSettings();
+                w.appearanceSettings(withFocus.withLayout(false,withFocus.info()));
+                BufferedImage withoutFocus=FxTestSupport.snapshot(w,scale);
+                check(!outline.isVisible(),"Turning off the pane outline leaves the dividers and window border intact");
+                w.appearanceSettings(withFocus);
+                check(HostPalette.contrastRatio(snap.getRGB(focusSeamX-1,midY),outlineRgb)>=3
+                                && !closeRgb(withoutFocus.getRGB(focusSeamX,midY),outlineRgb,4)
+                                && withoutFocus.getRGB(focusSeamX-1,midY)==snap.getRGB(focusSeamX-1,midY)
+                                && withoutFocus.getRGB(focusSeamX+1,midY)==snap.getRGB(focusSeamX+1,midY),
+                        "The focus color replaces only the divider pixel at "+label+"@"+scale);
                 if ("Charcoal".equals(label) && scale == 1.5) {
                     FxTestSupport.writeSnapshot(w.scene().getRoot(), scale, Path.of("build", "dpi-150-three-panes.png"));
                 }

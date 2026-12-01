@@ -1021,7 +1021,7 @@ public final class ZeroTenFeaturesSmoke {
             return;
         }
         Ui.install();
-        check("0.10.6".equals(Main.VERSION), "Main.VERSION is 0.10.6: " + Main.VERSION);
+        check("0.10.7".equals(Main.VERSION), "Main.VERSION is 0.10.7: " + Main.VERSION);
         Path root = Files.createTempDirectory(Path.of("build"), "zero-ten-smoke-");
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders")); DemoHost host = new DemoHost()) {
             verifyScrollBindingsAndRecorder(root);

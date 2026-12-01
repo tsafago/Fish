@@ -28,11 +28,14 @@ public final class MaintenanceSmoke {
                 "browser_download_url","https://github.com/tsafago/Fish/releases/download/v"+version+"/"+name));
     }
     public static Map<String,Object> release(String version,boolean preview) {
+        return release(version,preview,EXE);
+    }
+    private static Map<String,Object> release(String version,boolean preview,byte[] content) {
         String installer="Fish-"+version+"-setup.exe";
-        byte[] manifest=bytes(Updates.hash(EXE)+"  "+installer+"\r\n");
+        byte[] manifest=bytes(Updates.hash(content)+"  "+installer+"\r\n");
         return new LinkedHashMap<>(Map.of("draft",false,"prerelease",preview,"tag_name","v"+version,
                 "html_url","https://github.com/tsafago/Fish/releases/tag/v"+version,"body","Synthetic release, not a real host capture.",
-                "assets",List.of(asset(version,installer,EXE),asset(version,"SHA256SUMS.txt",manifest),
+                "assets",List.of(asset(version,installer,content),asset(version,"SHA256SUMS.txt",manifest),
                         asset(version,"Fish-"+version+"-windows-x64.zip",bytes("synthetic portable metadata")))));
     }
     public static String futureVersion() {
@@ -153,10 +156,18 @@ public final class MaintenanceSmoke {
     }
     private static final class FakeTransport implements Updates.Transport {
         final Map<URI,byte[]> data=new HashMap<>();
+        final Map<URI,List<String>> links=new HashMap<>();
+        final List<URI> visited=new ArrayList<>();
         int requests;
         boolean fail,truncate,oversize,cancelDownload;
+        URI cancelAfterPage;
+        @Override public List<String> fetchReleasePage(URI url,OutputStream out,long limit,Updates.Cancel cancel) throws IOException {
+            fetch(url,out,limit,cancel,bytes -> {});
+            if (url.equals(cancelAfterPage)) cancel.cancel();
+            return links.getOrDefault(url,List.of());
+        }
         @Override public void fetch(URI url,OutputStream out,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
-            cancel.check(); requests++;
+            cancel.check(); requests++; visited.add(url);
             if (fail) throw new IOException("Synthetic network failure");
             byte[] content=data.get(url);
             if (content==null) throw new IOException("No synthetic response for "+url);
@@ -167,6 +178,80 @@ public final class MaintenanceSmoke {
             }
             if (content.length>limit) throw new IOException("Synthetic bounded transport rejected oversized body");
             out.write(content); progress.accept(content.length);
+        }
+    }
+    private static URI page(int number) {
+        return number==1 ? Updates.API : URI.create(Updates.API+"&page="+number);
+    }
+    private static String next(String url) { return "<"+url+">; rel=\"next\""; }
+    private static void pagination(Path root) throws Exception {
+        var all=UpdateSettings.Channel.PREVIEW_PATCHES;
+        var stable=UpdateSettings.Channel.STABLE;
+        FakeTransport http=new FakeTransport(); FakePlatform platform=new FakePlatform();
+        var incomplete=release("4.0.0",false);
+        incomplete.put("assets",List.of());
+        var draft=release("5.0.0",false);
+        draft.put("draft",true);
+        byte[] latest=bytes("different synthetic installer for the final stable release");
+        http.data.put(page(1),bytes(ConfigSchema.json(List.of(release("0.10.7",false),draft,release("0.10.4",false)))));
+        http.data.put(page(2),bytes(ConfigSchema.json(List.of(release("1.0.0",true),release("3.0.0",true),incomplete))));
+        http.data.put(page(3),bytes(ConfigSchema.json(List.of(release("0.10.6",false),release("1.0.0",false,latest)))));
+        String githubNext=next("https://api.github.com/repositories/123/releases?page=2&per_page=30");
+        http.links.put(page(1),List.of(githubNext+", <"+page(3)+">; rel=\"last\""));
+        http.links.put(page(2),List.of("<"+page(1)+">; rel=\"prev\"",next(page(3).toString())));
+        http.links.put(page(3),List.of("<"+page(2)+">; rel=\"prev\""));
+        check(UpdateHttp.allowed(page(2),page(2)) && !UpdateHttp.allowed(page(2),page(3)),
+                "Paginated GitHub API requests are permitted, but cannot redirect even within the feed");
+        Path staging=Files.createDirectory(root.resolve("paginated-staging"));
+        try (Updates service=new Updates(http,platform,staging)) {
+            var stableRelease=service.check("0.10.6",stable,new Updates.Cancel()).orElseThrow();
+            check(stableRelease.version().toString().equals("1.0.0") && !stableRelease.preview(),"Stable client skips intermediate releases, betas, drafts and incomplete packages");
+            check(http.visited.equals(List.of(page(1),page(2),page(3))),"Follow only canonical pages of the configured repository");
+            var betaRelease=service.check("0.10.6",all,new Updates.Cancel()).orElseThrow();
+            check(betaRelease.version().toString().equals("3.0.0") && betaRelease.preview(),"Preview opt-in chooses the highest numeric release across pages");
+            check(service.check("1.0.0",stable,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade to an older stable release");
+            check(service.check("3.0.0",all,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade an opted-in client");
+            check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(betaRelease),"Preview preference is not changed by a stable check");
+            http.data.put(page(2),bytes(ConfigSchema.json(List.of(release("1.0.0",true),incomplete))));
+            check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(stableRelease),
+                    "Stable wins a version tie across pages");
+            http.data.put(stableRelease.installer().url(),latest);
+            http.data.put(stableRelease.checksums().url(),bytes(Updates.hash(latest)+"  "+stableRelease.installer().name()+"\r\n"));
+            http.visited.clear();
+            try (Updates.Download download=service.download(stableRelease,new Updates.Cancel(),count -> {})) {
+                check(download.release().equals(stableRelease) && Arrays.equals(Files.readAllBytes(download.installer()),latest),
+                        "The selected release remains paired with its own verified installer");
+                check(http.visited.equals(List.of(stableRelease.checksums().url(),stableRelease.installer().url())),
+                        "No intermediate version is downloaded");
+                service.launch(download,12345,root);
+                check(platform.launches==1,"Exactly one installer is handed to the synthetic launcher");
+            }
+            for (String invalid:List.of(
+                    next("https://evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
+                    next("https://api.github.com/repos/other/Fish/releases?per_page=30&page=2"),
+                    next("https://api.github.com@evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
+                    next(page(1).toString()),next(page(3).toString()),next(page(2)+"&extra=true"),
+                    next(page(2)+"#fragment"),githubNext+", "+githubNext,"<malformed>; rel=\"next")) {
+                int before=http.requests;
+                http.links.put(page(1),List.of(invalid));
+                rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Reject unsafe/inconsistent pagination");
+                check(http.requests==before+1,"Invalid pagination is not fetched and cannot offer a partial result");
+            }
+            http.links.put(page(1),List.of(githubNext));
+            http.data.remove(page(2));
+            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"A failed later page cannot offer an intermediate release");
+            http.cancelAfterPage=page(1);
+            int before=http.requests;
+            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Cancellation between pages cannot offer a partial result");
+            check(http.requests==before+1,"Cancelled check stops before requesting another page");
+            http.cancelAfterPage=null;
+            for (int i=1;i<=10;i++) {
+                http.data.put(page(i),bytes(ConfigSchema.json(List.of(release("0.10.7",false)))));
+                http.links.put(page(i),List.of(next(page(i+1).toString())));
+            }
+            before=http.requests;
+            rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"An incomplete bounded scan cannot offer an intermediate release");
+            check(http.requests==before+10,"Release collection traversal is bounded");
         }
     }
     private static final class FakePlatform implements Updates.Platform {
@@ -216,7 +301,12 @@ public final class MaintenanceSmoke {
     }
     public static void main(String[] args) throws Exception {
         Path root=Files.createTempDirectory("Fish-071-fixtures-");
-        try { versions(); state(root); downloads(root); }
+        try {
+            versions();
+            if (!Arrays.asList(args).contains("--updates-only")) state(root);
+            downloads(root);
+            pagination(root);
+        }
         finally { remove(root); }
         System.out.println("Fish "+Main.VERSION+" noninteractive maintenance/update checks passed: "+checks);
     }

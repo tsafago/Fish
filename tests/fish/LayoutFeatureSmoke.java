@@ -35,6 +35,9 @@ public final class LayoutFeatureSmoke {
         final ApplicationWindows app;
         final CountDownLatch closed=new CountDownLatch(1);
         Fixture(Path directory,StateStore.State state,UUID recipe) throws Exception {
+            this(directory,state,recipe,recipe!=null);
+        }
+        Fixture(Path directory,StateStore.State state,UUID recipe,boolean explicit) throws Exception {
             Files.createDirectories(directory); store=new StateStore(directory); store.save(state);
             app=edt(() -> {
                 ApplicationWindows result=new ApplicationWindows(store,directory.resolve("no-credentials.ps1"),false,false,
@@ -44,7 +47,7 @@ public final class LayoutFeatureSmoke {
                                     @Override public void inspectAndMark(Path file) { throw new AssertionError("No installer"); }
                                     @Override public void launch(Path file,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
                                 },directory.resolve("staging")),(owner,message) -> false,false));
-                result.onClosed(closed::countDown); result.restore(state,recipe); return result;
+                result.onClosed(closed::countDown); result.restore(state,recipe,explicit); return result;
             });
         }
         Workspace first() { return app.windows().getFirst(); }
@@ -201,6 +204,17 @@ public final class LayoutFeatureSmoke {
     }
     private static void cold(Path root,StateStore.State state,DemoHost a,DemoHost b) throws Exception {
         SavedLayout pair=state.savedLayouts().getFirst();
+        try (Fixture fixture=new Fixture(root.resolve("preferred cold"),state,pair.id(),false)) {
+            edt(() -> {
+                StateStore.State saved=fixture.app.snapshot();
+                check(saved.layout().leaves().size()==pair.window().layout().leaves().size()
+                                && saved.windows().isEmpty(),
+                        "A preferred layout becomes the last session without accumulating dormant windows");
+                check(a.activeConnections()==0 && b.activeConnections()==0 && !saved.connectOnStartup(),
+                        "The preferred default shortcut honors Reconnect restored panes being off");
+                return null;
+            });
+        }
         try (Fixture fixture=new Fixture(root.resolve("cold \u5317 spaces"),state,pair.id())) {
             await(() -> fixture.app.windows().size()==1 && a.activeConnections()==1 && b.activeConnections()==1,"Cold shortcut did not create exactly one recipe window");
             edt(() -> {

@@ -128,6 +128,28 @@ public final class CursorRenderingSmoke {
         if (screen.getOIA().isInsertMode()) pane.send(KeyMnemonic.INSERT);
         screen.setCursorActive(true);
         view.screenChanged();
+        screen.moveCursor(columns+1);
+        view.focused=false;
+        BufferedImage hidden=paint(view,1.5,.75,null,null);
+        view.focused=true;
+        view.restartCursor();
+        BufferedImage opaque=paint(view,1.5,.75,null,null);
+        set(view,"cursorPhase",false);
+        BufferedImage faint=paint(view,1.5,.75,null,null);
+        Rectangle faintCell=cell(view,1.5,.75,screen.getCurrentPos()-1);
+        int sampleX=faintCell.x+faintCell.width/2,sampleY=faintCell.y+faintCell.height-1;
+        check(faint.getRGB(sampleX,sampleY)!=hidden.getRGB(sampleX,sampleY) && faint.getRGB(sampleX,sampleY)!=opaque.getRGB(sampleX,sampleY)
+                && outside(hidden,faint,faintCell)==0,"Off phase shows only a faint cursor inside its device cell");
+        Appearance original=w.appearanceSettings();
+        w.appearanceSettings(new Appearance(original.outline(),original.windowOutline(),original.info(),original.font(),
+                original.selectedTheme(),original.themes(),original.retiredShortcuts(),original.cursorStyle(),
+                original.reducedMotion(),original.flatThemes(),original.terminalPalette(),false));
+        set(view,"cursorPhase",false);
+        check(differences(hidden,paint(view,1.5,.75,null,null))==0,"Disabling faint cursor restores a fully hidden blink-off phase");
+        w.appearanceSettings(original);
+        set(view,"cursorPhase",false);
+        view.focused=false;
+        check(differences(hidden,paint(view,1.5,.75,null,null))==0,"A faint cursor never appears when terminal focus is lost");
         ButtonBase logo=(ButtonBase)field(field(w,"chrome"),"caption");
         for (boolean fit:new boolean[]{true,false}) for (double scale:new double[]{1,1.25,1.5,1.75,2})
             for (double translation:new double[]{0,.25,.75}) {
@@ -160,7 +182,7 @@ public final class CursorRenderingSmoke {
                 set(view,"fluxPhase",.25);
                 BufferedImage flux=paint(view,scale,translation,null,null);
                 check(metrics.equals(geometry(view)) && frame==field(view,"rendered"),"Actual Fish button None/Flux retains origins/metrics/glyph frame");
-                Color[] palette=HostPalette.colors(pane.profile().theme());
+                Color[] palette=HostPalette.colors(pane.terminalPalette());
                 Paint[] paints=(Paint[])field(view,"fluxPaints");
                 for (int n=0;n<paints.length;n++) paints[n]=palette[n];
                 set(view,"sharedPalette",null);

@@ -9,12 +9,19 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 import java.util.function.LongConsumer;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import fish.model.UpdateSettings;
 
 public final class Updates implements AutoCloseable {
-    public static final URI API=URI.create("https://api.github.com/repos/tsafago/Fish/releases?per_page=30");
+    private static final String RELEASES_PATH="/repos/tsafago/Fish/releases", PAGE_QUERY="per_page=30";
+    public static final URI API=URI.create("https://api.github.com"+RELEASES_PATH+"?"+PAGE_QUERY);
     public static final URI WEBSITE=URI.create("https://github.com/tsafago/Fish/releases");
     public static final long MAX_INSTALLER=128L*1024*1024;
+    private static final int MAX_RELEASE_JSON=2_000_000, MAX_RELEASE_PAGES=10, MAX_LINK_LENGTH=8192;
+    private static final List<URI> RELEASE_PAGES=IntStream.rangeClosed(1,MAX_RELEASE_PAGES)
+            .mapToObj(page -> page==1 ? API : URI.create(API+"&page="+page)).toList();
+    private static final Pattern PAGE_LINK=Pattern.compile("\\G\\s*(?:^|,)\\s*<([^<>]+)>\\s*;\\s*rel=\"([a-z]+)\"\\s*");
     public record Version(int major,int minor,int patch) implements Comparable<Version> {
         public Version {
             if (major<0 || minor<0 || patch<0 || major>999999 || minor>999999 || patch>999999)
@@ -59,6 +66,10 @@ public final class Updates implements AutoCloseable {
     }
     public interface Transport extends AutoCloseable {
         void fetch(URI url,OutputStream target,long limit,Cancel cancel,LongConsumer progress) throws IOException;
+        default List<String> fetchReleasePage(URI url,OutputStream target,long limit,Cancel cancel) throws IOException {
+            fetch(url,target,limit,cancel,bytes -> {});
+            return List.of();
+        }
         @Override default void close() {}
     }
     public interface Platform {
@@ -74,10 +85,56 @@ public final class Updates implements AutoCloseable {
     }
     public Updates() { this(new UpdateHttp(),new UpdateSupport()); }
     public Optional<Release> check(String current,UpdateSettings.Channel channel,Cancel cancel) throws IOException {
-        return select(read(API,2_000_000,cancel),Version.parse(current),channel);
+        Version installed=Version.parse(current);
+        Release newest=null;
+        for (int index=0;index<RELEASE_PAGES.size();index++) {
+            cancel.check();
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            List<String> links=transport.fetchReleasePage(RELEASE_PAGES.get(index),out,MAX_RELEASE_JSON,cancel);
+            cancel.check();
+            Release candidate=select(out.toByteArray(),installed,channel).orElse(null);
+            if (preferred(candidate,newest)) newest=candidate;
+            boolean more=hasNextPage(links,index+2);
+            cancel.check();
+            if (!more) return Optional.ofNullable(newest);
+        }
+        throw new IOException("Too many GitHub release pages to check for the latest Fish.");
+    }
+    static boolean isReleasePage(URI url) { return RELEASE_PAGES.contains(url); }
+
+    private static boolean hasNextPage(List<String> links,int nextPage) throws IOException {
+        boolean found=false;
+        int remaining=MAX_LINK_LENGTH;
+        for (String link:links) {
+            remaining-=link.length();
+            if (remaining<0) throw new IOException("GitHub release pagination headers exceed their size limit.");
+            var matcher=PAGE_LINK.matcher(link);
+            int end=0;
+            while (matcher.find()) {
+                end=matcher.end();
+                if (!matcher.group(2).equals("next")) continue;
+                URI next;
+                try { next=URI.create(matcher.group(1)); }
+                catch (IllegalArgumentException ex) { throw new IOException("Invalid GitHub release pagination.",ex); }
+                String path=next.getRawPath(),query=next.getRawQuery(),page="page="+nextPage;
+                // GitHub may link by numeric repository ID. Use only its page number, never its URL.
+                if (found || !"https".equals(next.getScheme()) || !"api.github.com".equals(next.getRawAuthority())
+                        || next.getRawFragment()!=null || path==null
+                        || !(path.equals(RELEASES_PATH) || path.matches("/repositories/[1-9][0-9]{0,19}/releases"))
+                        || !(Objects.equals(query,PAGE_QUERY+"&"+page) || Objects.equals(query,page+"&"+PAGE_QUERY)))
+                    throw new IOException("Invalid GitHub release pagination.");
+                found=true;
+            }
+            if (end==0 || end!=link.length()) throw new IOException("Invalid GitHub release pagination headers.");
+        }
+        return found;
+    }
+    private static boolean preferred(Release candidate,Release newest) {
+        return candidate!=null && (newest==null || candidate.version.compareTo(newest.version)>0
+                || candidate.version.equals(newest.version) && newest.preview && !candidate.preview);
     }
     public static Optional<Release> select(byte[] json,Version current,UpdateSettings.Channel channel) throws IOException {
-        if (json.length>2_000_000) throw new IOException("Release JSON exceeds its size limit.");
+        if (json.length>MAX_RELEASE_JSON) throw new IOException("Release JSON exceeds its size limit.");
         Object parsed=Json.parse(utf8(json));
         if (!(parsed instanceof List<?> list) || list.size()>100) throw new IOException("Invalid GitHub release list.");
         Release newest=null;
@@ -86,9 +143,8 @@ public final class Updates implements AutoCloseable {
                 Release release=release(value);
                 Version version=release.version;
                 if (version.compareTo(current)<=0) continue;
-                if (release.preview && channel==UpdateSettings.Channel.STABLE) continue;
-                if (newest==null || version.compareTo(newest.version)>0
-                        || version.equals(newest.version) && newest.preview && !release.preview) newest=release;
+                if (release.preview && channel!=UpdateSettings.Channel.PREVIEW_PATCHES) continue;
+                if (preferred(release,newest)) newest=release;
             } catch (IllegalArgumentException | ArithmeticException e) {
                 System.getLogger(Updates.class.getName()).log(System.Logger.Level.DEBUG,"Ignored ineligible release: "+e.getMessage());
             }

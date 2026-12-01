@@ -27,7 +27,8 @@ public record Profile(UUID id, String name, String host, int port, String device
     }
     public static final List<String> CODE_PAGES = List.of("37", "273", "277", "278", "280",
             "284", "285", "297", "500", "870", "871", "1140", "1141", "1147", "1148");
-    public static final List<String> THEMES = List.of("Phosphor", "Cool", "Warm", "Amber", "Ice", "Orchid", "High contrast",
+    public static final String DEFAULT_PALETTE="Phosphor", INHERIT_PALETTE="Default";
+    public static final List<String> THEMES = List.of(DEFAULT_PALETTE, "Cool", "Warm", "Amber", "Ice", "Orchid", "High contrast",
             "IBM vivid", "Mint", "Rose", "OLED green", "OLED amber", "Azure vivid", "Crimson vivid");
     public static final String FLUX="Flux (animated)";
     public static final List<String> EFFECTS = List.of("None", "Soft glow", "Prism",FLUX);
@@ -77,21 +78,21 @@ public record Profile(UUID id, String name, String host, int port, String device
         if (authentication==Authentication.KERBEROS && (automaticSignOn || rememberPassword || loginSource!=null))
             throw new IllegalArgumentException("Kerberos uses Windows sign-in, not saved passwords or another profile's login. Set auto/remember false and loginSource empty.");
         if (!CODE_PAGES.contains(codePage)) throw new IllegalArgumentException("Unsupported SBCS code page: " + codePage);
-        theme = normalizeTheme(theme);
+        theme = INHERIT_PALETTE.equals(theme) ? theme : normalizeTheme(theme);
         if (!EFFECTS.contains(effect)) throw new IllegalArgumentException("Unknown palette or effect.");
         if (!Double.isFinite(zoom) || zoom < 0.5 || zoom > 3) throw new IllegalArgumentException("Zoom must be 50-300%.");
     }
 
     public static Profile create(String name) {
         return new Profile(UUID.randomUUID(), name, "10.1.2.3", 23, "", "", true, true,
-                "37", "Phosphor", "None", 1, Map.of(), "");
+                "37", INHERIT_PALETTE, "None", 1, Map.of(), "");
     }
     public static Profile kerberosDefault() {
         return createKerberos("Local IBM i");
     }
     public static Profile createKerberos(String name) {
         return new Profile(UUID.randomUUID(),name,"10.1.2.3",23,"","",false,false,
-                "37","Phosphor","None",1,Map.of(),"",null,Authentication.KERBEROS,"");
+                "37",INHERIT_PALETTE,"None",1,Map.of(),"",null,Authentication.KERBEROS,"");
     }
     public static String serverName(String value) {
         String name=Objects.requireNonNull(value).strip().toLowerCase(Locale.ROOT);
@@ -119,6 +120,9 @@ public record Profile(UUID id, String name, String host, int port, String device
     public Profile withDisplay(String palette,String textEffect) {
         return new Profile(id,name,host,port,device,username,automaticSignOn,rememberPassword,
                 codePage,palette,textEffect,zoom,keymap,savedLayout,loginSource,authentication,kerberosServer);
+    }
+    public String terminalPalette(Appearance appearance) {
+        return INHERIT_PALETTE.equals(theme) ? appearance.terminalPalette() : theme;
     }
     public Profile withKeys(Map<String,String> keys) {
         return new Profile(id,name,host,port,device,username,automaticSignOn,rememberPassword,codePage,theme,effect,zoom,keys,savedLayout,loginSource,authentication,kerberosServer);

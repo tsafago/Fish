@@ -207,6 +207,9 @@ public final class ShortcutRefinementSmoke {
         })) {
             Workspace first=f.first();
             Preferences p=edt(() -> { first.preferences("General"); return first.tutorialPreferences(); });
+            ComboBox<?> startupChoice=(ComboBox<?>)p.tutorialTarget("startup-layout");
+            check(f.store.load().startupLayout()==null && edt(() -> startupChoice.getValue().toString().equals("Restore the last session")),
+                    "The default Fish shortcut restores the last session until a layout is selected");
             Workspace second=edt(() -> {
                 check(f.app.newWindow(first),"Second broker window opened");
                 Workspace w=f.app.windows().getLast();
@@ -221,6 +224,27 @@ public final class ShortcutRefinementSmoke {
                     "Shared Settings exports the requesting window, not the Settings owner");
             Path desk=shell.desktop.resolve(SavedLayout.shortcutFileName(original.name()));
             Path customDesk=Files.move(desk,shell.desktop.resolve("Arbitrary local name.LNK"));
+            edt(() -> {
+                p.select("General");
+                startupChoice.getSelectionModel().select(1);
+                return null;
+            });
+            FxTestSupport.await(() -> !p.saving(),"Default shortcut choice did not save");
+            check(original.id().equals(f.store.load().startupLayout())
+                    && original.id().equals(LayoutShortcuts.defaultStartupLayout(f.store.load(),first.dataDirectory())),
+                    "General saves the preferred layout UUID and recognizes an Explorer-renamed link");
+            Path relocated=Files.move(customDesk,root.resolve("Temporarily removed.lnk"));
+            try {
+                check(LayoutShortcuts.defaultStartupLayout(f.store.load(),first.dataDirectory())==null
+                        && original.id().equals(f.store.load().startupLayout()),"Missing Desktop link falls back without deleting the preference");
+                System.setProperty("fish.test.desktopDir",relocated.toString());
+                check(LayoutShortcuts.defaultStartupLayout(f.store.load(),first.dataDirectory())==null
+                        && original.id().equals(f.store.load().startupLayout()),"Failed Desktop enumeration also preserves the preference");
+            } finally {
+                System.setProperty("fish.test.desktopDir",shell.desktop.toString());
+                Files.move(relocated,customDesk);
+            }
+            edt(() -> { p.select("Shortcuts"); return null; });
             edt(() -> { ((CheckBox)p.tutorialTarget("shortcut-sign-in")).fire(); return null; });
             FxTestSupport.await(() -> !f.app.saving(),"Sign-in change did not finish");
             SavedLayout enabled=original.withAutostart(true);
@@ -251,6 +275,8 @@ public final class ShortcutRefinementSmoke {
             SavedLayout renamed=enabled.renamed("New shift");
             for (Path link:List.of(renamedDesk,renamedStart))
                 check(LayoutShortcuts.inspect(link)[1].equals(LayoutShortcuts.arguments(original.id(),first.dataDirectory())),"Renamed link uses original UUID and data directory");
+            check(renamed.id().equals(LayoutShortcuts.defaultStartupLayout(f.store.load(),first.dataDirectory())),
+                    "Renaming a saved layout in Fish preserves the default shortcut preference");
             check(!Files.exists(customDesk) && !Files.exists(customStart) && edt(() -> first.savedLayouts().equals(second.savedLayouts())
                     && p.tutorialTarget("shortcut-list") instanceof ListView<?> list && list.getSelectionModel().getSelectedItem().equals(renamed)),
                     "Arbitrarily named old links gone; shared Settings selection refreshed by UUID");
@@ -271,6 +297,7 @@ public final class ShortcutRefinementSmoke {
             check(error.contains("refused") && Arrays.equals(renamedBytes,Files.readAllBytes(renamedDesk)) && f.store.load().savedLayouts().equals(List.of(disabled)),
                     "Refused delete restores exact Desktop link and backing recipe");
             check(edit(first,disabled,s -> null).isEmpty() && !Files.exists(renamedDesk) && f.store.load().savedLayouts().isEmpty()
+                    && f.store.load().startupLayout()==null
                     && edt(() -> second.savedLayouts().isEmpty() && f.app.openRequest(disabled.id())==2),"Committed delete removes Desktop, broker entry and persistent recipe");
             check(Arrays.equals(foreign,Files.readAllBytes(collision)) && Arrays.equals(appBytes,Files.readAllBytes(appLink))
                     && Files.exists(lookalike) && Arrays.equals(deskBytes,Files.readAllBytes(outside)),"Unrelated workspace, application, extra-argument and out-of-scope links survive");

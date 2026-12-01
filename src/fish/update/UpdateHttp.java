@@ -4,6 +4,7 @@ import java.io.*;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.*;
 import java.util.function.LongConsumer;
@@ -29,16 +30,24 @@ final class UpdateHttp implements Updates.Transport {
     static boolean allowed(URI original,URI next) {
         if (!"https".equals(next.getScheme()) || next.getRawUserInfo()!=null || next.getRawFragment()!=null
                 || next.getPort()!=-1 && next.getPort()!=443) return false;
-        if (original.equals(Updates.API)) return original.equals(next);
+        if (Updates.isReleasePage(original)) return original.equals(next);
         if (!assetOrigin(original)) return false;
         return next.equals(original) || Set.of("release-assets.githubusercontent.com","objects.githubusercontent.com").contains(next.getHost());
     }
     @Override public void fetch(URI url,OutputStream target,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
+        transfer(url,target,limit,cancel,progress);
+    }
+    @Override public List<String> fetchReleasePage(URI url,OutputStream target,long limit,Updates.Cancel cancel) throws IOException {
+        if (!Updates.isReleasePage(url)) throw new IOException("Untrusted GitHub release page.");
+        return transfer(url,target,limit,cancel,bytes -> {});
+    }
+    private List<String> transfer(URI url,OutputStream target,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
         if (limit<1 || limit>Updates.MAX_INSTALLER || !"https".equals(url.getScheme()))
             throw new IOException("Invalid update transfer.");
+        boolean api=Updates.isReleasePage(url);
         URI current=url;
         ScheduledFuture<?> deadline=deadlines.schedule(() -> cancel.cancel("GitHub update request timed out."),
-                url.equals(Updates.API) ? 12 : 180,TimeUnit.SECONDS);
+                api ? 12 : 180,TimeUnit.SECONDS);
         try {
             for (int redirects=0;redirects<4;redirects++) {
                 cancel.check();
@@ -77,7 +86,8 @@ final class UpdateHttp implements Updates.Transport {
                         if (count>limit) throw new IOException("Update response exceeds its size limit.");
                         target.write(buffer,0,size); progress.accept(count);
                     }
-                    cancel.check(); return;
+                    cancel.check();
+                    return api ? response.headers().allValues("Link") : List.of();
                 } finally { cancel.detach(); }
             }
             throw new IOException("Too many update redirects.");

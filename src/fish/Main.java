@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.6";
+    public static final String VERSION = "0.10.7";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");
@@ -71,29 +71,28 @@ public final class Main {
                 return;
             }
         }
-        launchWithRecovery(demonstration,supplied,requestedLayout,true);
+        launchWithRecovery(demonstration,supplied,requestedLayout,args.length==0,true);
     }
 
     public static boolean isKioskLaunchBlocked(boolean demonstration,UUID requestedLayout) {
         return KioskMode.isEnabled() && (demonstration || requestedLayout==null);
     }
 
-    private static void launchWithRecovery(boolean demonstration,Path supplied,UUID requestedLayout,boolean allowFactoryReset) {
+    private static void launchWithRecovery(boolean demonstration,Path supplied,UUID requestedLayout,boolean defaultShortcut,boolean allowFactoryReset) {
         Path fallbackDir=supplied!=null ? supplied
                 : defaultDirectory(Path.of(Optional.ofNullable(System.getenv("APPDATA")).orElse(System.getProperty("user.home"))));
         LaunchBroker.Claim openedClaim=null;
         DemoHost openedHost=null;
         try {
             if (demonstration && requestedLayout!=null) throw new IllegalArgumentException("--layout cannot be combined with --demo.");
-            UUID launchLayout=requestedLayout;
             Path directory = supplied != null ? supplied : demonstration ? Files.createTempDirectory("Fish-demo-") : fallbackDir;
             java.util.concurrent.atomic.AtomicReference<ApplicationWindows> running=new java.util.concurrent.atomic.AtomicReference<>();
-            LaunchBroker.Claim claim=LaunchBroker.claim(directory,VERSION+(demonstration ? ":demo" : ":normal"),launchLayout,id -> {
+            LaunchBroker.Claim claim=LaunchBroker.claim(directory,VERSION+(demonstration ? ":demo" : ":normal"),requestedLayout,defaultShortcut,(id,ordinary) -> {
                 var accepted=new java.util.concurrent.atomic.AtomicInteger();
                 try {
                     Ui.runAndWait(() -> {
                         ApplicationWindows app=running.get();
-                        if (app!=null) accepted.set(app.openRequest(id));
+                        if (app!=null) accepted.set(app.openRequest(id,ordinary));
                     });
                 } catch (RuntimeException e) {
                     System.getLogger(Main.class.getName()).log(System.Logger.Level.ERROR,"New Fish window failed",e);
@@ -114,6 +113,8 @@ public final class Main {
             openedHost=host;
             StateStore.State state=demonstration ? demoState(Objects.requireNonNull(host).port()) : WorkspaceRecovery.load(store);
             if (state==null) { claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return; }
+            UUID launchLayout=defaultShortcut && !KioskMode.isEnabled()
+                    ? LayoutShortcuts.defaultStartupLayout(state,directory) : requestedLayout;
             StartupBanner.openOnce(state.appTheme(),state.appearance().custom().orElse(null));
             java.util.concurrent.CompletableFuture<Void> fontWarmup=awtWarmup.thenRunAsync(() -> {
                 try {
@@ -153,7 +154,7 @@ public final class Main {
                         }
                         javafx.application.Platform.exit();
                     });
-                    Workspace.withDeferredFontWarmup(fontWarmup,() -> application.restore(state,launchLayout));
+                    Workspace.withDeferredFontWarmup(fontWarmup,() -> application.restore(state,launchLayout,requestedLayout!=null));
                     running.set(application);
                     if (!store.loadNotice().isEmpty())
                         System.getLogger(Main.class.getName()).log(System.Logger.Level.INFO,"Workspace updated: "+store.loadNotice());
@@ -162,7 +163,7 @@ public final class Main {
                     if (host != null) host.close();
                     if (!demo && allowFactoryReset
                             && WorkspaceRecovery.offerStartupFactoryReset(directory,claim.broker(),store,"Fish could not open its workspace: "+e.getMessage())) {
-                        new Thread(() -> launchWithRecovery(false,supplied,null,false),"fish-recovery-relaunch").start();
+                        new Thread(() -> launchWithRecovery(false,supplied,null,false,false),"fish-recovery-relaunch").start();
                         return;
                     }
                     try { claim.broker().close(); }
@@ -183,7 +184,7 @@ public final class Main {
                 AutoCloseable brokerClose=openedClaim==null ? null : openedClaim.broker();
                 AutoCloseable storeClose=openedClaim==null ? null : openedClaim.store();
                 if (WorkspaceRecovery.offerStartupFactoryReset(fallbackDir,brokerClose,storeClose,"Fish could not start: "+e.getMessage())) {
-                    launchWithRecovery(false,supplied,null,false);
+                    launchWithRecovery(false,supplied,null,false,false);
                     return;
                 }
                 closeClaimQuietly(openedClaim);

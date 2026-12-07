@@ -176,6 +176,23 @@ Replace-Exact $screen '    private void displayError(int ec) {' @'
         return sendWithLocalReset(key == '[' ? "[[" : key == ']' ? "]]" : String.valueOf(key));
     }
 
+    public synchronized boolean overwritePasteCell(int pos, ScreenField field, char key, boolean resetTypingErrors) {
+        if (oia.isKeyBoardLocked() || oia.isKeysBuffered() || isStatusErrorCode()
+                || oia.getInputInhibited() != ScreenOIA.INPUTINHIBITED_NOTINHIBITED
+                || !isInField(pos, true) || screenFields.getCurrentField() != field)
+            return false;
+        boolean insert = oia.isInsertMode();
+        if (insert) oia.setInsertMode(false);
+        try {
+            goto_XY(pos); // Unlike moveCursor(), this never invokes a GUI hotspot.
+            if (resetTypingErrors) return !typeWithLocalReset(key) && !oia.isKeyBoardLocked();
+            sendKeys(key == '[' ? "[[" : key == ']' ? "]]" : String.valueOf(key));
+            return !oia.isKeyBoardLocked() && !isStatusErrorCode();
+        } finally {
+            if (insert) oia.setInsertMode(true);
+        }
+    }
+
     public synchronized boolean sendWithLocalReset(KeyMnemonic key) {
         return sendWithLocalReset(key.mnemonic);
     }

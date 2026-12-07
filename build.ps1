@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = '0.10.8'
+$version = '0.10.9'
 $image = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ImageDirectory)
 $distribution = Split-Path -Parent $image
 if ((Split-Path -Leaf $image) -ne 'Fish') { throw 'ImageDirectory must end in Fish (the jpackage application name).' }
@@ -106,6 +106,16 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed.' }
     & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke
     if ($LASTEXITCODE -ne 0) { throw 'Experimental startup queue notice fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.FunctionKeyHintsSmoke
+    if ($LASTEXITCODE -ne 0) { throw 'Clickable function-key label fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --overlay-paste-only
+    if ($LASTEXITCODE -ne 0) { throw 'ACS-style paste fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.SettingsTerminalPreviewSmoke
+    if ($LASTEXITCODE -ne 0) { throw 'Settings preview fixture failed.' }
+    if ($DedicatedTestDesktop) {
+        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '-Dfish.test.kiosk=false' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ShortcutPlacementSmoke
+        if ($LASTEXITCODE -ne 0) { throw 'Native shortcut placement fixture failed.' }
+    }
     if ($Task -eq 'Maintenance') {
         foreach ($fixture in @('fish.Tests','fish.update.MaintenanceSmoke','fish.ui.NoticeSmoke','fish.ui.MaintenanceUiSmoke','fish.ui.KeyboardPreferencesSmoke','fish.ui.SettingsTutorialSmoke','fish.LaunchBrokerSmoke','fish.ui.WindowRevisionSmoke','fish.ui.LayoutFeatureSmoke','fish.ui.ShortcutRefinementSmoke','fish.ui.UsabilityIterationSmoke','fish.ui.SimplePaneSmoke','fish.ui.CursorRenderingSmoke','fish.ui.BetaSettingsSmoke','fish.ui.BetaRecoverySmoke','fish.ui.BetaUiSmoke','fish.ui.ZeroTenFeaturesSmoke')) {
             $fixtureArgs=@()

@@ -34,7 +34,6 @@ import org.tn5250j.keyboard.KeyMnemonic;
 import fish.model.*;
 import fish.net.NetworkSession;
 import fish.security.Kerberos;
-import fish.security.KioskMode;
 import static org.tn5250j.TN5250jConstants.*;
 
 public final class SessionPane extends BorderPane {
@@ -56,8 +55,9 @@ public final class SessionPane extends BorderPane {
         if (workspace.closing() || workspace.settingsSaving()) return;
         activate();
         reconnect();
-    });
+    },this::kioskActive);
     private boolean hostTransportReady, processingHostRecord;
+    boolean kioskActive() { return workspace.kioskActive(); }
     private final Region dragZone=new Region();
     private final Pane stage=new Pane() {
         @Override protected void layoutChildren() {
@@ -209,6 +209,7 @@ public final class SessionPane extends BorderPane {
         body.getChildren().addAll(scroll,empty,loading);
         hostWait.visibleProperty().addListener((o,oldValue,visible) -> {
             spinner.setVisible(!visible);
+            view.functionKeyAvailabilityChanged();
         });
 
         refreshPresets();
@@ -528,7 +529,7 @@ public final class SessionPane extends BorderPane {
     }
 
     public void zoomBy(double delta,boolean showPopup) {
-        if (KioskMode.isEnabled()) return;
+        if (kioskActive()) return;
         double base=view.isFit() ? 1.0 : view.zoomValue();
         double raw=Math.max(0.5,Math.min(3.0,Math.round((base+delta)*100.0)/100.0));
         if (Math.abs(raw-1.0)<=0.02) {
@@ -540,7 +541,7 @@ public final class SessionPane extends BorderPane {
     }
 
     public void zoomReset(boolean showPopup) {
-        if (KioskMode.isEnabled()) return;
+        if (kioskActive()) return;
         view.setRelativeZoom(1.0,true);
         if (showPopup) showZoomPopup();
     }
@@ -644,7 +645,8 @@ public final class SessionPane extends BorderPane {
         boolean showHeader=info.header() && (!title.getText().isBlank() || !connection.getText().isBlank());
         if (header.isVisible()!=showHeader) header.setVisible(showHeader);
         if (header.isManaged()!=showHeader) header.setManaged(showHeader);
-        boolean kiosk=KioskMode.isEnabled();
+        boolean kiosk=kioskActive();
+        hostWait.refreshKiosk();
         boolean showDragZone=!kiosk && !showHeader && workspace.canDragPane();
         if (dragZone.isVisible()!=showDragZone) dragZone.setVisible(showDragZone);
 
@@ -715,8 +717,8 @@ public final class SessionPane extends BorderPane {
         if (credentialOperations>0) { problem("The previous Windows sign-in lookup is still finishing. Please wait before reconnecting."); return; }
         Profile connectionProfile=workspace.connectionProfile(profile);
         if (profile.host().isEmpty() || connectionProfile.automaticSignOn() && connectionProfile.username().isEmpty()) {
-            if (interactive && !KioskMode.isEnabled()) workspace.profiles();
-            else startupGuidance(KioskMode.isEnabled()
+            if (interactive && !kioskActive()) workspace.profiles();
+            else startupGuidance(kioskActive()
                     ? "Profile host or login is incomplete. Contact an administrator."
                     : "Finish this profile in Edit > Settings > Profiles, then Reconnect.");
             return;
@@ -877,6 +879,7 @@ public final class SessionPane extends BorderPane {
                 if (generation!=token || disposed || network==null) return;
                 hostTransportReady=true;
                 refreshHostWait();
+                view.functionKeyAvailabilityChanged();
             }));
             environment.clear();
             updateHeader();
@@ -892,6 +895,7 @@ public final class SessionPane extends BorderPane {
     }
 
     private void acceptHostRecord(byte[] record) {
+        view.cancelFunctionKeyPress();
         cancelStartupNotice();
         if (!startupNoticeHandled) startupNoticeResult=null;
         boolean complete;
@@ -900,6 +904,7 @@ public final class SessionPane extends BorderPane {
         finally {
             processingHostRecord=false;
             refreshHostWait();
+            view.functionKeyAvailabilityChanged();
         }
         if (!workspace.skipQueueNotice()) {
             core.getVT().discardStartupNoticeInput();
@@ -1092,6 +1097,7 @@ public final class SessionPane extends BorderPane {
             return;
         }
         refreshHostWait();
+        view.functionKeyAvailabilityChanged();
         Screen5250 screen=screen();
         Appearance.PaneInfo info=workspace.appearanceSettings().info();
         String dimensions=screen==null ? "" : (info.dimensions() ? "  "+screen.getRows()+"x"+screen.getColumns() : "")
@@ -1183,6 +1189,15 @@ public final class SessionPane extends BorderPane {
         } catch (RuntimeException e) { problem("Host key failed: "+e.getMessage()); return false; }
     }
 
+    boolean functionKeyClickReady() {
+        if (!workspace.clickableFunctionKeys() || kioskActive() || disposed || pasting || processingHostRecord
+                || !hostTransportReady || !connected() || core==null || workspace.active()!=this || workspace.menuShowing()
+                || hostWait.isVisible() || core.getVT().awaitingHostScreenOrInput()) return false;
+        var oia=screen().getOIA();
+        return !oia.isKeysBuffered() && oia.getInputInhibited()==ScreenOIA.INPUTINHIBITED_NOTINHIBITED
+                && !inputBlocked(screen(),false);
+    }
+
     public boolean type(char character) {
         manualStartupNoticeInput(false);
         if (!pasting) view.restartCursor();
@@ -1231,6 +1246,14 @@ public final class SessionPane extends BorderPane {
     }
 
     public boolean paste(String text) {
+        return paste(text,workspace.acsStylePaste());
+    }
+
+    boolean pasteSequentially(String text) {
+        return paste(text,false);
+    }
+
+    private boolean paste(String text,boolean overlay) {
         view.restartCursor();
         if (text.length()>32768) { problem("Paste exceeds the 32768-character safety limit; nothing pasted."); return false; }
         text=text.replace("\r\n","\n").replace('\r','\n');
@@ -1245,13 +1268,33 @@ public final class SessionPane extends BorderPane {
         pasting=true;
         pasteKeyRejected=false;
         try {
+            Screen5250 target=screen();
+            long connectionGeneration=generation;
+            if (overlay && (target==null || !connected() || processingHostRecord
+                    || core.getVT().awaitingHostScreenOrInput() || inputBlocked(target,true))) {
+                problem("Paste stopped at input inhibition; nothing pasted.");
+                return false;
+            }
+            PasteOverlay positions=overlay ? new PasteOverlay(target) : null;
             for (int i=0;i<text.length();i++) {
-                if (!connected() || inputBlocked(screen(),workspace.autoResetTypingErrors())) {
+                if (generation!=connectionGeneration || target!=screen() || !connected()
+                        || inputBlocked(target,workspace.autoResetTypingErrors())) {
                     problem("Paste stopped at input inhibition after "+i+" characters.");
                     return false;
                 }
                 char c=text.charAt(i);
-                boolean accepted=c=='\n' ? send(KeyMnemonic.NEW_LINE) : c=='\t' ? send(KeyMnemonic.TAB) : type(c);
+                boolean accepted;
+                if (positions!=null) {
+                    int pos=positions.next(c);
+                    if (pos==PasteOverlay.NO_WRITE) continue;
+                    if (pos==PasteOverlay.OVERFLOW) {
+                        problem("Overlay paste stopped at character "+(i+1)+": no eligible input cell remains on this row.");
+                        return false;
+                    }
+                    boolean reset=workspace.autoResetTypingErrors();
+                    accepted=target.overwritePasteCell(pos,positions.cells[pos],c,reset);
+                    pasteKeyRejected=!accepted && reset;
+                } else accepted=c=='\n' ? send(KeyMnemonic.NEW_LINE) : c=='\t' ? send(KeyMnemonic.TAB) : type(c);
                 if (!accepted || recoverableInputError()) {
                     String stopped="Paste stopped after "+i+" character"+(i==1 ? "." : "s.");
                     if (pasteKeyRejected) showAutomaticResetToast(stopped);
@@ -1316,7 +1359,7 @@ public final class SessionPane extends BorderPane {
                         checkPasswordField(screen(),password.length);
                         for (char c:password)
                             if (c<32 || c==127) throw new IllegalArgumentException("Password contains control characters; nothing inserted.");
-                        paste(new String(password));
+                        pasteSequentially(new String(password));
                     }
                 } finally { Arrays.fill(password,'\0'); }
             } catch (Throwable e) { problem("Password insertion failed: "+message(e)); }
@@ -1359,7 +1402,7 @@ public final class SessionPane extends BorderPane {
     private void installDrag() {
         for (Node source:List.of(header,dragZone)) {
             source.setOnContextMenuRequested(e -> {
-                if (!KioskMode.isEnabled()) {
+                if (!kioskActive()) {
                     showHeaderMenu(source,e.getScreenX(),e.getScreenY());
                     e.consume();
                 }
@@ -1372,7 +1415,7 @@ public final class SessionPane extends BorderPane {
                 if (e.isPrimaryButtonDown() && workspace.dragPane(this,e,false)) e.consume();
             });
             source.setOnMouseReleased(e -> {
-                if (e.getButton()==MouseButton.SECONDARY && !KioskMode.isEnabled()) {
+                if (e.getButton()==MouseButton.SECONDARY && !kioskActive()) {
                     showHeaderMenu(source,e.getScreenX(),e.getScreenY());
                     e.consume();
                     return;

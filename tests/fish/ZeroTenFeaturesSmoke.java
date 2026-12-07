@@ -416,15 +416,15 @@ public final class ZeroTenFeaturesSmoke {
                     return null;
                 });
 
-                // --- Preferences > General System-Wide Install & Kiosk Controls Verification ---
+                // --- Preferences > General Install & Kiosk Controls Verification ---
                 fx(() -> {
                     Stage prefsDialog = w.preferencesDialog("General");
                     FxTestSupport.layout(prefsDialog);
                     Preferences prefs = (Preferences) field(w, "preferences");
                     Node sysBtn = prefsDialog.getScene().getRoot().lookup("#prefs-install-system");
                     Node kioskBtn = prefsDialog.getScene().getRoot().lookup("#prefs-kiosk-toggle");
-                    check(sysBtn instanceof Button b && b.getText().contains("Install system-wide"),
-                            "Preferences > General offers Install system-wide (Administrator)...");
+                    check(sysBtn==null && prefsDialog.getScene().lookup("#prefs-install-user") instanceof Button,
+                            "Settings offers only current-user installation");
                     check(kioskBtn instanceof Button b && b.getText().contains("Enable Kiosk Mode"),
                             "Preferences > General offers Enable Kiosk Mode (Administrator)...");
                     prefs.forceDispose();
@@ -700,18 +700,25 @@ public final class ZeroTenFeaturesSmoke {
                     && !Files.exists(testUserDesk.resolve("Fish.lnk")),
                     "Incomplete script install removed without deleting user data or startup layout");
 
-            // System-wide -AllUsers install + Uninstall -AllUsers!
+            // Refuse new machine installs and service an existing synthetic machine inventory.
             Files.createDirectories(testAppData.resolve("Fish"));
             Files.writeString(testAppData.resolve("Fish").resolve("workspace.xml"), "<properties/>");
             Files.createDirectories(testProgData.resolve("Fish"));
             Files.writeString(testProgData.resolve("Fish").resolve("machine.xml"), "<properties/>");
 
+            runPowerShellExpect(false,env, "-File", Path.of("Install-Fish.ps1").toAbsolutePath().toString(),
+                    "-Source", fakeSource.toString(), "-Destination", sysDest.toString(), "-AllUsers", "-DesktopShortcut", "-Quiet");
+            check(!Files.exists(sysDest.resolve("Fish.exe")) && !Files.exists(testCommonProgs.resolve("Fish.lnk")),
+                    "Refused machine install made no changes");
+            Files.createDirectories(sysDest);
+            Files.writeString(sysDest.resolve("Fish.exe"),"fixture representing the old installed executable");
+            Files.writeString(sysDest.resolve(".fish-script-image"),"Fish script image 1\r\n"+sysDest+"\r\nmachine\r\nFish.exe\r\n");
             runPowerShell(env, "-File", Path.of("Install-Fish.ps1").toAbsolutePath().toString(),
                     "-Source", fakeSource.toString(), "-Destination", sysDest.toString(), "-AllUsers", "-DesktopShortcut", "-Quiet");
             check(Files.exists(sysDest.resolve("Fish.exe"))
                     && Files.exists(testCommonProgs.resolve("Fish.lnk"))
                     && Files.exists(testCommonDesk.resolve("Fish.lnk")),
-                    "Install-Fish.ps1 -AllUsers installs system-wide Fish.exe and Common Start Menu/Desktop shortcuts");
+                    "Existing machine install retains machine scope and common shortcuts");
 
             runPowerShell(env, "-File", Path.of("Uninstall-Fish.ps1").toAbsolutePath().toString(),
                     "-Destination", sysDest.toString(), "-AllUsers", "-Quiet");
@@ -1021,7 +1028,7 @@ public final class ZeroTenFeaturesSmoke {
             return;
         }
         Ui.install();
-        check("0.10.8".equals(Main.VERSION), "Main.VERSION is 0.10.8: " + Main.VERSION);
+        check("0.10.9".equals(Main.VERSION), "Main.VERSION is 0.10.9: " + Main.VERSION);
         Path root = Files.createTempDirectory(Path.of("build"), "zero-ten-smoke-");
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders")); DemoHost host = new DemoHost()) {
             verifyScrollBindingsAndRecorder(root);

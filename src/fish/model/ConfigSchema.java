@@ -40,6 +40,8 @@ public final class ConfigSchema {
         fields.put("connectOnStartup",field("boolean",true,"Ordinary restored-window startup only. New/factory default on; existing off stays off. Explicit Add, New window, Restore profile layout and --layout connect their intended panes once asynchronously even when off. No automatic retries after failure/disconnect; incomplete login stays offline with Reconnect guidance. Kerberos still requires IBM i/domain setup."));
         fields.put("skipQueueNotice",field("boolean",true,"Experimental: press Enter once per connection for the specific English message-queue-in-use notice. Other program messages are not skipped."));
         fields.put("autoResetTypingErrors",field("boolean",false,"Recover from local 5250 operator errors without submitting or retrying the rejected input. A paste stops at the first rejection. Host errors are not reset."));
+        fields.put("clickableFunctionKeys",field("boolean",false,"Show experimental mouse targets on standalone F1-F24 labels in visible, protected host text."));
+        fields.put("acsStylePaste",field("boolean",false,"Overlay clipboard text onto visible input fields within each source row instead of typing it sequentially."));
         fields.put("startup.layout",field("uuid-or-empty","","Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected."));
         fields.put("updates.startup",field("boolean",true,"Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent."));
         fields.put("updates.startupPatches",field("boolean",false,"Include newer releases with the same major and minor number in startup checks. When false, startup checks only find a newer minor or major version. Manual checks always include patches in the configured channel."));
@@ -96,6 +98,7 @@ public final class ConfigSchema {
                 "name",field("text",null,"1..80 printable characters; unique ignoring case. Rename retains UUID/shortcuts."),
                 "layout",fields.get("layout"),"width",fields.get("width"),"height",fields.get("height"),
                 "lastProfile",fields.get("lastProfile"),"addProfile",fields.get("addProfile"),
+                "placement",field("windows-placement",null,"Optional native monitor, DPI, window mode and physical pixel rectangles captured by Fish. Missing placement keeps legacy window sizing."),
                 "autostart",field("boolean",false,"When true, Fish maintains a Windows Startup shortcut launching this saved layout automatically at sign-in.")));
         root.put("savedLayoutDisplayPrefix","savedLayout.{listed-layout-uuid}.pane.{pane-uuid}.");
         root.put("savedLayoutDisplayFields",Map.of("fit",field("boolean",true,"Required for every pane in this recipe; no extra pane IDs."),

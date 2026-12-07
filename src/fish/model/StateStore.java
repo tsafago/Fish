@@ -24,7 +24,16 @@ public final class StateStore implements AutoCloseable {
                         Map<String,String> shortcuts, boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
                         UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
                         UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
-                        boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout) {
+                        boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout,boolean clickableFunctionKeys,
+                        boolean acsStylePaste) {
+        public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
+                     Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
+                     UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
+                     UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
+                     boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout) {
+            this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
+                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,false,false);
+        }
         public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
                      Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
                      UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
@@ -148,18 +157,24 @@ public final class StateStore implements AutoCloseable {
             }
         }
         public State withTutorial(Tutorial value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,value,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,value,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
         }
         public State withWindows(List<WindowState> value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,value,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,value,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
         }
         public State forWindow(WindowState window) {
-            return new State(profiles,window.layout(),window.width(),window.height(),appTheme,window.lastProfile(),shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,List.of(),window.addProfile(),savedLayouts,selectedLayout,window.displays(),skipQueueNotice,autoResetTypingErrors,startupLayout);
+            return new State(profiles,window.layout(),window.width(),window.height(),appTheme,window.lastProfile(),shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,List.of(),window.addProfile(),savedLayouts,selectedLayout,window.displays(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
         }
         public State withSavedLayouts(List<SavedLayout> value,UUID selected) {
             UUID preferred=startupLayout!=null && savedLayouts.stream().anyMatch(s -> s.id().equals(startupLayout))
                     && value.stream().noneMatch(s -> s.id().equals(startupLayout)) ? null : startupLayout;
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,value,selected,displays,skipQueueNotice,autoResetTypingErrors,preferred);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,value,selected,displays,skipQueueNotice,autoResetTypingErrors,preferred,clickableFunctionKeys,acsStylePaste);
+        }
+        public State withClickableFunctionKeys(boolean value) {
+            return withTerminalInput(value,acsStylePaste);
+        }
+        public State withTerminalInput(boolean keys,boolean overlay) {
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,keys,overlay);
         }
     }
     private static void validateDisplays(Layout layout,Map<UUID,SavedLayout.Display> displays) {
@@ -454,7 +469,8 @@ public final class StateStore implements AutoCloseable {
                             : (properties.containsKey(key+"autostart") && bool(properties,key+"autostart"));
                     savedLayouts.add(new SavedLayout(id,required(properties,key+"name"),new WindowState(saved,
                             Integer.parseInt(required(properties,key+"width")),Integer.parseInt(required(properties,key+"height")),
-                            UUID.fromString(required(properties,key+"lastProfile")),UUID.fromString(required(properties,key+"addProfile"))),displays,autostart));
+                            UUID.fromString(required(properties,key+"lastProfile")),UUID.fromString(required(properties,key+"addProfile"))),displays,autostart,
+                            properties.containsKey(key+"placement") ? WindowPlacement.decode(required(properties,key+"placement")) : null));
                 }
                 String selected=required(properties,"selectedLayout");
                 if (!selected.isEmpty()) selectedLayout=SavedLayout.reference(selected);
@@ -475,13 +491,17 @@ public final class StateStore implements AutoCloseable {
                     recipes ? readDisplays(properties,"",bounded,version) : Map.of(),
                     !properties.containsKey("skipQueueNotice") || bool(properties,"skipQueueNotice"),
                     properties.containsKey("autoResetTypingErrors") && bool(properties,"autoResetTypingErrors"),
-                    startupLayout.isEmpty() ? null : SavedLayout.reference(startupLayout));
+                    startupLayout.isEmpty() ? null : SavedLayout.reference(startupLayout),
+                    properties.containsKey("clickableFunctionKeys") && bool(properties,"clickableFunctionKeys"),
+                    properties.containsKey("acsStylePaste") && bool(properties,"acsStylePaste"));
             if (usability && (result.width()!=Integer.parseInt(required(properties,"width"))
                     || result.height()!=Integer.parseInt(required(properties,"height"))))
                 throw new IllegalArgumentException("Window dimensions exceed the supported bounds.");
             Properties known=properties(result);
             known.setProperty("skipQueueNotice","");
             known.setProperty("autoResetTypingErrors","");
+            known.setProperty("clickableFunctionKeys","");
+            known.setProperty("acsStylePaste","");
             if (exact) known.setProperty("binding.Theme: Charcoal","");
             for (String action:retiredActions) known.setProperty((exact ? "binding." : "shortcut.")+action,"");
             if (!exact) for (String key:properties.stringPropertyNames()) {
@@ -571,6 +591,8 @@ public final class StateStore implements AutoCloseable {
         properties.setProperty("connectOnStartup",Boolean.toString(state.connectOnStartup));
         if (!state.skipQueueNotice) properties.setProperty("skipQueueNotice","false");
         if (state.autoResetTypingErrors) properties.setProperty("autoResetTypingErrors","true");
+        if (state.clickableFunctionKeys) properties.setProperty("clickableFunctionKeys","true");
+        if (state.acsStylePaste) properties.setProperty("acsStylePaste","true");
         properties.setProperty("startup.layout",state.startupLayout()==null ? "" : state.startupLayout().toString());
         properties.setProperty("updates.startup",Boolean.toString(state.updates.startup()));
         properties.setProperty("updates.startupPatches",Boolean.toString(state.updates.startupPatches()));
@@ -599,6 +621,7 @@ public final class StateStore implements AutoCloseable {
             properties.setProperty(key+"lastProfile",saved.window().lastProfile().toString());
             properties.setProperty(key+"addProfile",saved.window().addProfile().toString());
             properties.setProperty(key+"autostart",Boolean.toString(saved.autostart()));
+            if (saved.placement()!=null) properties.setProperty(key+"placement",saved.placement().encode());
             saved.displays().forEach((id,display) -> {
                 properties.setProperty(key+"pane."+id+".fit",Boolean.toString(display.fit()));
                 properties.setProperty(key+"pane."+id+".zoom",Double.toString(display.zoom()));

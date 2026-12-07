@@ -93,7 +93,25 @@ public record Profile(UUID id, String name, String host, int port, String device
     }
     public static Profile createKerberos(String name) {
         return new Profile(UUID.randomUUID(),name,"10.1.2.3",23,"","",false,false,
-                "37",INHERIT_PALETTE,"None",1,Map.of(),"",null,Authentication.KERBEROS,"");
+                "37",seedPalette(name),"None",1,Map.of(),"",null,Authentication.KERBEROS,"");
+    }
+
+    public static String seedPalette(String name) {
+        for (String word:name.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{M}\\p{N}_]+")) {
+            String palette=switch (word) {
+                case "red","crimson" -> "Crimson vivid";
+                case "green" -> "OLED green";
+                case "orange","amber","yellow" -> "Amber";
+                case "blue","azure" -> "Azure vivid";
+                case "indigo" -> "#5950B4";
+                case "purple","violet","orchid" -> "Orchid";
+                case "pink","rose" -> "Rose";
+                case "mint" -> "Mint";
+                default -> null;
+            };
+            if (palette!=null) return palette;
+        }
+        return INHERIT_PALETTE;
     }
     public static String serverName(String value) {
         String name=Objects.requireNonNull(value).strip().toLowerCase(Locale.ROOT);

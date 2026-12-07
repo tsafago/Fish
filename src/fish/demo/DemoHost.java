@@ -71,9 +71,10 @@ public final class DemoHost implements AutoCloseable {
                 int aid = record.length > 12 ? record[12] & 255 : 0;
                 if (aid == 0x35) wide = true;
                 if (aid == 0x36) wide = false;
-                String key = aid == 0xf1 ? "Enter" : aid >= 0x31 && aid <= 0x3c ? "F" + (aid - 0x30)
-                        : aid >= 0xb1 && aid <= 0xbc ? "F" + (aid - 0xb0 + 12) : String.format("AID %02X",aid);
-                String result = "Host received " + key + " - independent session request " + count;
+                String key = aid == 0xf1 ? "Enter" : aid >= 0x31 && aid <= 0x3c ? "PF" + (aid - 0x30)
+                        : aid >= 0xb1 && aid <= 0xbc ? "PF" + (aid - 0xb0 + 12) : "unknown key";
+                String result = "Host received " + key + " - independent session request " + count
+                        + " (" + String.format("AID %02X",aid) + ")";
                 output.write(TelnetCodec.frame(DemoScreens.screen(kind,wide,result)));
                 output.flush();
             }

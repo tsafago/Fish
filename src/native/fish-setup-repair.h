@@ -218,7 +218,7 @@ static DWORD check_registered(const WCHAR *dest,const WCHAR *current,WCHAR previ
         wcscpy(previous,product);
     }
     /* A half-removed registration may no longer be enumerated as an upgrade. */
-    if (!*previous && (MsiQueryProductStateW(current)==INSTALLSTATE_DEFAULT ||
+    if (!*previous && ((current && MsiQueryProductStateW(current)==INSTALLSTATE_DEFAULT) ||
             MsiQueryProductStateW(RELEASED_PRODUCT)==INSTALLSTATE_DEFAULT)) return ERROR_BAD_CONFIGURATION;
     return ERROR_SUCCESS;
 }
@@ -299,6 +299,13 @@ static DWORD run_msi(void) {
     if (FAILED(SHGetKnownFolderPath(system_wide_mode ? &FOLDERID_ProgramFiles : &FOLDERID_LocalAppData,
             0,NULL,&base)) || wcslen(base)>MAX_PATH-135) goto done;
     if (system_wide_mode && (_wcsnicmp(destination,base,wcslen(base)) || destination[wcslen(base)]!=L'\\')) goto done;
+    if (system_wide_mode) {
+        issue_at(L"Require an existing all-users Fish installation",destination,0);
+        if ((result=check_registered(destination,NULL,prev))) goto done;
+        if (!*prev) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
+        *prev=0;
+        result=ERROR_BAD_PATHNAME;
+    }
     swprintf(target,MAX_PATH,L"%ls\\Fish.exe",destination);
     if (running_target(target)) { result=ERROR_SHARING_VIOLATION; issue_at(L"Check running Fish",target,0); goto done; }
     HRESULT com=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
@@ -319,6 +326,7 @@ static DWORD run_msi(void) {
     if ((result=package_product(source,cur))) goto done;
     issue_at(L"Match Windows Installer registration",destination,0);
     if ((result=check_registered(destination,cur,prev))) goto done;
+    if (system_wide_mode && !*prev) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
     if (!_wcsicmp(prev,RELEASED_PRODUCT) && !legacy_root_matches(destination,L"0.10.4")) { result=ERROR_BAD_CONFIGURATION; goto done; }
     wcscpy(walk,destination);
     BOOL owned=directory_owned(walk,wcslen(walk),!*prev ? FRESH : !_wcsicmp(prev,cur) ? CURRENT : LEGACY,&prior);

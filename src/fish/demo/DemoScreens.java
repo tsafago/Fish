@@ -54,7 +54,22 @@ public final class DemoScreens {
             field(out,19,16,26,0x40,0x24);
         }
         if (wide) at(out,21,90,0x32,"132-column host area");
-        at(out,22,2,0x20,result.isBlank() ? "F5=27x132  F6=24x80  Enter=Send fields" : result.substring(0,Math.min(result.length(),73)));
+        if (kind==3) {
+            at(out,16,2,0x22,"Paste two clipboard rows across these fields:");
+            field(out,17,16,8,0x40,0x24);
+            field(out,17,29,8,0x40,0x24);
+            field(out,18,16,8,0x40,0x24);
+            field(out,18,29,8,0x40,0x24);
+        }
+        if (kind==2) {
+            at(out,21,2,0x20,"F3=Exit  F4=Prompt  F9=Retrieve  F10=Include detailed messages");
+            at(out,22,2,0x20,"F11=Display full  F12=Cancel  F13=Information Assistant  F24=More keys");
+        } else {
+            at(out,21,2,0x20,"Not keys: F2134 F123 F1BL F0 F25 XF18");
+            at(out,22,2,0x20,"F1=Help  F5=27x132  F6=24x80  F9-reset  F18 = Review  F22  F24=Menu");
+        }
+        at(out,23,2,0x22,result.isBlank() ? "Enable clickable labels in Settings > General > Terminal input."
+                : result.substring(0,Math.min(result.length(),73)));
         at(out,24,2,0x22,"LOCAL SYNTHETIC HOST - not an IBM i / ACS acceptance session");
         command(out,4,0x42,0,0);
         return gds(3,out.toByteArray());

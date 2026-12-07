@@ -52,7 +52,7 @@ is painted by JavaFX. Opening Settings does not change window opacity or delay f
 Menus, chrome, dialog surfaces and the Settings rail transition from a light upper-left
 corner to a darker lower-right corner. Fields, buttons and lists use the same lighting
 on their own surface color; scrollable text and list rows let the underlying fill show
-through rather than tiling it. Each built-in theme can turn these gradients off independently.
+through rather than tiling it. The surface gradients toggle persists across built-in themes.
 The 5250 grid always has a solid background. Scrollbars sit outside the form gutter.
 
 ## Colors
@@ -61,7 +61,7 @@ The 5250 grid always has a solid background. Scrollbars sit outside the form gut
 OLED Amber, High Contrast, High Contrast Light, Lagoon, Afterglow and Eye Saver token sets;
 `ColorRole` inventories every semantic UI, host, effect and logo RGB role.
 `ColorTheme` supplies complete named maps; `Ui` applies them to every owned UI route.
-**Default terminal color** in **Settings > Appearance** sets the shared palette. **Settings > Profiles** owns overrides and effects for the selected profile. New profiles inherit by default; existing explicit palettes remain overrides. Only the custom option shows the inline hue slider and exact hex field; Appearance also previews the generated terminal ink.
+**Default terminal color** in **Settings > Appearance** sets the shared palette and always previews the generated ink. **Edit color** or selecting **Custom color** reveals the inline hue slider and exact hex field without reserving space when hidden. **Settings > Profiles** owns overrides and effects. New profiles inherit unless their name suggests a color; existing explicit palettes remain overrides.
 `Ui` generates live JavaFX CSS stylesheets (`data:text/css;base64,...`) from semantic color tokens for all scenes, controls, popups, scrollbars and split dividers. `HostPalette` defines
 sixteen host colors independently, including darker foregrounds for Paper.
 Never collapse host color, reverse, underline, blink or non-display distinctions

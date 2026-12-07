@@ -27,7 +27,7 @@
 #include "fish-window-fade.h"
 #include "fish-coast-theme.h"
 
-/* Restrained Fish chrome; supports per-user (no admin) by default and optional all-users (UAC) install. */
+/* Fresh installs are per-user; existing machine installs keep their scope for servicing. */
 #define WIDTH 680
 #define HEIGHT 216
 #define RESULT (WM_APP+1)
@@ -37,7 +37,6 @@
 #define CANCEL 102
 #define CHANGE 103
 #define OPEN_APP 104
-#define ALL_USERS 105
 #define OPTIONS 106
 #define MINIMIZE 107
 #define DETAILS 108
@@ -48,14 +47,14 @@ static COLORREF background=RGB(17,21,25),panel=RGB(25,31,37),text=RGB(229,234,24
 static unsigned option_paints=0;
 typedef struct { char magic[16]; ULONGLONG length; BYTE hash[32]; } Footer;
 _Static_assert(sizeof(Footer)==56,"Payload footer layout");
-static HWND window,folder,change,install,cancel,open_app,all_users,options,minimize,description,progress_bar,details_button;
+static HWND window,folder,change,install,cancel,open_app,options,minimize,description,progress_bar,details_button;
 static HFONT body_font,title_font,medium_font;
 static HBRUSH field_brush;
 static IAccPropServices *accessible_properties;
 static UINT dpi=96;
 static BOOL busy=FALSE,completed=FALSE,reboot=FALSE,updating=FALSE,registered_installation=FALSE;
-static BOOL system_wide_mode=FALSE,custom_folder_chosen=FALSE,elevated_autostart=FALSE,elevated_open_app=TRUE;
-static WCHAR destination[32768],user_default_dest[32768],system_default_dest[32768],data_directory[32768];
+static BOOL system_wide_mode=FALSE,elevated_autostart=FALSE,elevated_open_app=TRUE;
+static WCHAR destination[32768],user_default_dest[32768],data_directory[32768];
 static WCHAR status[512]=L"Ready to install for your Windows account.";
 static WCHAR problem_path[MAX_PATH],quarantine_path[MAX_PATH];
 static const WCHAR *problem_step;
@@ -260,24 +259,10 @@ static void reset_location_issue(void) {
     issue=offer_quarantine=can_retry=FALSE;
     SetWindowTextW(install,L"Install");
 }
-static void toggle_all_users(void) {
-    system_wide_mode=SendMessageW(all_users,BM_GETCHECK,0,0)==BST_CHECKED;
-    reset_location_issue();
-    if (!custom_folder_chosen && !registered_installation) {
-        const WCHAR *target=system_wide_mode ? system_default_dest : user_default_dest;
-        if (*target) {
-            wcscpy(destination,target);
-            normalize_destination();
-            SetWindowTextW(folder,destination);
-        }
-    }
-    layout();
-}
 static void start_install(BOOL permit_quarantine) {
     if (busy || completed || finishing || parent_process || fatal) return;
     GetWindowTextW(folder,destination,32768);
     normalize_destination();
-    system_wide_mode=all_users && SendMessageW(all_users,BM_GETCHECK,0,0)==BST_CHECKED;
     allow_quarantine=permit_quarantine;
     busy=TRUE; issue=offer_quarantine=can_retry=FALSE; pulse=0;
     issue_at(L"Start Windows Installer",destination,0);
@@ -289,7 +274,7 @@ static void start_install(BOOL permit_quarantine) {
         issue_at(L"Request administrator permission",destination,0);
         DWORD error=elevate_for_all_users();
         if (error) PostMessageW(window,RESULT,error,0);
-        else { wcscpy(status,L"Installing for everyone on this PC\u2026"); SetWindowTextW(description,status); }
+        else { wcscpy(status,L"Servicing the existing installation\u2026"); SetWindowTextW(description,status); }
         return;
     }
     HANDLE worker=CreateThread(NULL,0,install_worker,NULL,0,NULL);
@@ -384,7 +369,6 @@ static void select_folder(const WCHAR *path) {
     wcsncpy(previous,destination,MAX_PATH-1); previous[MAX_PATH-1]=0;
     wcscpy(destination,path); normalize_destination();
     SetWindowTextW(folder,destination);
-    custom_folder_chosen=TRUE;
     if (_wcsicmp(previous,destination)) reset_location_issue();
     layout();
 }
@@ -413,16 +397,12 @@ static void browse(void) {
     }
 }
 static void installed_location(void) {
-    PWSTR local=NULL,prog=NULL;
+    PWSTR local=NULL;
     if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData,0,NULL,&local))) {
         swprintf(user_default_dest,32768,L"%ls\\Fish",local);
         if (!elevated_autostart) wcscpy(destination,user_default_dest);
         CoTaskMemFree(local);
     }
-    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_ProgramFiles,0,NULL,&prog))) {
-        swprintf(system_default_dest,32768,L"%ls\\Fish",prog);
-        CoTaskMemFree(prog);
-    } else wcscpy(system_default_dest,L"C:\\Program Files\\Fish");
     if (elevated_autostart) {
         normalize_destination();
         return;
@@ -473,7 +453,6 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             options=BUTTON(OPTIONS,L"Installation options",BS_PUSHBUTTON);
             folder=CreateWindowExW(0,L"EDIT",destination,WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL|ES_READONLY,0,0,0,0,hwnd,NULL,NULL,NULL);
             change=BUTTON(CHANGE,L"Change\u2026",BS_PUSHBUTTON);
-            all_users=BUTTON(ALL_USERS,L"Install for all users (requires administrator)",BS_AUTOCHECKBOX);
             open_app=BUTTON(OPEN_APP,L"Open Fish when finished",BS_AUTOCHECKBOX);
             install=BUTTON(INSTALL,L"Install",BS_PUSHBUTTON);
             details_button=BUTTON(DETAILS,L"Details",BS_PUSHBUTTON);
@@ -485,9 +464,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 if (!buttons[i] || !SetWindowSubclass(buttons[i],skin_proc,2,0)) return -1;
             if (!folder || !description || !progress_bar || !SetWindowSubclass(description,skin_proc,3,0)
                     || !SetWindowSubclass(progress_bar,skin_proc,3,0)) return -1;
-            if (!all_users || !open_app || !SetWindowSubclass(all_users,option_procedure,1,0)
-                    || !SetWindowSubclass(open_app,option_procedure,1,0)) return -1;
-            SendMessageW(all_users,BM_SETCHECK,system_wide_mode ? BST_CHECKED : BST_UNCHECKED,0);
+            if (!open_app || !SetWindowSubclass(open_app,option_procedure,1,0)) return -1;
             SendMessageW(open_app,BM_SETCHECK,elevated_open_app ? BST_CHECKED : BST_UNCHECKED,0);
             SetTimer(hwnd,1,90,NULL); return 0;
         }
@@ -666,8 +643,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 case OPTIONS:
                     if (location_controls()) { expanded=!expanded; layout(); }
                     break;
-                case CHANGE: if (location_controls() && expanded) browse(); break;
-                case ALL_USERS: if (location_controls() && expanded) toggle_all_users(); break;
+                case CHANGE: if (location_controls() && expanded && !system_wide_mode) browse(); break;
             }
             return 0;
         case WM_CLOSE: if (finishing && completed) end_wash(hwnd); else if (!busy) close_coast(hwnd); return 0;
@@ -753,19 +729,9 @@ static BOOL option_test(void) {
     const UINT scales[]={96,120,144,168,192};
     for (unsigned i=0;i<sizeof(scales)/sizeof(scales[0]);i++) {
         dpi=scales[i]; fonts(); position();
-        valid=option_test_control(open_app) && option_test_control(all_users) && status_fits() && valid;
+        valid=option_test_control(open_app) && status_fits() && valid;
     }
-    /* Verify toggling all_users switches default target between per-user and system-wide folders. */
-    wcscpy(user_default_dest,L"C:\\Users\\Test\\AppData\\Local\\Fish");
-    wcscpy(system_default_dest,L"C:\\Program Files\\Fish");
-    custom_folder_chosen=FALSE; registered_installation=FALSE;
-    SendMessageW(all_users,BM_SETCHECK,BST_UNCHECKED,0);
-    SendMessageW(all_users,BM_CLICK,0,0);
-    WCHAR actual[32768]=L""; GetWindowTextW(folder,actual,32768);
-    valid=valid && SendMessageW(all_users,BM_GETCHECK,0,0)==BST_CHECKED && !wcscmp(actual,L"C:\\Program Files\\Fish");
-    SendMessageW(all_users,BM_CLICK,0,0);
-    GetWindowTextW(folder,actual,32768);
-    valid=valid && SendMessageW(all_users,BM_GETCHECK,0,0)==BST_UNCHECKED && !wcscmp(actual,L"C:\\Users\\Test\\AppData\\Local\\Fish");
+    valid=valid && !system_wide_mode;
     /* A fresh install keeps its buttons in place; only progress-only updates
        remove them. Starting with options open must hide the editable details. */
     busy=TRUE; position();
@@ -914,7 +880,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     } else if ((count==3 || count==4) && !wcscmp(args[1],L"--elevated-all-users")) {
         if (!*args[2] || wcslen(args[2])>=32700) { LocalFree(args); return 2; }
         wcscpy(destination,args[2]);
-        system_wide_mode=TRUE; custom_folder_chosen=TRUE; elevated_autostart=TRUE;
+        system_wide_mode=TRUE; elevated_autostart=TRUE;
         if (count==4) {
             if (!wcscmp(args[3],L"--worker")) {
                 LocalFree(args); normalize_destination();
@@ -929,7 +895,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     if (!demo) installed_location();
     else {
         wcscpy(user_default_dest,L"%LOCALAPPDATA%\\Fish");
-        wcscpy(system_default_dest,L"C:\\Program Files\\Fish");
         wcscpy(destination,user_default_dest);
     }
     if (!*destination) { fatal=issue=TRUE; wcscpy(status,L"Setup could not resolve a safe installation folder. No files were changed."); }
@@ -1004,7 +969,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
         if (message.message==WM_KEYDOWN && message.wParam==VK_RETURN) {
             HWND focused=GetFocus();
             if (focused && IsWindowVisible(focused) && IsWindowEnabled(focused) &&
-                (focused==cancel || focused==change || focused==open_app || focused==all_users || focused==install || focused==options || focused==minimize || focused==details_button))
+                (focused==cancel || focused==change || focused==open_app || focused==install || focused==options || focused==minimize || focused==details_button))
                 SendMessageW(focused,BM_CLICK,0,0);
             continue;
         }

@@ -176,9 +176,11 @@ foreach ($scenario in @('installer','update','update-error','launch-error')) {
         }
         [FishPreviewWindow]::CheckCoast($wnd,($scenario -eq 'installer'),$file,($Theme -eq 'dark'),$true)
         if ($scenario -eq 'installer') {
-            if ((Visible 103) -or (Visible 105)) { throw 'Settings were not collapsed.' }
-            Click 106; Click 105; Click 103; Click 104; Click 106
-            if ((Visible 103) -or (Visible 105)) { throw 'Settings did not collapse again.' }
+            if ((Visible 103) -or (Button 105) -ne [IntPtr]::Zero) { throw 'Settings must start collapsed without a machine-scope control.' }
+            Click 106
+            if (!(Visible 103) -or (Button 105) -ne [IntPtr]::Zero) { throw 'Expanded settings must offer only the per-user location.' }
+            Click 103; Click 104; Click 106
+            if (Visible 103) { throw 'Settings did not collapse again.' }
             Click 101
             foreach ($id in 101,104,106) {
                 if (!(Visible $id) -or [FishPreviewWindow]::IsWindowEnabled((Button $id))) {

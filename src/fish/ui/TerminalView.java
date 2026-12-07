@@ -36,7 +36,6 @@ import javafx.util.Duration;
 import org.tn5250j.framework.tn5250.Screen5250;
 import org.tn5250j.keyboard.KeyMnemonic;
 import fish.model.*;
-import fish.security.KioskMode;
 import static org.tn5250j.TN5250jConstants.*;
 
 /**
@@ -120,6 +119,8 @@ public class TerminalView extends Region {
     private int surfaceDevX,surfaceDevY;
     private int anchor=-1,end=-1,pressCell=-1;
     private boolean dragging;
+    private boolean functionKeyGesture,functionKeysReady;
+    private FunctionKeyHints.Target hoveredFunctionKey,pressedFunctionKey;
     private boolean fit=true;
     private Double savedZoom;
     private Color backgroundColor=Ui.BACKGROUND;
@@ -138,6 +139,8 @@ public class TerminalView extends Region {
     private Runnable scrollRevealCallback;
 
     private static final float[] FLUX_STOPS={0,.2f,.4f,.6f,.8f,1};
+    private static final float FUNCTION_KEY_TINT=.14f;
+    private static final double FUNCTION_KEY_CLICK_SLOP=6;
     private static final Set<TerminalView> ALL_VIEWS=Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<TerminalView> ANIMATED=new HashSet<>();
     private static final Timeline ANIMATION=createFluxTimeline();
@@ -182,9 +185,10 @@ public class TerminalView extends Region {
         focusedProperty().addListener((obs,was,focused) -> {
             if (focused) { pane.activate(); restartCursor(); }
             else { repaintCursor(); updateAnimation(); }
+            functionKeyAvailabilityChanged();
         });
-        visibleProperty().addListener((o,a,b) -> updateAnimation());
-        disabledProperty().addListener((o,a,b) -> updateAnimation());
+        visibleProperty().addListener((o,a,b) -> { updateAnimation(); functionKeyAvailabilityChanged(); });
+        disabledProperty().addListener((o,a,b) -> { updateAnimation(); functionKeyAvailabilityChanged(); });
         sceneProperty().addListener((obs,oldScene,newScene) -> {
             if (oldScene!=null) oldScene.windowProperty().removeListener(windowChanged);
             if (disposed) return;
@@ -247,9 +251,12 @@ public class TerminalView extends Region {
         double[] pressPt={0,0};
         setOnMousePressed(event -> {
             if (event.getButton()!=MouseButton.PRIMARY) return;
+            boolean readyBeforePress=functionKeyClickReady() && !pane.workspace().dismissedMenuOnPress();
+            functionKeyGesture=false;
+            cancelFunctionKeyPress();
             pane.activate();
             requestFocus();
-            paneDrag[0]=event.isAltDown() && !KioskMode.isEnabled();
+            paneDrag[0]=event.isAltDown() && !pane.kioskActive();
             if (paneDrag[0]) {
                 restartCursor();
                 pane.beginAltDrag(event);
@@ -260,11 +267,19 @@ public class TerminalView extends Region {
             pressPt[1]=event.getY();
             pressCell=position(event.getX(),event.getY());
             dragging=false;
+            var hint=plainClick(event) ? functionKeyAt(event.getX(),event.getY()) : null;
+            if (hint!=null) {
+                functionKeyGesture=true;
+                if (readyBeforePress && !selected(hint)) {
+                    pressedFunctionKey=hint;
+                    repaintFunctionKey(hint);
+                }
+            }
             if (anchor>=0 || end>=0) {
                 anchor=end=-1;
                 requestRender();
             }
-            if (pane.connected() && pane.screen()!=null) {
+            if (!functionKeyGesture && pane.connected() && pane.screen()!=null) {
                 Screen5250 screen=pane.screen();
                 char[] guiPlane=plane(screen,PLANE_EXTENDED_GRAPHIC);
                 int gui=pressCell>=0 && pressCell<guiPlane.length ? guiPlane[pressCell] : 0;
@@ -288,8 +303,11 @@ public class TerminalView extends Region {
             }
             int pos=position(event.getX(),event.getY());
             if (!dragging) {
-                if (pos==pressCell && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<4.0) return;
+                double travel=Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1]);
+                if (functionKeyGesture ? travel<FUNCTION_KEY_CLICK_SLOP : pos==pressCell && travel<4.0) return;
                 dragging=true;
+                cancelFunctionKeyPress();
+                hoverFunctionKey(null);
                 anchor=pressCell>=0 ? pressCell : pos;
                 end=pos;
                 requestRender();
@@ -301,6 +319,8 @@ public class TerminalView extends Region {
         });
         setOnMouseReleased(event -> {
             if (event.getButton()==MouseButton.SECONDARY) {
+                cancelFunctionKeyPress();
+                hoverFunctionKey(null);
                 pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
                 event.consume();
                 return;
@@ -312,7 +332,13 @@ public class TerminalView extends Region {
                 pane.finishAltDrag(event);
                 return;
             }
-            if (!dragging && pane.screen()!=null && pane.connected()) {
+            if (functionKeyGesture) {
+                var pressed=pressedFunctionKey;
+                cancelFunctionKeyPress();
+                if (!dragging && pressed!=null && plainClick(event) && functionKeyClickReady()
+                        && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<FUNCTION_KEY_CLICK_SLOP
+                        && pressed==functionKeyAt(event.getX(),event.getY())) pane.send(pressed.key());
+            } else if (!dragging && pane.screen()!=null && pane.connected()) {
                 Screen5250 screen=pane.screen();
                 int target=pressCell>=0 ? pressCell : position(event.getX(),event.getY());
                 char[] guiPlane=plane(screen,PLANE_EXTENDED_GRAPHIC);
@@ -329,8 +355,13 @@ public class TerminalView extends Region {
             }
             pressCell=-1;
             dragging=false;
+            functionKeyGesture=false;
         });
+        setOnMouseMoved(event -> hoverFunctionKey(functionKeysReady ? functionKeyAt(event.getX(),event.getY()) : null));
+        setOnMouseExited(event -> { hoverFunctionKey(null); cancelFunctionKeyPress(); });
         setOnContextMenuRequested(event -> {
+            cancelFunctionKeyPress();
+            hoverFunctionKey(null);
             pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
             event.consume();
         });
@@ -338,6 +369,10 @@ public class TerminalView extends Region {
         blink=new Timeline(new KeyFrame(Duration.millis(550),e -> {
             phase=!phase;
             if (!isVisible()) return;
+            if (!phase) {
+                if (pressedFunctionKey!=null && pressedFunctionKey.blinking()) cancelFunctionKeyPress();
+                if (hoveredFunctionKey!=null && hoveredFunctionKey.blinking()) hoverFunctionKey(null);
+            }
             if (rendered!=null && rendered.blinking) requestRender();
         }));
         blink.setCycleCount(Timeline.INDEFINITE);
@@ -422,6 +457,84 @@ public class TerminalView extends Region {
         if (s==null || s.getFocusOwner()!=this) return false;
         javafx.stage.Window w=s.getWindow();
         return w==null || !w.isShowing();
+    }
+
+    private boolean functionKeyClickReady() {
+        return !disposed && !isDisabled() && isVisible() && hasTerminalFocus() && pane.functionKeyClickReady();
+    }
+
+    void functionKeyAvailabilityChanged() {
+        if (!pane.workspace().clickableFunctionKeys()) return;
+        boolean ready=functionKeyClickReady();
+        if (!ready) {
+            cancelFunctionKeyPress();
+            hoverFunctionKey(null);
+        }
+        if (ready!=functionKeysReady) {
+            functionKeysReady=ready;
+            if (rendered!=null && !rendered.hints.isEmpty()) requestRender();
+        }
+    }
+
+    void functionKeysSettingChanged() {
+        cancelFunctionKeyPress();
+        hoverFunctionKey(null);
+        functionKeysReady=functionKeyClickReady();
+        rendered=null;
+        requestRender();
+    }
+
+    void cancelFunctionKeyPress() {
+        var old=pressedFunctionKey;
+        pressedFunctionKey=null;
+        repaintFunctionKey(old);
+    }
+
+    private void hoverFunctionKey(FunctionKeyHints.Target target) {
+        if (target!=null && selected(target)) target=null;
+        if (hoveredFunctionKey==target) return;
+        var old=hoveredFunctionKey;
+        hoveredFunctionKey=target;
+        setCursor(target==null ? null : javafx.scene.Cursor.HAND);
+        repaintFunctionKey(old);
+        repaintFunctionKey(target);
+    }
+
+    private boolean selected(FunctionKeyHints.Target target) {
+        if (anchor<0 || end<0 || renderedScreen==null) return false;
+        int cols=renderedScreen.getColumns(),row=target.start()/cols,col=target.start()%cols;
+        int left=col-(target.padLeft() ? 1 : 0),right=col+target.length()+(target.padRight() ? 1 : 0);
+        return row>=Math.min(anchor/cols,end/cols) && row<=Math.max(anchor/cols,end/cols)
+                && left<=Math.max(anchor%cols,end%cols) && right>Math.min(anchor%cols,end%cols);
+    }
+
+    private static boolean plainClick(MouseEvent event) {
+        return !event.isAltDown() && !event.isShiftDown() && !event.isControlDown() && !event.isMetaDown();
+    }
+
+    private FunctionKeyHints.Target functionKeyAt(double x,double y) {
+        Screen5250 screen=pane.screen();
+        if (!pane.workspace().clickableFunctionKeys() || !pane.connected() || rendered==null || renderedScreen!=screen
+                || rendered.hints.isEmpty()) return null;
+        ensureGeometry();
+        double dx=(x-originX)*geometryDpiX,dy=(y-originY)*geometryDpiY;
+        if (dx<0 || dy<0 || dx>=colX(screen.getColumns()) || dy>=rowY(screen.getRows())) return null;
+        int cols=screen.getColumns(),row=position(x,y)/cols;
+        for (var hint:rendered.hints) {
+            if (hint.start()/cols!=row || (!phase && hint.blinking())) continue;
+            Rectangle cap=functionKeyCap(hint,cols);
+            if (dx>=cap.x && dx<cap.x+cap.width) return hint;
+        }
+        return null;
+    }
+
+    private void repaintFunctionKey(FunctionKeyHints.Target hint) {
+        if (hint==null || renderedScreen!=pane.screen() || renderedScreen==null) return;
+        Rectangle cap=functionKeyCap(hint,renderedScreen.getColumns());
+        double x=originX+cap.x/geometryDpiX,y=originY+cap.y/geometryDpiY;
+        int w=(int)Math.ceil(cap.width/geometryDpiX);
+        int h=(int)Math.ceil(cap.height/geometryDpiY);
+        requestDirtyRender(new Rectangle((int)Math.floor(x)-1,(int)Math.floor(y)-1,w+3,h+3));
     }
     protected boolean isTerminalShowing() {
         if (disposed || isDisabled() || !isVisible()) return false;
@@ -517,6 +630,8 @@ public class TerminalView extends Region {
     }
     public void clearSavedZoom() { savedZoom=null; geometryWidth=-1; }
     public void screenChanged() {
+        cancelFunctionKeyPress();
+        hoverFunctionKey(null);
         rendered=null; sharedFrame=null; geometryWidth=-1;
         fluxPaints=null; updateAnimation(); requestLayout(); requestRender();
         revealCursor();
@@ -974,10 +1089,58 @@ public class TerminalView extends Region {
                 String effect=pane.profile().effect();
                 if (effect.equals(Profile.FLUX)) prepareFlux(palette,cols);
                 paintSharedInk(cells,palette,effect,rows,cols,phase,dpiX,dpiY,viewX,viewY,viewW,viewH);
+                if (!rendered.hints.isEmpty()) paintFunctionKeys(cells,cols);
                 if (hasTerminalFocus() && pane.connected() && screen.isCursorActive() && (cursorPhase || pane.faintCursor()))
                     paintCursor(cells,screen,rows,cols,!cursorPhase);
             } finally { cells.dispose(); }
         } finally { g.dispose(); }
+    }
+
+    private void paintFunctionKeys(Graphics2D cells,int cols) {
+        boolean enabled=functionKeysReady;
+        Color accent=Ui.color(ColorRole.CURSOR);
+        Color edge=functionKeyEdge(accent);
+        for (var hint:rendered.hints) {
+            if (selected(hint) || (!phase && hint.blinking())) continue;
+            Rectangle cap=functionKeyCap(hint,cols);
+            if (cap.width<4 || cap.height<4) continue;
+            boolean pressed=enabled && hint==pressedFunctionKey;
+            boolean hovered=enabled && hint==hoveredFunctionKey;
+            Color rim=enabled ? edge : new Color(ColorTheme.mix(backgroundColor.getRGB(),edge.getRGB(),.56));
+            cells.setColor(rim);
+            int radius=Math.min(8,cap.height/2);
+            cells.drawRoundRect(cap.x,cap.y,cap.width-1,cap.height-1,radius,radius);
+            int bottom=cap.y+cap.height-1;
+            int ledge=radius/2;
+            if (enabled && !pressed) {
+                if (!hovered) cells.setColor(new Color(ColorTheme.mix(backgroundColor.getRGB(),rim.getRGB(),.65)));
+                cells.drawLine(cap.x+ledge,bottom-1,cap.x+cap.width-ledge-1,bottom-1);
+            } else if (pressed) {
+                cells.drawLine(cap.x+ledge,cap.y+1,cap.x+cap.width-ledge-1,cap.y+1);
+            }
+        }
+    }
+
+    private Rectangle functionKeyCap(FunctionKeyHints.Target hint,int cols) {
+        int row=hint.start()/cols,col=hint.start()%cols,end=col+hint.length();
+        int x=colX(col),right=colX(end),y=rowY(row);
+        // Share a single blank cell without letting neighboring caps touch.
+        if (hint.padLeft()) x-=Math.max(0,(x-colX(col-1)-1)/2);
+        if (hint.padRight()) right+=Math.max(0,(colX(end+1)-right-1)/2);
+        return new Rectangle(x,y,right-x,rowY(row+1)-y-1);
+    }
+
+    private Color functionKeyEdge(Color accent) {
+        int background=backgroundColor.getRGB();
+        int fill=ColorTheme.mix(background,accent.getRGB(),FUNCTION_KEY_TINT);
+        int edge=ColorTheme.mix(background,accent.getRGB(),.78);
+        if (HostPalette.contrastRatio(edge,fill)>=3) return new Color(edge);
+        int pole=HostPalette.contrastRatio(0,fill)>HostPalette.contrastRatio(0xffffff,fill) ? 0 : 0xffffff;
+        for (double strength=.1;strength<1;strength+=.1) {
+            int adjusted=ColorTheme.mix(edge,pole,strength);
+            if (HostPalette.contrastRatio(adjusted,fill)>=3) return new Color(adjusted);
+        }
+        return new Color(pole);
     }
 
     private void paintCursor(Graphics2D cells,Screen5250 screen,int rows,int cols,boolean faint) {
@@ -1208,6 +1371,7 @@ public class TerminalView extends Region {
                 ink.setClip(0,0,bw,bh);
                 ink.setColor(backgroundColor); ink.fillRect(0,0,bw,bh);
                 ink.translate(-bounds.x,-bounds.y); paintBackgrounds(ink,palette,cols,bounds);
+                if (!rendered.hints.isEmpty()) paintFunctionKeyFills(ink,cols,visiblePhase,bounds);
                 int[] output=((DataBufferInt)sharedInk.getRaster().getDataBuffer()).getData();
                 double prismSpan=Math.max(1,colX(cols));
                 for (RenderRun run:rendered.runs) {
@@ -1320,6 +1484,20 @@ public class TerminalView extends Region {
         return result;
     }
 
+    private void paintFunctionKeyFills(Graphics2D ink,int cols,boolean visiblePhase,Rectangle clip) {
+        ink.setColor(Ui.color(ColorRole.CURSOR));
+        ink.setComposite(java.awt.AlphaComposite.SrcOver.derive(FUNCTION_KEY_TINT));
+        for (var hint:rendered.hints) {
+            if (selected(hint) || (!visiblePhase && hint.blinking())) continue;
+            Rectangle cap=functionKeyCap(hint,cols);
+            if (cap.width>=4 && cap.height>=4 && clip.intersects(cap)) {
+                int radius=Math.min(8,cap.height/2);
+                ink.fillRoundRect(cap.x,cap.y,cap.width,cap.height,radius,radius);
+            }
+        }
+        ink.setComposite(java.awt.AlphaComposite.SrcOver);
+    }
+
     private void paintBackgrounds(Graphics2D cells,Color[] palette,int cols,Rectangle clip) {
         for (RenderRun run:rendered.runs) {
             if (run.background!=0 && intersects(run,clip)) {
@@ -1332,8 +1510,12 @@ public class TerminalView extends Region {
             int c0=Math.min(anchor%cols,end%cols),c1=Math.max(anchor%cols,end%cols)+1;
             int r0=Math.min(anchor/cols,end/cols),r1=Math.max(anchor/cols,end/cols)+1;
             int x0=colX(c0),y0=rowY(r0);
-            cells.setColor(Ui.color(ColorRole.TERMINAL_SELECTION));
-            cells.fillRect(x0,y0,colX(c1)-x0,rowY(r1)-y0);
+            int width=colX(c1)-x0,height=rowY(r1)-y0;
+            Color fill=Ui.color(ColorRole.TERMINAL_SELECTION);
+            cells.setColor(fill);
+            cells.fillRect(x0,y0,width,height);
+            cells.setColor(new Color(ColorTheme.mix(fill.getRGB(),Ui.color(ColorRole.CURSOR).getRGB(),.34)));
+            cells.drawRect(x0,y0,width-1,height-1);
         }
     }
 
@@ -1432,10 +1614,12 @@ public class TerminalView extends Region {
                         Math.min(15,colors[pos]>>8&255),flags[pos],hidden,runText,first%cols));
             }
         }
-        return new RenderFrame(runs,blinking);
+        List<FunctionKeyHints.Target> hints=pane.workspace().clickableFunctionKeys() && !pane.kioskActive()
+                ? FunctionKeyHints.find(screen,text,flags,attributes) : List.of();
+        return new RenderFrame(runs,blinking,hints);
     }
 
-    private record RenderFrame(List<RenderRun> runs,boolean blinking) {}
+    private record RenderFrame(List<RenderRun> runs,boolean blinking,List<FunctionKeyHints.Target> hints) {}
     private final class RenderRun {
         final int row,start,end,foreground,background,flags,inkStart;
         final boolean hidden;

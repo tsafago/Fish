@@ -77,13 +77,16 @@ public final class ApplicationWindows {
         if (visible) for (Workspace window:windows()) start(window,false);
     }
 
-    private Workspace create(StateStore.State state) {
+    private Workspace create(StateStore.State state) { return create(state,null); }
+
+    private Workspace create(StateStore.State state,WindowPlacement placement) {
         Workspace window=factory.create(store,state,helper,demonstration);
         window.application(this);
         windows.add(window);
         if (visible) {
-            window.setVisible(true);
-            if (windows.size()>1) {
+            if (placement!=null) window.showShortcut(placement);
+            else window.setVisible(true);
+            if (placement==null && windows.size()>1) {
                 double baseX=windows.getFirst().stage().getX();
                 double baseY=windows.getFirst().stage().getY();
                 window.stage().setX(baseX+24*(windows.size()-1));
@@ -158,11 +161,8 @@ public final class ApplicationWindows {
             if (mapped!=null) remappedDisplays.put(mapped,display);
         });
         StateStore.WindowState saved=recipe.window();
-        Workspace window=create(shared.forWindow(new StateStore.WindowState(
-                layout,saved.width(),saved.height(),saved.lastProfile(),saved.addProfile(),remappedDisplays)));
-        recipe.displays().forEach((old,display) -> window.sessionPanes().stream().filter(p -> p.id().equals(fresh.get(old)))
-                .findFirst().orElseThrow().view().restoreDisplay(display));
-        return window;
+        return create(shared.forWindow(new StateStore.WindowState(
+                layout,saved.width(),saved.height(),saved.lastProfile(),saved.addProfile(),remappedDisplays)),recipe.placement());
     }
 
     public boolean newWindow(Workspace source) {

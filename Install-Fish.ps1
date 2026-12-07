@@ -15,23 +15,6 @@ if (-not $Destination) {
     $Destination = if ($AllUsers) { Join-Path $env:ProgramFiles 'Fish' } else { Join-Path $env:LOCALAPPDATA 'Programs\Fish' }
 }
 
-if ($AllUsers -and -not $isAdmin -and $env:FISH_TEST_NO_ELEVATE -ne '1') {
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-AllUsers')
-    if ($Source) { $argList += @('-Source', ('"{0}"' -f ([IO.Path]::GetFullPath($Source)))) }
-    if ($Destination) { $argList += @('-Destination', ('"{0}"' -f ([IO.Path]::GetFullPath($Destination)))) }
-    if ($DesktopShortcut) { $argList += '-DesktopShortcut' }
-    if ($NoStartMenuShortcut) { $argList += '-NoStartMenuShortcut' }
-    if ($NoRegistry) { $argList += '-NoRegistry' }
-    if ($Quiet) { $argList += '-Quiet' }
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList ($argList -join ' ') -Verb RunAs -PassThru
-    $proc.WaitForExit()
-    if ($proc.ExitCode -eq 0 -and $Launch) {
-        try { Start-Process -FilePath (Join-Path $Destination 'Fish.exe') -WorkingDirectory $Destination }
-        catch { Write-Warning "Fish is installed. Open it from the Start menu. Windows could not open it automatically: $($_.Exception.Message)" }
-    }
-    exit $proc.ExitCode
-}
-
 function Assert-NoReparseParent([IO.DirectoryInfo]$Dir) {
     while ($null -ne $Dir) {
         if ([int]$Dir.Attributes -ne -1 -and ($Dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -126,6 +109,29 @@ $targetExe = Join-Path $targetDir 'Fish.exe'
 $inventoryName = '.fish-script-image'
 $scope = if ($AllUsers) { 'machine' } else { 'user' }
 
+if ($AllUsers) {
+    $existing = [IO.FileInfo]::new((Join-Path $targetDir $inventoryName))
+    if (!$existing.Exists -or (Read-ImageInventory $existing $targetDir).Scope -ne 'machine') {
+        throw 'New installs are for the current account only. -AllUsers can only service an existing all-users script installation.'
+    }
+    if (!$isAdmin -and $env:FISH_TEST_NO_ELEVATE -ne '1') {
+        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-AllUsers')
+        if ($Source) { $argList += @('-Source', ('"{0}"' -f ([IO.Path]::GetFullPath($Source)))) }
+        $argList += @('-Destination', ('"{0}"' -f $targetDir))
+        if ($DesktopShortcut) { $argList += '-DesktopShortcut' }
+        if ($NoStartMenuShortcut) { $argList += '-NoStartMenuShortcut' }
+        if ($NoRegistry) { $argList += '-NoRegistry' }
+        if ($Quiet) { $argList += '-Quiet' }
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList ($argList -join ' ') -Verb RunAs -PassThru
+        $proc.WaitForExit()
+        if ($proc.ExitCode -eq 0 -and $Launch) {
+            try { Start-Process -FilePath $targetExe -WorkingDirectory $targetDir }
+            catch { Write-Warning "Fish is installed. Open it from the Start menu. Windows could not open it automatically: $($_.Exception.Message)" }
+        }
+        exit $proc.ExitCode
+    }
+}
+
 $running = Get-Process -Name 'Fish' -ErrorAction SilentlyContinue | Where-Object {
     try { $_.MainModule.FileName -ieq $targetExe } catch { $false }
 }
@@ -146,6 +152,7 @@ if ([IO.Directory]::Exists($targetDir)) {
     }
 }
 
+if ($AllUsers -and !$oldFiles.Count) { throw 'The existing all-users script inventory is no longer available.' }
 $useRegistry = -not $NoRegistry -and $env:FISH_TEST_SKIP_REGISTRY -ne '1'
 $regPath = if ($AllUsers) { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fish' }
            else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fish' }
@@ -278,7 +285,7 @@ try {
     }
 
     $version = (Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion
-    if (-not $version) { $version = '0.10.8' }
+    if (-not $version) { $version = '0.10.9' }
     $uninstallScript = Join-Path $targetDir 'Uninstall-Fish.ps1'
     $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`""
     if ($AllUsers) { $uninstallCmd += ' -AllUsers' }

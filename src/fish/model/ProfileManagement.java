@@ -18,7 +18,7 @@ public final class ProfileManagement {
         if (state.profiles().stream().noneMatch(p -> p.id().equals(id)))
             throw new IllegalArgumentException("This profile is not saved.");
         if (state.profiles().size()==1)
-            throw new IllegalArgumentException("Keep at least one profile. Create a replacement first, or use Factory defaults to start over.");
+            throw new IllegalArgumentException("Keep at least one profile. Create a replacement first, or use Factory reset to start over.");
         List<String> layouts=state.savedLayouts().stream().filter(s -> s.window().lastProfile().equals(id)
                 || s.window().addProfile().equals(id) || s.window().layout().leaves().stream().anyMatch(p -> p.profile().equals(id)))
                 .map(SavedLayout::name).toList();
@@ -34,6 +34,6 @@ public final class ProfileManagement {
                 state.appearance(),state.tutorial(),state.connectOnStartup(),state.updates(),state.keyboardRecovery(),
                 state.windows().stream().map(w -> new StateStore.WindowState(w.layout().replaceProfile(id,replacement),w.width(),w.height(),
                         w.lastProfile().equals(id) ? replacement : w.lastProfile(),w.addProfile().equals(id) ? replacement : w.addProfile(),w.displays())).toList(),
-                state.addProfile().equals(id) ? replacement : state.addProfile(),state.savedLayouts(),state.selectedLayout(),state.displays(),state.skipQueueNotice(),state.autoResetTypingErrors(),state.startupLayout());
+                state.addProfile().equals(id) ? replacement : state.addProfile(),state.savedLayouts(),state.selectedLayout(),state.displays(),state.skipQueueNotice(),state.autoResetTypingErrors(),state.startupLayout(),state.clickableFunctionKeys(),state.acsStylePaste());
     }
 }

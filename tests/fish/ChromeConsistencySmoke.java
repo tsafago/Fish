@@ -189,11 +189,11 @@ public final class ChromeConsistencySmoke {
         themeCombo.setValue(AppTheme.Charcoal);
         check(!paletteCombo.isDisabled(),"Switching to a built-in theme immediately enables its dependent host-palette choice.");
         prefs.gradientCheck().fire();
-        check(w.appearanceSettings().flatThemes().contains(AppTheme.Charcoal),"Gradient choice applies to this theme.");
+        check(w.appearanceSettings().flatThemes().containsAll(List.of(AppTheme.values())),"Gradient choice applies across built-in themes.");
         fieldFaces(false);
         themeCombo.setValue(AppTheme.Paper);
-        check(prefs.gradientCheck().isSelected(),"Another theme still uses gradients.");
-        fieldFaces(true);
+        check(!prefs.gradientCheck().isSelected(),"Switching themes must not re-enable gradients.");
+        fieldFaces(false);
         themeCombo.setValue(AppTheme.Charcoal);
         check(!prefs.gradientCheck().isSelected(),"Switching back restores the flat preference.");
         prefs.gradientCheck().fire();
@@ -201,6 +201,7 @@ public final class ChromeConsistencySmoke {
         themeCombo.setValue(synthetic);
         check(paletteCombo.isDisabled(),"Switching to a custom theme immediately disables the superseded profile palette.");
         themeCombo.setValue(AppTheme.Charcoal);
+        check(prefs.gradientCheck().isSelected(),"Switching themes must not disable explicitly enabled gradients.");
         UsabilityIterationSmoke.settle(() -> !prefs.saving(),"Theme toggle autosave did not settle");
         prefs.forceDispose();
         w.appearanceSettings(saved);

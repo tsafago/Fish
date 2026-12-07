@@ -48,6 +48,7 @@ public final class Workspace {
     @FunctionalInterface public interface Maintenance { void run() throws java.io.IOException; }
 
     public static final class WorkspaceSplit extends Pane {
+        private final Workspace owner;
         private final boolean horizontal;
         private final boolean threeStrips;
         private double userRatio;
@@ -58,6 +59,7 @@ public final class Workspace {
         private boolean hovered,draggingDivider;
 
         WorkspaceSplit(Workspace owner,Layout.Split split,Node first,Node second) {
+            this.owner=owner;
             this.modelSplit=split;
             this.horizontal=split.horizontal();
             this.threeStrips=Layout.isThreeStrips(split);
@@ -68,21 +70,21 @@ public final class Workspace {
             divider.setPickOnBounds(true);
             divider.setSnapToPixel(false);
             divider.setStyle("-fx-background-color: transparent;");
-            divider.setCursor(KioskMode.isEnabled() ? Cursor.DEFAULT : (horizontal ? Cursor.H_RESIZE : Cursor.V_RESIZE));
+            divider.setCursor(owner.kioskActive() ? Cursor.DEFAULT : (horizontal ? Cursor.H_RESIZE : Cursor.V_RESIZE));
             seam.setManaged(false);
             seam.setMouseTransparent(true);
             seam.setSnapToPixel(false);
-            divider.setOnMouseEntered(e -> { hovered=!KioskMode.isEnabled(); styleDivider(); });
+            divider.setOnMouseEntered(e -> { hovered=!owner.kioskActive(); styleDivider(); });
             divider.setOnMouseExited(e -> { hovered=false; styleDivider(); });
             int[] startLoc={0};
             divider.setOnMousePressed(e -> {
-                if (KioskMode.isEnabled()) return;
+                if (owner.kioskActive()) return;
                 startLoc[0]=getDividerLocation();
                 draggingDivider=true;
                 styleDivider();
             });
             divider.setOnMouseDragged(e -> {
-                if (KioskMode.isEnabled() || !draggingDivider) return;
+                if (owner.kioskActive() || !draggingDivider) return;
                 Point2D local=sceneToLocal(e.getSceneX(),e.getSceneY());
                 if (local!=null) {
                     int target=(int)Math.round(horizontal ? local.getX() : local.getY());
@@ -94,7 +96,7 @@ public final class Workspace {
                 if (!draggingDivider) return;
                 draggingDivider=false;
                 styleDivider();
-                if (!KioskMode.isEnabled() && startLoc[0]!=getDividerLocation()) {
+                if (!owner.kioskActive() && startLoc[0]!=getDividerLocation()) {
                     owner.changed();
                     owner.tutorialAction(horizontal ? "divider-horizontal" : "divider-vertical");
                 }
@@ -118,7 +120,7 @@ public final class Workspace {
         }
 
         void styleDivider() {
-            boolean kiosk=KioskMode.isEnabled();
+            boolean kiosk=owner.kioskActive();
             divider.setCursor(kiosk ? Cursor.DEFAULT : (horizontal ? Cursor.H_RESIZE : Cursor.V_RESIZE));
             String line=Ui.hex(!kiosk && (hovered || draggingDivider) ? ColorRole.FOCUS : ColorRole.DIVIDER);
             Ui.setStyleIfChanged(seam,"-fx-background-color: "+line+";");
@@ -217,6 +219,7 @@ public final class Workspace {
     private boolean draggingPane;
     private Workspace dragTarget;
     private long paneWindowHandle;
+    private WindowPlacement beforeFullscreen;
     private final boolean demonstration;
     private boolean closing;
     private boolean highlightActive;
@@ -244,9 +247,12 @@ public final class Workspace {
     private final HBox toolsBox;
     private Menu sessionMenu,editMenu,insertsMenu,panesMenu,viewMenu,hostMenu,helpMenu;
     private List<MenuItem> normalEditItems=List.of(),kioskEditItems=List.of();
+    private MenuItem exitKioskItem;
+    private boolean personalKiosk;
     private StateStore.Tutorial tutorialStatus;
     private TutorialDialog tutorial;
-    private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors;
+    private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste;
+    private boolean menuDismissalPress,popupAutoHiding;
     private UUID startupLayout;
     private UpdateSettings updateSettings;
     private Map<String,String> keyboardRecovery;
@@ -283,6 +289,8 @@ public final class Workspace {
         connectOnStartup=state.connectOnStartup();
         skipQueueNotice=state.skipQueueNotice();
         autoResetTypingErrors=state.autoResetTypingErrors();
+        clickableFunctionKeys=state.clickableFunctionKeys();
+        acsStylePaste=state.acsStylePaste();
         updateSettings=state.updates();
         keyboardRecovery=state.keyboardRecovery();
         addProfile=state.addProfile();
@@ -319,6 +327,9 @@ public final class Workspace {
         updateWindowOutline();
 
         menuBar=buildMenus();
+        menuBar.getMenus().forEach(menu -> menu.showingProperty().addListener((o,old,showing) -> {
+            if (active!=null) active.view().functionKeyAvailabilityChanged();
+        }));
 
         addProfileSelector.getStyleClass().addAll("fish-chrome-combo","fish-chrome-pill-combo");
         addProfileSelector.setMinSize(72,24);
@@ -414,7 +425,11 @@ public final class Workspace {
         scene=new Scene(shell,logicalWidth,logicalHeight);
         Ui.styleScene(scene);
         // JavaFX auto-hide exempts presses on the anchor (which can be an entire terminal).
-        scene.addEventFilter(MouseEvent.MOUSE_PRESSED,e -> { cancelPaneDrag(); hidePopup(); });
+        scene.addEventFilter(MouseEvent.MOUSE_PRESSED,e -> {
+            menuDismissalPress=popupAutoHiding || menuShowing();
+            cancelPaneDrag();
+            hidePopup();
+        });
         // Intercept before the scene's host-key filter: Escape normally sends ATTN.
         stage.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED,e -> {
             if (dragPane!=null && e.getCode()==javafx.scene.input.KeyCode.ESCAPE) {
@@ -469,15 +484,18 @@ public final class Workspace {
             }
         });
         stage.maximizedProperty().addListener((o,a,max) -> updateWindowOutline());
+        stage.fullScreenProperty().addListener((o,a,full) -> {
+            if (full) beforeFullscreen=ShortcutPlacement.capture(stage,null);
+        });
         stage.widthProperty().addListener((o,a,w) -> {
             if (w.doubleValue()>0) {
-                if (!stage.isMaximized() && !stage.isIconified()) logicalWidth=w.doubleValue();
+                if (!stage.isMaximized() && !stage.isFullScreen() && !stage.isIconified()) logicalWidth=w.doubleValue();
                 windowGeometryChanged();
             }
         });
         stage.heightProperty().addListener((o,a,h) -> {
             if (h.doubleValue()>0) {
-                if (!stage.isMaximized() && !stage.isIconified()) logicalHeight=h.doubleValue();
+                if (!stage.isMaximized() && !stage.isFullScreen() && !stage.isIconified()) logicalHeight=h.doubleValue();
                 windowGeometryChanged();
             }
         });
@@ -554,10 +572,25 @@ public final class Workspace {
         if (visible) { stage.show(); layoutNow(); }
         else stage.hide();
     }
+    void showShortcut(WindowPlacement placement) {
+        stage.setOpacity(0);
+        try {
+            stage.show();
+            ShortcutPlacement.restore(stage,placement);
+            switch (placement.mode()) {
+                case MAXIMIZED, FULLSCREEN_MAXIMIZED -> chrome.maximizeShortcut();
+                default -> {}
+            }
+            if (placement.mode()==WindowPlacement.Mode.FULLSCREEN || placement.mode()==WindowPlacement.Mode.FULLSCREEN_MAXIMIZED)
+                stage.setFullScreen(true);
+            layoutNow();
+        } finally { stage.setOpacity(1); }
+    }
     public void toFront() { stage.toFront(); }
     public String getTitle() { return stage.getTitle(); }
     public void setTitle(String t) { stage.setTitle(t); }
     public boolean isEnabled() { return !shell.isDisabled(); }
+    boolean kioskActive() { return personalKiosk || KioskMode.isEnabled(); }
     public void setEnabled(boolean enabled) { shell.setDisable(!enabled); }
 
     public int getWidth() {
@@ -607,7 +640,7 @@ public final class Workspace {
         double minH=Math.max(260,paneMinH+WindowChrome.HEIGHT+border);
         stage.setMinWidth(minW);
         stage.setMinHeight(minH);
-        if (!stage.isMaximized() && (logicalWidth<minW || logicalHeight<minH)) {
+        if (!stage.isMaximized() && !stage.isFullScreen() && (logicalWidth<minW || logicalHeight<minH)) {
             logicalWidth=Math.max(logicalWidth,minW);
             logicalHeight=Math.max(logicalHeight,minH);
             stage.setWidth(logicalWidth);
@@ -755,7 +788,7 @@ public final class Workspace {
 
     public void showShortcuts() { preferences("Keyboard Shortcuts"); }
     public void preferences(String category) {
-        if (KioskMode.isEnabled()) return;
+        if (kioskActive()) return;
         if (application!=null) {
             Workspace owner=application.settingsOwner(this);
             if (owner!=this) { owner.preferences(category); owner.preferences.shortcutWindow(this); return; }
@@ -789,6 +822,22 @@ public final class Workspace {
     public boolean connectOnStartup() { return connectOnStartup; }
     public boolean skipQueueNotice() { return skipQueueNotice; }
     boolean autoResetTypingErrors() { return autoResetTypingErrors; }
+    boolean clickableFunctionKeys() { return clickableFunctionKeys; }
+    boolean acsStylePaste() { return acsStylePaste; }
+    void acsStylePaste(boolean value) {
+        if (acsStylePaste==value) return;
+        acsStylePaste=value;
+        changed();
+    }
+    void clickableFunctionKeys(boolean value) {
+        if (applyClickableFunctionKeys(value)) changed();
+    }
+    private boolean applyClickableFunctionKeys(boolean value) {
+        if (clickableFunctionKeys==value) return false;
+        clickableFunctionKeys=value;
+        panes.values().forEach(p -> p.view().functionKeysSettingChanged());
+        return true;
+    }
     void autoResetTypingErrors(boolean value) {
         if (autoResetTypingErrors==value) return;
         autoResetTypingErrors=value;
@@ -1050,7 +1099,10 @@ public final class Workspace {
         if (pane.workspace()!=this || closing) return;
         pane.view().restartCursor();
         if (active==pane) { refreshCommands(); return; }
+        SessionPane previous=active;
         active=pane;
+        if (previous!=null) previous.view().functionKeyAvailabilityChanged();
+        pane.view().functionKeyAvailabilityChanged();
         tutorialChanged();
         refreshShortcutLabels();
         panes.values().forEach(SessionPane::updateHeader);
@@ -1128,7 +1180,7 @@ public final class Workspace {
     }
 
     private boolean applyDividerLocation(WorkspaceSplit split,int targetLocation) {
-        if (KioskMode.isEnabled() || adjustingDividers || rebuildingLayout || tree==null) return false;
+        if (kioskActive() || adjustingDividers || rebuildingLayout || tree==null) return false;
         adjustingDividers=true;
         double previousRatio=split.userRatio();
         try {
@@ -1165,7 +1217,7 @@ public final class Workspace {
         stateBuildCount++;
         return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
-                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout);
+                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
     }
 
     private Map<UUID,SavedLayout.Display> displayState() {
@@ -1208,7 +1260,7 @@ public final class Workspace {
     }
 
     public void split(boolean horizontal) {
-        if (KioskMode.isEnabled() || closing() || settingsSaving() || panes.size()>=Layout.MAX_PANES) return;
+        if (kioskActive() || closing() || settingsSaving() || panes.size()>=Layout.MAX_PANES) return;
         Profile selected=profiles.get(addProfile);
         if (selected==null) { if (active!=null) active.problem("Select a saved profile before adding."); return; }
         SessionPane next;
@@ -1282,7 +1334,7 @@ public final class Workspace {
     }
 
     public DropPlan planDock(UUID source,UUID target,Layout.Dock dock,Layout.Scope scope) {
-        if (KioskMode.isEnabled() || closing() || settingsSaving() || scope==Layout.Scope.PANE && source.equals(target) || !hasPane(source) || !hasPane(target)) return null;
+        if (kioskActive() || closing() || settingsSaving() || scope==Layout.Scope.PANE && source.equals(target) || !hasPane(source) || !hasPane(target)) return null;
         try {
             Layout current=currentLayout(),next=current.move(source,target,dock,scope);
             if (next.equals(current)) return null;
@@ -1417,7 +1469,7 @@ public final class Workspace {
     }
 
     public void undoArrangement() {
-        if (KioskMode.isEnabled() || arrangementHistory.isEmpty()) return;
+        if (kioskActive() || arrangementHistory.isEmpty()) return;
         Layout previous=arrangementHistory.pop();
         Map<UUID,UUID> currentProfiles=new HashMap<>();
         currentLayout().leaves().forEach(leaf -> currentProfiles.put(leaf.pane(),leaf.profile()));
@@ -1435,7 +1487,7 @@ public final class Workspace {
 
     void beginPaneDrag(SessionPane pane,MouseEvent e) {
         cancelPaneDrag();
-        if (!canDragPane() || KioskMode.isEnabled() || closing() || settingsSaving()) return;
+        if (!canDragPane() || kioskActive() || closing() || settingsSaving()) return;
         dragPane=pane; pressX=e.getSceneX(); pressY=e.getSceneY();
     }
 
@@ -1448,7 +1500,7 @@ public final class Workspace {
     boolean dragPane(SessionPane pane,MouseEvent e,boolean release) {
         if (dragPane!=pane) return false;
         try {
-            if (KioskMode.isEnabled() || closing() || settingsSaving()) { cancelPaneDrag(); return false; }
+            if (kioskActive() || closing() || settingsSaving()) { cancelPaneDrag(); return false; }
             if (!draggingPane) {
                 if (release || Math.hypot(e.getSceneX()-pressX,e.getSceneY()-pressY)<4) return false;
                 draggingPane=true;
@@ -1531,7 +1583,7 @@ public final class Workspace {
     }
 
     public void closePane(SessionPane pane) {
-        if (KioskMode.isEnabled()) return;
+        if (kioskActive()) return;
         if (panes.size()==1) {
             pane.disconnect();
             activate(pane);
@@ -1540,7 +1592,11 @@ public final class Workspace {
             int index=ordered.indexOf(pane);
             ordered.remove(pane);
             if (active==pane) active=ordered.get(Math.min(Math.max(0,index),ordered.size()-1));
-            layout=Objects.requireNonNull(currentLayout().remove(pane.id()));
+            Layout before=currentLayout();
+            Layout after=Objects.requireNonNull(before.remove(pane.id()));
+            if (before.leaves().size()==3 && after instanceof Layout.Split split && !split.horizontal())
+                after=new Layout.Split(true,.5,split.first(),split.second());
+            layout=after;
             arrangementHistory.clear(); clearPreviews();
             buildTree();
         }
@@ -1601,7 +1657,7 @@ public final class Workspace {
     }
 
     public void profiles() {
-        if (KioskMode.isEnabled()) return;
+        if (kioskActive()) return;
         new ProfilesDialog(this,active==null ? profileList().getFirst() : active.profile()).setVisible(true);
     }
 
@@ -1713,7 +1769,7 @@ public final class Workspace {
     }
 
     public void zoom(SessionPane target,double delta) {
-        if (KioskMode.isEnabled() || target==null) return;
+        if (kioskActive() || target==null) return;
         target.zoomBy(delta,true);
         changed();
     }
@@ -1723,13 +1779,13 @@ public final class Workspace {
     }
 
     public void fit(SessionPane target) {
-        if (KioskMode.isEnabled() || target==null) return;
+        if (kioskActive() || target==null) return;
         target.zoomReset(true);
         changed();
     }
 
     public void toggleFlux() {
-        if (KioskMode.isEnabled() || closing || settingsSaving() || active==null) return;
+        if (kioskActive() || closing || settingsSaving() || active==null) return;
         Profile profile=active.profile();
         putProfile(profile.withDisplay(profile.theme(),profile.effect().equals(Profile.FLUX) ? "None" : Profile.FLUX));
     }
@@ -1755,7 +1811,13 @@ public final class Workspace {
     }
 
     public void disableKioskModePrompt() {
-        if (!KioskMode.isEnabled()) return;
+        if (!KioskMode.isEnabled()) {
+            if (personalKiosk) {
+                personalKiosk=false;
+                syncKioskMode();
+            }
+            return;
+        }
         if (Boolean.getBoolean("fish.testMode")) {
             try {
                 KioskMode.setEnabledWithAdmin(false);
@@ -1776,11 +1838,22 @@ public final class Workspace {
         }));
     }
 
+    boolean enterPersonalKiosk() {
+        if (kioskActive() || closing || settingsSaving()) return false;
+        if (!closeSettings() || KioskMode.isEnabled()) return false;
+        personalKiosk=true;
+        syncKioskMode();
+        return true;
+    }
+
     private void syncKioskMode() {
         if (closing) return;
-        boolean kiosk=KioskMode.isEnabled();
+        boolean managed=KioskMode.isEnabled();
+        if (managed) personalKiosk=false;
+        boolean kiosk=managed || personalKiosk;
         if (kiosk) {
             cancelPaneDrag();
+            hidePopup();
             clearPreviews();
             saveTimer.stop();
             if (tutorial!=null) tutorial.dispose();
@@ -1788,6 +1861,7 @@ public final class Workspace {
             if (profileEditor!=null && profileEditor.getScene()!=null
                     && profileEditor.getScene().getWindow() instanceof Stage editorStage) editorStage.close();
             editMenu.getItems().setAll(kioskEditItems);
+            exitKioskItem.setText(managed ? "Disable Kiosk Mode..." : "Exit Personal Kiosk Mode");
             menuBar.getMenus().setAll(editMenu,insertsMenu);
             if (toolsBox!=null) {
                 toolsBox.setVisible(false);
@@ -1804,6 +1878,7 @@ public final class Workspace {
         if (chrome!=null) chrome.syncKioskState();
         refreshSplitStyles(tree);
         panes.values().forEach(SessionPane::updateHeader);
+        if (clickableFunctionKeys) panes.values().forEach(p -> p.view().functionKeysSettingChanged());
         refreshCommands();
         constrainWindow();
         shell.requestLayout();
@@ -1852,13 +1927,14 @@ public final class Workspace {
         action(edit,Shortcuts.SETTINGS,() -> preferences("Appearance"));
         normalEditItems=List.copyOf(edit.getItems());
         AppCommand disableKiosk=new AppCommand("Disable Kiosk Mode...","Edit / Disable Kiosk Mode... (requires Administrator)",null,
-                this::disableKioskModePrompt,() -> !closing && KioskMode.isEnabled(),"kiosk unlock supervisor administrator");
+                this::disableKioskModePrompt,() -> !closing && kioskActive(),"kiosk unlock supervisor administrator");
         commands.add(disableKiosk);
+        exitKioskItem=disableKiosk.createMenuItem("Disable Kiosk Mode...");
         kioskEditItems=List.of(
                 copyCmd.createMenuItem("Copy"),
                 pasteCmd.createMenuItem("Paste"),
                 new SeparatorMenuItem(),
-                disableKiosk.createMenuItem("Disable Kiosk Mode..."));
+                exitKioskItem);
         for (String alias:Shortcuts.SETTINGS_ALIASES.stream().sorted().toList()) {
             Runnable handler=switch (alias) {
                 case "Check for updates..." -> () -> updates.manual();
@@ -1869,7 +1945,7 @@ public final class Workspace {
 
         Menu inserts=menu(bar,"Inserts");
         this.insertsMenu=inserts;
-        action(inserts,"Insert profile username",() -> active.paste(connectionProfile(active.profile()).username()));
+        action(inserts,"Insert profile username",() -> active.pasteSequentially(connectionProfile(active.profile()).username()));
         action(inserts,"Insert remembered password",() -> active.sendPassword());
         inserts.getItems().add(new SeparatorMenuItem());
         for (KeyMnemonic key:List.of(KeyMnemonic.ENTER,KeyMnemonic.FIELD_EXIT,KeyMnemonic.FIELD_PLUS,KeyMnemonic.FIELD_MINUS,
@@ -1985,7 +2061,7 @@ public final class Workspace {
         };
         AppCommand action=new AppCommand(text,(menu==null ? "Fish" : menu.getText())+" / "+text,Shortcuts.defaultStroke(text),command,() -> {
             if (closing || settingsSaving()) return false;
-            if (KioskMode.isEnabled() && !isAllowedInKiosk(text,null)
+            if (kioskActive() && !isAllowedInKiosk(text,null)
                     && !(menu!=null && (menu.getText().equals("Host") || menu.getText().equals("Inserts")) && !text.equals("Last pane notice...")))
                 return false;
             if (text.equals("Add pane")) return panes.size()<Layout.MAX_PANES;
@@ -2044,14 +2120,28 @@ public final class Workspace {
         return openPopup!=null && openPopup.isShowing() && openPopup.getOwnerNode()==owner;
     }
 
+    boolean menuShowing() {
+        return openPopup!=null && openPopup.isShowing() || menuBar.getMenus().stream().anyMatch(Menu::isShowing);
+    }
+
+    boolean dismissedMenuOnPress() { return menuDismissalPress; }
+
     void showPopup(ContextMenu popup,Node owner,double screenX,double screenY) {
         hidePopup();
         menuBar.getMenus().forEach(Menu::hide);
         // Dismiss AND deliver the original click to the next pane/control.
         popup.setConsumeAutoHidingEvents(false);
-        popup.setOnHidden(e -> { if (openPopup==popup) openPopup=null; });
+        popup.setOnAutoHide(e -> {
+            popupAutoHiding=true;
+            javafx.application.Platform.runLater(() -> popupAutoHiding=false);
+        });
+        popup.setOnHidden(e -> {
+            if (openPopup==popup) openPopup=null;
+            if (active!=null) active.view().functionKeyAvailabilityChanged();
+        });
         openPopup=popup;
         popup.show(owner,screenX,screenY);
+        if (active!=null) active.view().functionKeyAvailabilityChanged();
     }
 
     public ContextMenu paneMenu(SessionPane pane) {
@@ -2072,7 +2162,7 @@ public final class Workspace {
                 command("Paste into fields").createMenuItem("Paste"),
                 new SeparatorMenuItem(),
                 command("RESET").createMenuItem("Reset"));
-        if (!KioskMode.isEnabled()) {
+        if (!kioskActive()) {
             for (String act:List.of("Connect / disconnect","Add pane","Close pane"))
                 menu.getItems().add(command(act).createMenuItem(act));
         }
@@ -2147,6 +2237,8 @@ public final class Workspace {
         connectOnStartup=value.connectOnStartup(); applyUpdateSettings(value.updates()); tutorialStatus=value.tutorial(); keyboardRecovery=value.keyboardRecovery();
         applyQueueNoticeSetting(value.skipQueueNotice());
         autoResetTypingErrors=value.autoResetTypingErrors();
+        applyClickableFunctionKeys(value.clickableFunctionKeys());
+        acsStylePaste=value.acsStylePaste();
         shortcuts.apply(value.shortcuts(),profileList());
         if (!previous.font().equals(appearance.font())) resolveFont();
         for (SessionPane pane:panes.values()) {
@@ -2171,7 +2263,7 @@ public final class Workspace {
         StateStore.State current=state();
         return new SavedLayout(id,name,
                 new StateStore.WindowState(current.layout(),current.width(),current.height(),current.lastProfile(),current.addProfile()),
-                current.displays(),autostart);
+                current.displays(),autostart,ShortcutPlacement.capture(stage,beforeFullscreen));
     }
 
     boolean exportingShortcut() { return shortcutWrite!=null; }
@@ -2230,11 +2322,11 @@ public final class Workspace {
     }
 
     public void factoryDefaults() {
-        if (!Ui.confirm(stage,"Close all sessions and erase this workspace's profiles, shortcuts and settings? This can't be undone. Saved Windows passwords are kept.","Factory defaults")) return;
+        if (!Ui.confirm(stage,"Close all sessions and erase this workspace's profiles, shortcuts and settings? This can't be undone. Saved Windows passwords are kept.","Factory reset")) return;
         if (application!=null) {
-            if (!application.maintenance(this,() -> {},true,message -> Ui.error(stage,"Factory defaults could not be saved: "+message)))
+            if (!application.maintenance(this,() -> {},true,message -> Ui.error(stage,"Factory reset failed: "+message)))
                 Ui.error(stage,"Finish pending profile saves/login operations in all Fish windows before resetting.");
-        } else maintenance(store::factoryReset,message -> Ui.error(stage,"Factory defaults could not be saved: "+message));
+        } else maintenance(store::factoryReset,message -> Ui.error(stage,"Factory reset failed: "+message));
     }
 
     public boolean maintenance(Maintenance action,java.util.function.Consumer<String> failed) {

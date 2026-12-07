@@ -191,7 +191,11 @@ static void compose_shore(double fill,double phase) {
     GdiFlush();
     for (int j=0;j<art_h;j++) {
         double y=(j+.5)/ds,base=waterline(y,tide,drift+3*sin(y*.048-phase));
+#ifdef COAST_FIXED_FRONT
+        double crest=WIDTH*.5+(base-coast_line(.5))*.62;
+#else
         double crest=base+(WIDTH+28-base)*fill;
+#endif
         shore_edges[j]=crest;
         double scallop=3.6+1.8*cos((y+tide)*.36)+1.4*cos((y+tide)*.73);
         double back=14+3.4*sin((y+tide*.7)/9),wet=-5.5-2.6*cos((y+tide)/16);

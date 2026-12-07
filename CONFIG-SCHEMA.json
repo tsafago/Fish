@@ -838,6 +838,11 @@
   },
   "profilePrefix": "profile.{uuid}.",
   "properties": {
+    "acsStylePaste": {
+      "constraints": "Overlay clipboard text onto visible input fields within each source row instead of typing it sequentially.",
+      "default": false,
+      "type": "boolean"
+    },
     "addProfile": {
       "constraints": "This window's titlebar profile selection; must be a listed ID. Old formats initialize it from lastProfile. Selecting alone does not connect.",
       "default": null,
@@ -921,6 +926,11 @@
     },
     "autoResetTypingErrors": {
       "constraints": "Recover from local 5250 operator errors without submitting or retrying the rejected input. A paste stops at the first rejection. Host errors are not reset.",
+      "default": false,
+      "type": "boolean"
+    },
+    "clickableFunctionKeys": {
+      "constraints": "Show experimental mouse targets on standalone F1-F24 labels in visible, protected host text.",
       "default": false,
       "type": "boolean"
     },
@@ -1136,6 +1146,11 @@
       "constraints": "1..80 printable characters; unique ignoring case. Rename retains UUID/shortcuts.",
       "default": null,
       "type": "text"
+    },
+    "placement": {
+      "constraints": "Optional native monitor, DPI, window mode and physical pixel rectangles captured by Fish. Missing placement keeps legacy window sizing.",
+      "default": null,
+      "type": "windows-placement"
     },
     "version": {
       "constraints": "Exact case-sensitive value.",

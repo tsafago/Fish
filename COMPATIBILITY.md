@@ -713,6 +713,11 @@ Upstream warnings/unsupported diagnostics surface as connection failures.
 This preserves synchronization but is intentionally stricter than ACS for some
 valid host variations. It is a compatibility limitation, not completed tolerance.
 
+The optional clickable function-key labels use protected display text, not enhanced
+GUI commands. A standard 5250 input reply carries the cursor address, but the
+display does not identify which ordinary rows the host program treats as
+cursor-plus-Enter actions. Fish does not infer clickable rows or send Enter for them.
+
 Host STRPCCMD and browser/external-program execution are disabled. A host cannot
 use this client to launch local commands. Password data may exist in the JVM,
 helper process and host screen memory; no secure-memory-erasure guarantee is made.

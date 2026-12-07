@@ -216,6 +216,111 @@ JNIEXPORT jlong JNICALL Java_fish_ui_PaneWindowHit_handle0(JNIEnv *env,jclass ty
     return GetWindowThreadProcessId((HWND)(intptr_t)id,NULL)==GetCurrentThreadId() ? id : 0;
 }
 
+static void write_rect(jint *target,RECT rect) {
+    target[0]=rect.left; target[1]=rect.top; target[2]=rect.right; target[3]=rect.bottom;
+}
+static RECT read_rect(const jint *source) { return (RECT){source[0],source[1],source[2],source[3]}; }
+
+JNIEXPORT jstring JNICALL Java_fish_ui_ShortcutPlacement_capture0(JNIEnv *env,jclass type,jlong handle,jintArray coordinates) {
+    (void)type;
+    HWND hwnd=(HWND)(intptr_t)handle;
+    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) return NULL;
+    WINDOWPLACEMENT placement={.length=sizeof(placement)};
+    MONITORINFOEXW monitor={.cbSize=sizeof(monitor)};
+    if (!GetWindowPlacement(hwnd,&placement) ||
+            !GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),(MONITORINFO *)&monitor)) return NULL;
+    BOOL minimized=IsIconic(hwnd);
+    RECT frame={0},outer,normal=placement.rcNormalPosition;
+    // WINDOWPLACEMENT is in workspace coordinates; GetWindowRect and DWM are in screen coordinates.
+    OffsetRect(&normal,monitor.rcWork.left-monitor.rcMonitor.left,monitor.rcWork.top-monitor.rcMonitor.top);
+    if (minimized) outer=normal;
+    else if (!GetWindowRect(hwnd,&outer)) return NULL;
+    BOOL frame_valid=!minimized && SUCCEEDED(DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame)))
+            && !IsRectEmpty(&frame);
+    BOOL maximized=IsZoomed(hwnd) || (minimized && (placement.flags&WPF_RESTORETOMAXIMIZED));
+    jint result[19]={(jint)GetDpiForWindow(hwnd),maximized};
+    write_rect(result+2,monitor.rcWork);
+    write_rect(result+6,frame);
+    write_rect(result+10,outer);
+    write_rect(result+14,normal);
+    result[18]=frame_valid;
+    (*env)->SetIntArrayRegion(env,coordinates,0,ARRAYSIZE(result),result);
+    return (*env)->NewString(env,(const jchar *)monitor.szDevice,(jsize)wcslen(monitor.szDevice));
+}
+
+typedef struct { const WCHAR *name; HMONITOR display; MONITORINFOEXW info; } placement_monitor;
+static BOOL CALLBACK find_placement_monitor(HMONITOR display,HDC dc,LPRECT bounds,LPARAM data) {
+    (void)dc; (void)bounds;
+    placement_monitor *match=(placement_monitor *)data;
+    MONITORINFOEXW info={.cbSize=sizeof(info)};
+    if (!GetMonitorInfoW(display,(MONITORINFO *)&info) || _wcsicmp(info.szDevice,match->name)) return TRUE;
+    match->display=display;
+    match->info=info;
+    return FALSE;
+}
+
+static RECT fit_placement(RECT saved,RECT previous,RECT work,UINT dpi,UINT old_dpi) {
+    LONG ww=work.right-work.left,wh=work.bottom-work.top;
+    LONG w=min(ww,max(1,MulDiv(saved.right-saved.left,dpi,old_dpi)));
+    LONG h=min(wh,max(1,MulDiv(saved.bottom-saved.top,dpi,old_dpi)));
+    LONG x=work.left+MulDiv(saved.left-previous.left,ww,previous.right-previous.left);
+    LONG y=work.top+MulDiv(saved.top-previous.top,wh,previous.bottom-previous.top);
+    x=max(work.left,min(x,work.right-w));
+    y=max(work.top,min(y,work.bottom-h));
+    return (RECT){x,y,x+w,y+h};
+}
+
+static BOOL move_placement(HWND hwnd,RECT bounds) {
+    RECT now;
+    if (GetWindowRect(hwnd,&now) && EqualRect(&bounds,&now)) return TRUE;
+    return SetWindowPos(hwnd,NULL,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+            SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER);
+}
+
+JNIEXPORT jboolean JNICALL Java_fish_ui_ShortcutPlacement_restore0(JNIEnv *env,jclass type,jlong handle,jstring device,jint dpi,jintArray coordinates) {
+    (void)type;
+    HWND hwnd=(HWND)(intptr_t)handle;
+    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) return JNI_FALSE;
+    WCHAR name[CCHDEVICENAME]={0};
+    (*env)->GetStringRegion(env,device,0,(*env)->GetStringLength(env,device),(jchar *)name);
+    placement_monitor match={.name=name,.info={.cbSize=sizeof(match.info)}};
+    EnumDisplayMonitors(NULL,NULL,find_placement_monitor,(LPARAM)&match);
+    BOOL monitor_found=match.display!=NULL;
+    if (!monitor_found) {
+        match.display=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
+        if (!GetMonitorInfoW(match.display,(MONITORINFO *)&match.info)) return JNI_FALSE;
+    }
+    jint saved[13];
+    (*env)->GetIntArrayRegion(env,coordinates,0,ARRAYSIZE(saved),saved);
+    RECT previous=read_rect(saved),outer=read_rect(saved+4),wanted=read_rect(saved+8);
+    RECT work=match.info.rcWork;
+    if (MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)!=match.display &&
+            !move_placement(hwnd,fit_placement(outer,previous,work,dpi,dpi))) return JNI_FALSE;
+    UINT target_dpi=GetDpiForWindow(hwnd);
+    RECT overlap,display=match.info.rcMonitor;
+    BOOL exact=monitor_found && (UINT)dpi==target_dpi && EqualRect(&previous,&work)
+            && IntersectRect(&overlap,&outer,&display);
+    if (!exact) outer=fit_placement(outer,previous,work,target_dpi ? target_dpi : (UINT)dpi,dpi);
+    else if (saved[12]) {
+        // Read the new window's frame insets before moving it: DWM can lag behind SetWindowPos.
+        RECT frame,bounds;
+        if (SUCCEEDED(DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame)))
+                && !IsRectEmpty(&frame) && GetWindowRect(hwnd,&bounds)) {
+            LONG left=frame.left-bounds.left,top=frame.top-bounds.top;
+            LONG right=bounds.right-frame.right,bottom=bounds.bottom-frame.bottom;
+            int padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,target_dpi)+2;
+            int max_x=GetSystemMetricsForDpi(SM_CXSIZEFRAME,target_dpi)+padding;
+            int max_y=GetSystemMetricsForDpi(SM_CYSIZEFRAME,target_dpi)+padding;
+            if (left>=0 && right>=0 && top>=0 && bottom>=0 &&
+                    left<=max_x && right<=max_x && top<=max_y && bottom<=max_y &&
+                    abs(wanted.left-outer.left)<=max_x && abs(outer.right-wanted.right)<=max_x &&
+                    abs(wanted.top-outer.top)<=max_y && abs(outer.bottom-wanted.bottom)<=max_y)
+                outer=(RECT){wanted.left-left,wanted.top-top,wanted.right+right,wanted.bottom+bottom};
+        }
+    }
+    return move_placement(hwnd,outer) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jlong JNICALL Java_fish_ui_PaneWindowHit_at0(JNIEnv *env,jclass type,jlong source,jintArray point) {
     (void)type;
     HWND from=(HWND)(intptr_t)source;

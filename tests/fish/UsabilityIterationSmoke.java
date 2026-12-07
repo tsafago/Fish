@@ -179,10 +179,10 @@ public final class UsabilityIterationSmoke {
         Files.writeString(f.store.file(),"\n",StandardOpenOption.APPEND);
         edt(() -> { ((CheckBox)field(p,"checkUpdates")).fire(); return null; });
         await(() -> !p.saving() && ((Label)field(p,"error")).getText().startsWith("Not saved:"),"Failed persistence must stay visible with recovery");
-        check(Files.size(f.store.file())==disk.length+1 && edt(() -> button(p.dialog(),"Retry save").isVisible()),"Autosave never overwrites external state or loses retry");
+        check(Files.size(f.store.file())==disk.length+1 && edt(() -> p.retryButton().isVisible()),"Autosave never overwrites external state or loses retry");
         edt(() -> { p.select("General"); layout(p.dialog()); snapshot(p.dialog(),"settings-save-failure"); return null; });
         Files.write(f.store.file(),disk);
-        edt(() -> { button(p.dialog(),"Retry save").fire(); return null; });
+        edt(() -> { p.retryButton().fire(); return null; });
         await(() -> !p.saving() && ((Label)field(p,"error")).getText().equals("Saved"),"Retry did not persist retained valid settings");
         edt(() -> { p.select("Profiles"); ((TextField)field(p.profiles,"name")).setText("Renamed synthetic"); return null; });
         await(() -> !p.profiles.saving() && w.profileList().getFirst().name().equals("Renamed synthetic"),"Existing safe profile edits do not autosave");
@@ -193,7 +193,7 @@ public final class UsabilityIterationSmoke {
         await(() -> !p.profiles.saving() && p.profiles.failedSave(),"Failed profile persistence must remain retryable without credential work");
         check(Files.size(f.store.file())==profileDisk.length+1,"Profile autosave respects external-write protection");
         Files.write(f.store.file(),profileDisk);
-        edt(() -> { ((Button)field(p.profiles,"save")).fire(); return null; });
+        edt(() -> { p.profiles.retryButton().fire(); return null; });
         await(() -> !p.profiles.saving() && !p.profiles.failedSave(),"Profile retry did not persist retained state");
         check(f.store.load().profiles().getFirst().name().equals("Retained after failed profile save"),"Disk-only Retry saves the already applied profile without repeating password operations");
         edt(() -> { p.profiles.deviceField().setText("not a device"); return null; });

@@ -12,7 +12,6 @@ import javafx.scene.layout.*;
 import javafx.stage.*;
 import fish.model.ColorRole;
 import fish.model.Profile;
-import fish.security.KioskMode;
 
 /** Native JavaFX 25 StageStyle.EXTENDED + HeaderBar unified window chrome. */
 @SuppressWarnings({"deprecation", "removal"})
@@ -34,6 +33,7 @@ public final class WindowChrome extends HeaderBar {
     private Boolean compact;
     private double cachedMenusWidth=-1;
     private Rectangle2D normalBounds;
+    private boolean nativeShortcutMaximized;
     private Rectangle2D keyboardStart;
     private Node keyboardFocus;
     private boolean keyboardSizing;
@@ -98,6 +98,7 @@ public final class WindowChrome extends HeaderBar {
         setTrailing(controls);
 
         stage.maximizedProperty().addListener((obs,was,max) -> {
+            if (!max) nativeShortcutMaximized=false;
             String label=max ? "Restore window" : "Maximize window";
             maximizeBtn.setAccessibleText(label);
             Ui.setTooltipText(maximizeBtn,maximizeTooltip,label);
@@ -354,8 +355,9 @@ public final class WindowChrome extends HeaderBar {
 
     public void toggleMaximize() {
         if (stage.isMaximized()) {
+            boolean useNativeRestore=nativeShortcutMaximized;
             stage.setMaximized(false);
-            if (normalBounds!=null) {
+            if (!useNativeRestore && normalBounds!=null) {
                 stage.setX(normalBounds.getMinX());
                 stage.setY(normalBounds.getMinY());
                 stage.setWidth(normalBounds.getWidth());
@@ -367,8 +369,13 @@ public final class WindowChrome extends HeaderBar {
         }
     }
 
+    void maximizeShortcut() {
+        nativeShortcutMaximized=true;
+        stage.setMaximized(true);
+    }
+
     private void rememberNormal() {
-        if (!stage.isMaximized() && !stage.isIconified() && stage.getWidth()>0 && stage.getHeight()>0) {
+        if (!stage.isMaximized() && !stage.isFullScreen() && !stage.isIconified() && stage.getWidth()>0 && stage.getHeight()>0) {
             normalBounds=new Rectangle2D(stage.getX(),stage.getY(),stage.getWidth(),stage.getHeight());
         }
     }
@@ -464,17 +471,17 @@ public final class WindowChrome extends HeaderBar {
             setTooltip(new Tooltip("Fish"));
             syncKioskState();
             addEventFilter(MouseEvent.MOUSE_PRESSED,e -> {
-                if (KioskMode.isEnabled()) { e.consume(); return; }
+                if (workspace.kioskActive()) { e.consume(); return; }
                 keyFocused=false;
                 pressX=e.getX(); pressY=e.getY(); dragged=false; suppressNextFire=false;
                 updateFocusBar();
             });
             addEventFilter(MouseEvent.MOUSE_DRAGGED,e -> {
-                if (KioskMode.isEnabled()) return;
+                if (workspace.kioskActive()) return;
                 if (Math.hypot(e.getX()-pressX,e.getY()-pressY)>=5) dragged=true;
             });
             addEventFilter(MouseEvent.MOUSE_RELEASED,e -> {
-                if (KioskMode.isEnabled()) { e.consume(); return; }
+                if (workspace.kioskActive()) { e.consume(); return; }
                 if (e.getButton()!=MouseButton.PRIMARY) return;
                 if (dragged) {
                     suppressNextFire=true;
@@ -492,7 +499,7 @@ public final class WindowChrome extends HeaderBar {
                 }
             });
             addEventFilter(KeyEvent.KEY_PRESSED,e -> {
-                if (KioskMode.isEnabled()) return;
+                if (workspace.kioskActive()) return;
                 keyFocused=true;
                 updateFocusBar();
             });
@@ -501,12 +508,12 @@ public final class WindowChrome extends HeaderBar {
                 updateFocusBar();
             });
             setOnAction(e -> {
-                if (!KioskMode.isEnabled()) toggleFlux.run();
+                if (!workspace.kioskActive()) toggleFlux.run();
             });
         }
 
         void syncKioskState() {
-            boolean kiosk=KioskMode.isEnabled();
+            boolean kiosk=workspace.kioskActive();
             setFocusTraversable(!kiosk);
             setCursor(javafx.scene.Cursor.DEFAULT);
             setAccessibleText(kiosk ? "Fish" : "Toggle animated Flux text effect in active pane");
@@ -515,7 +522,7 @@ public final class WindowChrome extends HeaderBar {
         }
 
         @Override public void fire() {
-            if (KioskMode.isEnabled()) return;
+            if (workspace.kioskActive()) return;
             if (suppressNextFire) { suppressNextFire=false; return; }
             super.fire();
         }

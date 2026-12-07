@@ -361,7 +361,7 @@ public final class UsabilitySmoke {
                     await(() -> edt(() -> !unfinished.editor.saving()),"Recommended blank-username Apply finishes without credentials.");
                     edt(() -> {
                         String status=((Label)field(unfinished,"error")).getText();
-                        check(!unfinished.editor.saveButton().isVisible()
+                        check(!unfinished.editor.retryButton().isVisible()
                                 && (status.isBlank() || status.equals("Saved"))
                                 && ((Profile)field(unfinished,"selected")).automaticSignOn(),
                                 "Autosave retains an unfinished recommended login without touching credentials.");

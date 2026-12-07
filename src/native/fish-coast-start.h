@@ -4,6 +4,7 @@
 #define WIDTH FISH_START_WIDTH
 #define COAST_STORAGE _Thread_local
 #define COAST_DARK start_dark
+#define COAST_FIXED_FRONT
 static _Thread_local BOOL start_dark;
 static const UINT dpi=96;
 static const BOOL contrast=FALSE,issue=FALSE,motion_enabled=TRUE;
@@ -11,6 +12,7 @@ static const COLORREF background=RGB(229,247,240),text=RGB(19,38,43);
 static int px(int n) { return n; }
 static int logical_height(void) { return FISH_START_HEIGHT; }
 #include "fish-coast.h"
+#undef COAST_FIXED_FRONT
 #undef COAST_DARK
 #undef COAST_STORAGE
 #undef WIDTH
@@ -26,11 +28,8 @@ static BOOL prepare_start_coast(BOOL dark) {
 static void paint_start_coast(HDC dc,const RECT *r,BOOL plain,BOOL dark,BOOL moving,ULONGLONG elapsed) {
     int w=r->right-r->left,h=r->bottom-r->top;
     if (!plain && prepare_start_coast(dark)) {
-        /* There is no measured startup percent: one advancing swell gives way
-           to continuous eastbound ripples, and only Java decides when to close. */
-        double travel=moving ? -expm1(-(double)elapsed/930.) : 0;
         double phase=moving ? elapsed*.00072 : 0;
-        compose_shore(.40*travel,phase);
+        compose_shore(0,phase);
         for (int k=-1;k<=1;k++) {
             double cx=126.5+k*19,cy=FISH_START_HEIGHT*.5;
             double beat=moving ? .5+.5*cos(6.28318530718*((elapsed%1920)/1920.-(k+1)*.15)) : .50;

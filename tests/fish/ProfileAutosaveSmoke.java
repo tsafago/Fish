@@ -8,6 +8,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.event.Event;
 import javafx.scene.control.Label;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.*;
 import static fish.ui.FxTestSupport.*;
 
@@ -16,6 +18,9 @@ public final class ProfileAutosaveSmoke {
     private static void check(boolean ok,String message) { if (!ok) throw new AssertionError(message); }
     private record Form(ProfilesEditor editor,Stage stage) {
         void close() { Event.fireEvent(stage,new WindowEvent(stage,WindowEvent.WINDOW_CLOSE_REQUEST)); }
+    }
+    private static void finishPassword(ProfilesEditor editor) {
+        Event.fireEvent(editor.passwordField(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));
     }
     private static Form open(Workspace w,boolean panel,UUID id) throws Exception {
         return fx(() -> {
@@ -100,7 +105,7 @@ public final class ProfileAutosaveSmoke {
                     "Failure closed editor or lost edit");
             check(store.load().profiles().getFirst().equals(original),"Failed write replaced last good state");
             fail.set(false);
-            fxRun(() -> e.saveButton().fire());
+            fxRun(() -> e.retryButton().fire());
             await(() -> !e.saving() && !e.failedSave(),"Retry did not finish");
             Profile saved=store.load().profiles().getFirst();
             check(saved.name().equals("New custom name") && saved.port()==original.port() && saved.codePage().equals(original.codePage())
@@ -116,16 +121,16 @@ public final class ProfileAutosaveSmoke {
             saved=store.load().profiles().getFirst();
             check(!Files.exists(calls) && saved.host().equals(original.host()) && saved.device().equals("DSP02"),
                     "Typing touched credentials/retargeted login or blocked unrelated edits");
-            fxRun(() -> e.saveButton().fire());
+            fxRun(() -> finishPassword(e));
             await(() -> !e.saving(),"Injected credential failure did not finish");
             check(fx(() -> e.error().contains("not saved") && e.passwordField().getText().equals("synthetic sample"))
                     && Files.readAllLines(calls).equals(List.of("write True")),"Failed login save lost draft or wrote a partial password");
             Files.createFile(root.resolve("allow"));
             fail.set(true);
-            fxRun(() -> e.saveButton().fire());
+            fxRun(() -> e.retryButton().fire());
             await(e::failedSave,"Login change disk failure not surfaced");
             fail.set(false);
-            fxRun(() -> { e.saveButton().fire(); edit.close(); });
+            fxRun(() -> { e.retryButton().fire(); edit.close(); });
             closed(w);
             saved=store.load().profiles().getFirst();
             check(saved.host().equals("other.invalid") && saved.kerberosServer().equals(original.kerberosServer())

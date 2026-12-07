@@ -3,10 +3,14 @@ package fish.model;
 import java.util.*;
 
 /** Reusable window recipe, never a presentation-space capture or a live connection. */
-public record SavedLayout(UUID id,String name,StateStore.WindowState window,Map<UUID,Display> displays,boolean autostart) {
+public record SavedLayout(UUID id,String name,StateStore.WindowState window,Map<UUID,Display> displays,boolean autostart,
+                          WindowPlacement placement) {
     public static final int MAX_SAVED=64;
     public SavedLayout(UUID id,String name,StateStore.WindowState window,Map<UUID,Display> displays) {
-        this(id,name,window,displays,false);
+        this(id,name,window,displays,false,null);
+    }
+    public SavedLayout(UUID id,String name,StateStore.WindowState window,Map<UUID,Display> displays,boolean autostart) {
+        this(id,name,window,displays,autostart,null);
     }
     public record Display(boolean fit,double zoom) {
         public Display {
@@ -36,8 +40,8 @@ public record SavedLayout(UUID id,String name,StateStore.WindowState window,Map<
             throw new IllegalArgumentException("Layout reference must be the saved layout's UUID, not a file or name.");
         return UUID.fromString(value);
     }
-    public SavedLayout renamed(String value) { return new SavedLayout(id,value,window,displays,autostart); }
-    public SavedLayout withAutostart(boolean enabled) { return new SavedLayout(id,name,window,displays,enabled); }
+    public SavedLayout renamed(String value) { return new SavedLayout(id,value,window,displays,autostart,placement); }
+    public SavedLayout withAutostart(boolean enabled) { return new SavedLayout(id,name,window,displays,enabled,placement); }
     public static String shortcutFileName(String title) {
         String safe=(title==null ? "" : title).replaceAll("[<>:\"/\\\\|?*\\p{Cntrl}]","_").replaceAll("[. ]+$","");
         if (safe.isBlank()) safe="Fish layout";

@@ -1,6 +1,6 @@
 package fish.ui;
 
-import fish.security.KioskMode;
+import java.util.function.BooleanSupplier;
 import javafx.animation.FadeTransition;
 import javafx.animation.Interpolator;
 import javafx.animation.KeyFrame;
@@ -20,17 +20,25 @@ import javafx.util.Duration;
 
 /** Delayed feedback only; never drives terminal input or connection retries. */
 final class HostWaitOverlay extends StackPane {
+    static final Duration SLOW_HOST_DELAY=Duration.seconds(120);
     private final PauseTransition grace=new PauseTransition(Duration.seconds(1));
-    private final PauseTransition escalation=new PauseTransition(Duration.seconds(10));
+    private final PauseTransition escalation;
     private final FadeTransition fade=new FadeTransition(Duration.millis(150),this);
     private final Timeline pulse=new Timeline();
-    private final Label message=new Label("No response from host");
+    private final Label message=new Label("The host is responding slowly or not at all.");
     private final Button reconnect=new Button("Reconnect");
     private final HBox dots=new HBox(6);
     private final Runnable motionChanged=this::refreshMotion;
+    private final BooleanSupplier kiosk;
     private boolean waiting;
 
-    HostWaitOverlay(Runnable retry) {
+    HostWaitOverlay(Runnable retry,BooleanSupplier kiosk) {
+        this(retry,kiosk,SLOW_HOST_DELAY);
+    }
+
+    HostWaitOverlay(Runnable retry,BooleanSupplier kiosk,Duration slowHostDelay) {
+        escalation=new PauseTransition(slowHostDelay);
+        this.kiosk=kiosk;
         setId("host-wait");
         setManaged(false);
         setVisible(false);
@@ -59,7 +67,7 @@ final class HostWaitOverlay extends StackPane {
         }
         pulse.setCycleCount(Timeline.INDEFINITE);
         reconnect.setOnAction(e -> {
-            if (waiting && reconnect.isVisible() && !KioskMode.isEnabled()) retry.run();
+            if (waiting && reconnect.isVisible() && !kiosk.getAsBoolean()) retry.run();
         });
         message.setWrapText(true);
         message.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
@@ -101,7 +109,11 @@ final class HostWaitOverlay extends StackPane {
     private void showTimeout(boolean value) {
         message.setVisible(value);
         message.setManaged(value);
-        boolean allow=value && !KioskMode.isEnabled();
+        refreshKiosk();
+    }
+
+    void refreshKiosk() {
+        boolean allow=message.isVisible() && !kiosk.getAsBoolean();
         reconnect.setVisible(allow);
         reconnect.setManaged(allow);
     }

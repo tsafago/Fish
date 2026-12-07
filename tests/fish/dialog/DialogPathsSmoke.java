@@ -230,7 +230,7 @@ public final class DialogPathsSmoke {
                 modal("Keyboard migration",() -> button(s,"Previous shortcuts...").fire(),KeyCode.ESCAPE,0);
             } else if (page.equals("General")) {
                 modal("Enable Kiosk Mode",() -> ((Button)s.getScene().lookup("#prefs-kiosk-toggle")).fire(),KeyCode.ESCAPE,0);
-                modal("Factory defaults",() -> button(s,"Erase workspace settings...").fire(),KeyCode.ESCAPE,0);
+                modal("Factory reset",() -> button(s,"Factory reset...").fire(),KeyCode.ESCAPE,0);
             } else if (page.equals("Updates")) {
                 expect(fx(() -> s.getScene().getRoot().lookupAll(".check-box").stream().anyMatch(n -> n instanceof CheckBox c
                         && c.getText().equals("Check for updates at startup"))),"missing update discovery control");

@@ -54,7 +54,7 @@ public final class RefinementSmoke {
 
         w.preferences("Appearance");
         Preferences colorPrefs=w.tutorialPreferences();
-        javafx.scene.Node colorRow=colorPrefs.primaryHex().getParent().getParent().getParent();
+        javafx.scene.Node colorRow=colorPrefs.dialog().getScene().getRoot().lookup("#prefs-primary-color-editor");
         colorPrefs.paletteCombo().setValue(Profile.THEMES.getFirst());
         check(!colorRow.isVisible() && !colorRow.isManaged(),"Named palettes do not show or reserve space for color editing.");
         colorPrefs.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
@@ -141,7 +141,7 @@ public final class RefinementSmoke {
         ProfilesDialog dialog=edt(() -> new ProfilesDialog(w,w.active().profile()));
         UUID id=edt(() -> w.active().profile().id());
         edt(() -> {
-            check(!dialog.editor.saveButton().isVisible() && button(dialog.stage(),"Done")!=null && button(dialog.stage(),"Connect")!=null,
+            check(!dialog.editor.retryButton().isVisible() && button(dialog.stage(),"Done")!=null && button(dialog.stage(),"Connect")!=null,
                     "Safe profile edits need no Apply action; connecting remains explicit.");
             ((TextField)field(dialog,"name")).setText("Applied workstation"); return null;
         });

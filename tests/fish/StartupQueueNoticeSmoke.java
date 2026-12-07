@@ -15,8 +15,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import javafx.animation.PauseTransition;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Menu;
+import javafx.util.Duration;
+import org.tn5250j.framework.tn5250.ScreenOIA;
 import org.tn5250j.keyboard.KeyMnemonic;
 import static fish.demo.DemoScreens.*;
 import static fish.ui.FxTestSupport.*;
@@ -132,6 +135,10 @@ public final class StartupQueueNoticeSmoke {
                     hostWait(server,first,second);
                     return;
                 }
+                if (java.util.Arrays.asList(args).contains("--overlay-paste-only")) {
+                    overlayPaste(w,store,server,first);
+                    return;
+                }
                 if (java.util.Arrays.asList(args).contains("--typing-reset-only")) {
                     try (Socket a=connect(server,first,false); Socket b=connect(server,second,false)) {
                         operatorReset(w,store,first,second,a,b);
@@ -235,7 +242,10 @@ public final class StartupQueueNoticeSmoke {
                     fxRun(() -> w.tutorialPreferences().forceDispose());
                 }
             } finally {
-                fxRun(() -> w.close(false));
+                fxRun(() -> {
+                    if (w.tutorialPreferences()!=null) w.tutorialPreferences().forceDispose();
+                    w.close(true);
+                });
                 if (!closed.await(5,TimeUnit.SECONDS)) throw new AssertionError("Workspace did not close");
             }
             try (StateStore reopened=new StateStore(root.resolve("settings"))) {
@@ -280,6 +290,71 @@ public final class StartupQueueNoticeSmoke {
                 && "Reconnect".equals(b.getText()) && b.isVisible());
     }
 
+    private static void overlayPaste(Workspace w,StateStore store,ServerSocket server,SessionPane pane) throws Exception {
+        var display=new ByteArrayOutputStream();
+        command(display,4,0x40,4,0x11,0,8);
+        at(display,7,1,0x22,"HEAD");
+        field(display,7,6,3,0x40,0x24);
+        field(display,7,10,2,0x40,0x27);
+        field(display,7,13,3,0x43,0x24);
+        command(display,0x11,8,6,0x1d,0x40,0x80,0x24,0,2);
+        field(display,8,13,3,0x40,0x24);
+        command(display,4,0x42,0,0);
+        try (Socket peer=connect(server,pane,false)) {
+            send(peer,gds(3,display.toByteArray()));
+            await(() -> pane.connected() && pane.screen().getScreenFields().getSize()==5
+                    && !pane.screen().getOIA().isKeyBoardLocked(),"Paste fixture did not become ready");
+            CheckBox option=fx(() -> {
+                var screen=pane.screen();
+                var first=screen.getScreenFields().getField(0);
+                var hidden=screen.getScreenFields().getField(1);
+                var numeric=screen.getScreenFields().getField(2);
+                var auto=screen.getScreenFields().getField(3);
+                var second=screen.getScreenFields().getField(4);
+                if (!auto.isAutoEnter() || !numeric.isNumeric() || !pane.pasteSequentially(""))
+                    throw new AssertionError("Invalid paste fixture");
+                screen.moveCursor(first.startPos());
+                if (!pane.paste("N") || screen.getCharacters()[first.startPos()]!='N')
+                    throw new AssertionError("Default typing paste changed");
+                w.preferences("General");
+                var settings=w.tutorialPreferences();
+                var checkbox=(CheckBox)settings.dialog().getScene().lookup("#prefs-acs-style-paste");
+                if (checkbox.isSelected() || store.load().acsStylePaste()) throw new AssertionError("Paste option defaults on");
+                checkbox.fire();
+                ((CheckBox)settings.dialog().getScene().lookup("#prefs-auto-reset-typing-errors")).fire();
+                if (!w.acsStylePaste() || !w.autoResetTypingErrors()) throw new AssertionError("Paste settings did not apply immediately");
+                char hiddenBefore=screen.getCharacters()[hidden.startPos()],autoBefore=screen.getCharacters()[auto.startPos()];
+                screen.setCursor(7,2);
+                if (!pane.send(KeyMnemonic.INSERT) || !pane.paste("  ABC\t12\r\nXY")
+                        || !screen.getOIA().isInsertMode()) throw new AssertionError("Overlay failed or changed Insert mode");
+                var chars=screen.getCharacters();
+                if (!new String(chars,6*80+1,4).equals("HEAD") || !new String(chars,first.startPos(),3).equals("ABC")
+                        || !new String(chars,numeric.startPos(),2).equals("12") || !new String(chars,second.startPos(),2).equals("XY")
+                        || chars[hidden.startPos()]!=hiddenBefore || chars[auto.startPos()]!=autoBefore)
+                    throw new AssertionError("Unexpected overlay result: "+new String(chars,6*80,17).replace('\0','_')
+                            +" / "+new String(chars,7*80,17).replace('\0','_'));
+                screen.setCursor(7,14);
+                if (pane.paste("9X7") || pane.recoverableInputError() || screen.getCharacters()[numeric.startPos()]!='9'
+                        || screen.getCharacters()[numeric.startPos()+1]!='2')
+                    throw new AssertionError("Overlay did not stop at a rejected numeric value");
+                screen.setCursor(8,14);
+                if (pane.paste("WXYZ") || !new String(screen.getCharacters(),second.startPos(),3).equals("WXY"))
+                    throw new AssertionError("Overlay must stop at the active row's end without wrapping");
+                screen.getOIA().setInputInhibited(ScreenOIA.INPUTINHIBITED_SYSTEM_WAIT,ScreenOIA.OIA_LEVEL_INPUT_INHIBITED);
+                if (pane.paste("Z")) throw new AssertionError("Overlay accepted host-inhibited input");
+                screen.getOIA().setInputInhibited(ScreenOIA.INPUTINHIBITED_NOTINHIBITED,0);
+                return checkbox;
+            });
+            await(() -> store.load().acsStylePaste(),"Overlay opt-in did not persist");
+            noEnter(peer);
+            fxRun(option::fire);
+            await(() -> !store.load().acsStylePaste(),"Overlay opt-out did not persist");
+        }
+        await(() -> !pane.connected(),"Fixture peer did not close");
+        if (fx(() -> pane.paste("Z"))) throw new AssertionError("Disconnected pane accepted paste");
+        System.out.println("Overlay paste passed: two anchored rows, tabs, overwrite, field restrictions and no AID.");
+    }
+
     private static void hostWait(ServerSocket server,SessionPane first,SessionPane second) throws Exception {
         try (Socket ready=connect(server,first,false); Socket slow=connect(server,second,false)) {
             numericReady(ready,first);
@@ -289,7 +364,16 @@ public final class StartupQueueNoticeSmoke {
             if (fx(() -> first.type('X') || !first.recoverableInputError()))
                 throw new AssertionError("Expected distinct local numeric error");
             expectNumericError(ready);
-            await(() -> reconnectShown(second),12,"Silent pane did not offer manual Reconnect");
+            fx(() -> {
+                var overlay=second.lookup("#host-wait");
+                var elapsed=(PauseTransition)field(overlay,"escalation");
+                if (!elapsed.getDuration().equals(Duration.seconds(120)) || reconnectShown(second))
+                    throw new AssertionError("Reconnect must wait for two minutes");
+                elapsed.jumpTo(Duration.seconds(119.8));
+                if (reconnectShown(second)) throw new AssertionError("Reconnect showed before two minutes");
+                return null;
+            });
+            await(() -> reconnectShown(second),3,"Silent pane did not offer manual Reconnect at 120 seconds");
             if (fx(() -> waitingOverlay(first))) throw new AssertionError("Local operator error started the host wait timer");
             noEnter(slow);
             numericReady(slow,second);

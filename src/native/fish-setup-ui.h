@@ -14,7 +14,7 @@ static BOOL location_controls(void) {
     return !compact_view() && (!issue || (!registered_installation && !*quarantine_path));
 }
 static int logical_height(void) {
-    return HEIGHT+(location_controls() && expanded ? 92 : 0);
+    return HEIGHT+(location_controls() && expanded ? 66 : 0);
 }
 #define COAST_DARK dark_theme
 #include "fish-coast.h"
@@ -196,7 +196,7 @@ static void fonts(void) {
 }
 static UINT layout_dpi(const RECT *work,UINT display_dpi) {
     UINT fit_x=(work->right-work->left)*96U/WIDTH;
-    UINT fit_y=(work->bottom-work->top)*96U/(HEIGHT+92);
+    UINT fit_y=(work->bottom-work->top)*96U/(HEIGHT+66);
     return max(1U,min(display_dpi,min(fit_x,fit_y)));
 }
 static void place(HWND h,int x,int y,int w,int height,BOOL visible) {
@@ -210,8 +210,8 @@ static void position(void) {
     place(minimize,WIDTH-68,0,32,33,TRUE); place(cancel,WIDTH-36,0,31,33,TRUE);
     EnableWindow(cancel,!busy);
     place(options,26,issue ? h-42 : busy ? 140 : 131,150,28,config || editable);
-    place(folder,26,183,397,24,details); place(change,432,181,82,28,details);
-    place(all_users,26,219,440,26,details);
+    place(folder,26,183,system_wide_mode ? 488 : 397,24,details);
+    place(change,432,181,82,28,details && !system_wide_mode);
     place(open_app,26,h-46,216,28,config);
     BOOL action=(config || can_retry || offer_quarantine || completed) && !finishing && !reboot && !fatal;
     place(install,WIDTH-119,h-44,108,32,action);
@@ -226,7 +226,7 @@ static void position(void) {
         SendMessageW(child,WM_SETFONT,(WPARAM)(child==install ? medium_font : body_font),TRUE);
     SendMessageW(folder,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(6)));
     SetWindowTextW(description,!config ? status :
-        system_wide_mode ? L"For everyone on this PC" : L"For your Windows account");
+        system_wide_mode ? L"Existing all-users installation" : L"For your Windows account");
 }
 static void layout(void) {
     if (!window) return;

@@ -54,15 +54,20 @@ public final class ProfilesEditor extends BorderPane {
 
         list.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
         list.setAccessibleText("Saved workstation profiles");
-        list.setFixedCellSize(28);
+        list.setFixedCellSize(embedded ? 42 : 28);
         list.setCellFactory(ignored -> new ListCell<>() {
             private final Label label=new Label();
+            private final Label address=new Label();
             private final Button remove=Ui.button("×",() -> { if (getItem()!=null) delete(getItem()); });
-            private final HBox row=new HBox(5,label,remove);
+            private final Region identity=embedded ? new VBox(1,label,address) : label;
+            private final HBox row=new HBox(5,identity,remove);
             {
                 row.setAlignment(Pos.CENTER_LEFT);
-                label.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(label,Priority.ALWAYS);
+                identity.setMinWidth(0);
+                identity.setMaxWidth(Double.MAX_VALUE);
+                HBox.setHgrow(identity,Priority.ALWAYS);
+                if (embedded) label.getStyleClass().add("fish-setting-label");
+                address.getStyleClass().add("fish-profile-address");
                 remove.getStyleClass().add("fish-icon-button");
                 remove.setMinSize(23,22);
                 remove.setTooltip(new Tooltip("Delete profile"));
@@ -77,13 +82,15 @@ public final class ProfilesEditor extends BorderPane {
                 setGraphic(empty || value==null ? null : row);
                 if (!empty && value!=null) {
                     label.setText(value.name());
+                    if (embedded) address.setText(value.host().isBlank() ? "No address set" : value.host());
                     remove.setAccessibleText("Delete "+value.name());
                 }
             }
         });
 
-        add=Ui.button("New",() -> addProfile(false));
+        add=Ui.button(embedded ? "New profile" : "New",() -> addProfile(false));
         add.setMaxWidth(Double.MAX_VALUE);
+        add.setAlignment(Pos.CENTER);
 
         list.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
             if (e.isControlDown() && e.getCode()==KeyCode.UP) { move(-1); e.consume(); }
@@ -92,14 +99,28 @@ public final class ProfilesEditor extends BorderPane {
         });
 
         BorderPane sidebar=new BorderPane();
-        sidebar.setPrefWidth(190);
-        sidebar.setCenter(list);
-        sidebar.setBottom(add);
-        BorderPane.setMargin(add,new Insets(8,0,0,0));
+        if (embedded) {
+            sidebar.prefWidthProperty().bind(Bindings.min(235,Bindings.max(135,Bindings.createDoubleBinding(
+                    () -> (getWidth()-getInsets().getLeft()-getInsets().getRight())*.30,
+                    widthProperty(),insetsProperty()))));
+            list.getStyleClass().add("fish-profile-list");
+            list.prefHeightProperty().bind(Bindings.min(8,Bindings.max(1,Bindings.size(items))).multiply(list.getFixedCellSize()).add(4));
+            list.setMinHeight(0);
+            VBox picker=new VBox(8,list,add);
+            picker.getStyleClass().add("fish-profile-picker");
+            sidebar.setTop(picker);
+        } else {
+            sidebar.setPrefWidth(190);
+            sidebar.setCenter(list);
+            sidebar.setBottom(add);
+            BorderPane.setMargin(add,new Insets(8,0,0,0));
+        }
 
-        connection.setHgap(12); connection.setVgap(10);
-        connection.setPadding(new Insets(8));
+        connection.setHgap(12); connection.setVgap(embedded ? 0 : 10);
+        connection.setPadding(embedded ? new Insets(0,12,12,4) : new Insets(8));
+        if (embedded) connection.getStyleClass().add("fish-profile-grid");
         ColumnConstraints col0=new ColumnConstraints(125);
+        if (embedded) col0.setPercentWidth(40);
         ColumnConstraints col1=new ColumnConstraints(); col1.setHgrow(Priority.ALWAYS);
         connection.getColumnConstraints().addAll(col0,col1);
 
@@ -116,10 +137,11 @@ public final class ProfilesEditor extends BorderPane {
         terminalColors.setButtonCell(Preferences.newPaletteCell());
         terminalColors.setTooltip(new Tooltip("Use default follows the Default terminal color in Appearance. Some custom app themes supply their own terminal colors."));
         setPaletteAvailability(Ui.customTheme());
-        field(connection,row++,"Terminal color",terminalColors);
-        HBox customColors=new HBox(8,terminalHue,terminalHue.hex);
-        HBox.setHgrow(terminalHue,Priority.ALWAYS);
-        wide(connection,row++,customColors);
+        terminalHue.hue.setAccessibleText("Custom terminal hue");
+        if (!embedded) {
+            field(connection,row++,"Terminal color",terminalColors);
+            fieldNode(connection,row++,"Custom hue",terminalHue,terminalHue.hue);
+        }
         terminalColors.valueProperty().addListener((o,old,value) -> {
             if (loading || value==null) return;
             seedColors.remove(selected.id());
@@ -134,7 +156,7 @@ public final class ProfilesEditor extends BorderPane {
             if (!pressed && Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) autoSave();
         });
         terminalEffect.setMaxWidth(Double.MAX_VALUE);
-        field(connection,row++,"Terminal effect",terminalEffect);
+        if (!embedded) field(connection,row++,"Terminal effect",terminalEffect);
         terminalEffect.valueProperty().addListener((o,old,value) -> { if (value!=null) autoSave(); });
         field(connection,row++,"Sign in with",authentication);
         transport.setWrapText(true);
@@ -148,6 +170,11 @@ public final class ProfilesEditor extends BorderPane {
         password.setTooltip(new Tooltip("Leave blank to keep a saved password. Automatic sign-in supports 1-128 printable ASCII characters."));
         passwordWrapper=Ui.revealablePassword(password);
         passwordLabel=fieldNode(connection,row++,"Password",passwordWrapper,password);
+        if (embedded) {
+            field(connection,row++,"Terminal color",terminalColors);
+            fieldNode(connection,row++,"Custom hue",terminalHue,terminalHue.hue);
+            field(connection,row,"Terminal effect",terminalEffect);
+        }
 
         ScrollPane connectionScroll=new ScrollPane(connection);
         connectionScroll.setFitToWidth(true);
@@ -156,7 +183,7 @@ public final class ProfilesEditor extends BorderPane {
         BorderPane body=new BorderPane();
         if (!embedded) body.setPadding(new Insets(8));
         body.setLeft(sidebar);
-        BorderPane.setMargin(sidebar,new Insets(0,12,0,0));
+        BorderPane.setMargin(sidebar,new Insets(0,embedded ? 16 : 12,0,0));
         body.setCenter(connectionScroll);
 
         Ui.role(error,"error");
@@ -269,7 +296,7 @@ public final class ProfilesEditor extends BorderPane {
     public PasswordField passwordField() { return password; }
     public ComboBox<String> terminalColorCombo() { return terminalColors; }
     public ComboBox<String> terminalEffectCombo() { return terminalEffect; }
-    public TextField terminalColorHex() { return terminalHue.hex; }
+    public Slider terminalColorHue() { return terminalHue.hue; }
     public ComboBox<Profile.Authentication> authenticationCombo() { return authentication; }
     public CheckBox automaticCheck() { return automatic; }
     public CheckBox rememberCheck() { return remember; }
@@ -290,7 +317,7 @@ public final class ProfilesEditor extends BorderPane {
     }
 
     void setPaletteAvailability(boolean customTheme) {
-        for (Node node:List.of(terminalColors,terminalHue,terminalHue.hex))
+        for (Node node:List.of(terminalColors,terminalHue))
             node.setDisable(credentialSaving || customTheme);
     }
 
@@ -391,8 +418,9 @@ public final class ProfilesEditor extends BorderPane {
     private void updateLoginControls() {
         boolean independent=loginSource()==null;
         boolean windows=kerberos();
-        transport.setText(windows ? "Windows Kerberos sends a ticket, not your password. Terminal traffic is not encrypted."
-                : "This connection is not encrypted. Passwords and terminal traffic can be read in transit.");
+        transport.setText("This connection is not encrypted. Passwords and terminal traffic can be read in transit.");
+        transport.setVisible(!windows);
+        transport.setManaged(!windows);
         for (Node input:List.of(username,passwordWrapper,automatic,remember)) {
             input.setDisable(windows || credentialSaving || !independent);
             input.setVisible(!windows);
@@ -689,12 +717,19 @@ public final class ProfilesEditor extends BorderPane {
     private static Label fieldNode(GridPane grid,int row,String text,Node container,Control target) {
         Label label=new Label(text);
         label.setLabelFor(target);
+        if (grid.getStyleClass().contains("fish-profile-grid")) {
+            label.setWrapText(true);
+            GridPane.setMargin(label,new Insets(0,0,8,0));
+            GridPane.setMargin(container,new Insets(0,0,8,0));
+        }
         grid.add(label,0,row);
         grid.add(container,1,row);
         return label;
     }
 
     private static void wide(GridPane grid,int row,Node node) {
+        if (grid.getStyleClass().contains("fish-profile-grid") && GridPane.getMargin(node)==null)
+            GridPane.setMargin(node,new Insets(0,0,8,0));
         grid.add(node,0,row,2,1);
     }
 }

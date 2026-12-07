@@ -216,6 +216,7 @@ static void position(void) {
     BOOL action=(config || can_retry || offer_quarantine || completed) && !finishing && !reboot && !fatal;
     place(install,WIDTH-119,h-44,108,32,action);
     place(details_button,WIDTH-(action ? 207 : 115),h-44,84,32,issue && !busy);
+    place(copy_button,WIDTH-(action ? 320 : 228),h-44,109,32,issue && !busy);
     EnableWindow(open_app,!busy); EnableWindow(options,!busy); EnableWindow(install,!busy);
     if (busy && config) SetWindowTextW(install,L"Installing\u2026");
     place(description,26,102,issue ? WIDTH-52 : 330,issue ? 66 : compact_view() ? (updating ? 46 : 36) : 26,TRUE);

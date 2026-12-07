@@ -24,6 +24,12 @@ function Replace-Exact([string]$path, [string]$before, [string]$after) {
 $vt = Join-Path $output 'framework\tn5250\tnvt.java'
 $entry = [IO.File]::ReadAllText((Join-Path $root 'src\core-adapter\accept-record.txt'))
 Replace-Exact $vt "    public void run() {`n`n        if (enhanced)" ($entry + "`n    public void run() {`n`n        if (enhanced)")
+Replace-Exact $vt '    public final boolean sendAidKey(int aid) {' @'
+    public final boolean sendAidKey(int aid) {
+        typeAheadRetryRead = keyboardReadReady();
+        typeAheadRead = typeAheadInvite = false;
+        typeAheadAwaitingRead = true;
+'@
 # Track a successfully parsed input read without prescribing how the host paints the display.
 Replace-Exact $vt @'
             while (bk.hasNext() && !done) {
@@ -37,6 +43,11 @@ Replace-Exact $vt @'
                     noticeReadInRecord = false;
                     // Treat unfamiliar/control commands as a boundary for an earlier read, too.
                     noticeDisplayChanged = true;
+                    if (b == CMD_WRITE_ERROR_CODE || b == CMD_WRITE_ERROR_CODE_TO_WINDOW) {
+                        keyboardErrorInRecord = true;
+                    } else {
+                        keyboardDisplayChanged = true;
+                    }
                 }
 
                 switch (b) {
@@ -48,6 +59,47 @@ Replace-Exact $vt @'
                     case CMD_READ_MDT_FIELDS: // 0x52 82 read MDT Fields
                         noticeReadInRecord = bk.getCurrentPos() + 2 == bk.streamSize;
                         bk.getNextByte();
+'@
+Replace-Exact $vt @'
+                    case CMD_WRITE_ERROR_CODE: // 0x21 33 Write Error Code
+                        writeErrorCode();
+                        error = writeToDisplay(false);
+                        break;
+                    case CMD_WRITE_ERROR_CODE_TO_WINDOW: // 0x22 34
+                        // Write Error Code to window
+                        writeErrorCodeToWindow();
+                        error = writeToDisplay(false);
+                        break;
+'@ @'
+                    case CMD_WRITE_ERROR_CODE: // 0x21 33 Write Error Code
+                    case CMD_WRITE_ERROR_CODE_TO_WINDOW: // 0x22 34
+                        int inputCursor = screen52.getLastPos();
+                        if (b == CMD_WRITE_ERROR_CODE) writeErrorCode();
+                        else writeErrorCodeToWindow();
+                        error = writeToDisplay(false, inputCursor);
+                        break;
+'@
+Replace-Exact $vt 'writeToDisplay(true)' 'writeToDisplay(true, -1)'
+Replace-Exact $vt 'private boolean writeToDisplay(boolean controlsExist)' 'private boolean writeToDisplay(boolean controlsExist, int inputCursor)'
+Replace-Exact $vt @'
+                        if (icX <= saRows && icY <= saCols) {
+
+                            log.debug(" IC " + icX + " " + icY);
+                            screen52.setPendingInsert(true, icX, icY);
+'@ @'
+                        if (icX <= saRows && icY <= saCols && (controlsExist || (icX > 0 && icY > 0))) {
+
+                            log.debug(" IC " + icX + " " + icY);
+                            if (controlsExist) screen52.setPendingInsert(true, icX, icY);
+                            else inputCursor = (icX - 1) * saCols + icY - 1;
+'@
+Replace-Exact $vt '        processCC1(control1);' @'
+        if (controlsExist) processCC1(control1);
+        else {
+            // The error text uses the buffer address, not the operator's input cursor.
+            screen52.goto_XY(inputCursor);
+            screen52.isInField();
+        }
 '@
 Replace-Exact $vt @'
                 if (error)
@@ -66,8 +118,8 @@ Replace-Exact $vt @'
 '@
 Replace-Exact $vt '                    strpccmd();' '                    throw new IllegalStateException("Host STRPCCMD execution is disabled.");'
 Replace-Exact $vt '                        error = sfParser.parseWriteToDisplayStructuredField(seg);' '                        error = rejectUnsupportedDisplayField();'
-Replace-Exact $vt '                        error = writeToDisplay(true);' @'
-                        error = writeToDisplay(true);
+Replace-Exact $vt '                        error = writeToDisplay(true, -1);' @'
+                        error = writeToDisplay(true, -1);
                         if (!error)
                             hostDisplayInRecord = true;
 '@
@@ -169,6 +221,16 @@ if (Test-Path $dbcs) { Remove-Item -LiteralPath $dbcs }
 $mapping = Join-Path $output 'encoding\CharMappings.java'
 Replace-Exact $mapping 'return BuiltInCodePageFactory.getInstance().getCodePage(DFT_ENC);' 'throw new IllegalArgumentException("Unsupported code page: " + encoding);'
 $screen = Join-Path $output 'framework\tn5250\Screen5250.java'
+Replace-Exact $screen @'
+            case STATUS_ERROR_CODE:
+                if (value == STATUS_VALUE_ON) {
+                    setPrehelpState(true, true, false);
+'@ @'
+            case STATUS_ERROR_CODE:
+                if (value == STATUS_VALUE_ON) {
+                    if (!isStatusErrorCode()) saveHomePos = homePos;
+                    setPrehelpState(true, true, false);
+'@
 Replace-Exact $screen '    private void displayError(int ec) {' @'
     private boolean localResetInput, localInputRejected;
 

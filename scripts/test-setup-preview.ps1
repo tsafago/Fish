@@ -237,6 +237,9 @@ foreach ($scenario in @('installer','update','update-error','launch-error')) {
             if ($proc.HasExited -or !(Visible 101) -or !(Visible 108)) { throw 'Error should leave recovery and diagnostic actions.' }
             $expected=if ($scenario -eq 'launch-error') {'Open Fish'} else {'Retry'}
             if ([FishPreviewWindow]::Caption((Button 101)) -ne $expected) { throw "Expected $expected after $scenario." }
+            if (!(Visible 109) -or [FishPreviewWindow]::Caption((Button 109)) -ne 'Copy details') {
+                throw 'Setup should expose a native copy action.'
+            }
             Click 101
         }
         $closeClock=[Diagnostics.Stopwatch]::StartNew()

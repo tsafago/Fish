@@ -10,6 +10,7 @@ import fish.net.TelnetCodec;
 /** Loopback-only fixture host. Each connection maintains its own screen and request count. */
 public final class DemoHost implements AutoCloseable {
     private final ServerSocket server;
+    private final boolean interactive;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final Queue<String> failures = new ConcurrentLinkedQueue<>();
     private volatile boolean closed;
@@ -19,6 +20,13 @@ public final class DemoHost implements AutoCloseable {
         this(0);
     }
     public DemoHost(int port) throws IOException {
+        this(port,false);
+    }
+    public static DemoHost interactive() throws IOException {
+        return new DemoHost(0,true);
+    }
+    private DemoHost(int port,boolean interactive) throws IOException {
+        this.interactive=interactive;
         server = new ServerSocket(port,16,InetAddress.getByName("127.0.0.1"));
         Thread.ofPlatform().daemon().name("synthetic-host").start(() -> {
             while (!closed) {
@@ -69,6 +77,12 @@ public final class DemoHost implements AutoCloseable {
                 requests.incrementAndGet();
                 count++;
                 int aid = record.length > 12 ? record[12] & 255 : 0;
+                if (interactive && aid == 0xf1) Thread.sleep(600);
+                if (interactive && aid == 0x32) {
+                    output.write(TelnetCodec.frame(DemoScreens.unavailableFunctionKey(record[10]&255,record[11]&255)));
+                    output.flush();
+                    continue;
+                }
                 if (aid == 0x35) wide = true;
                 if (aid == 0x36) wide = false;
                 String key = aid == 0xf1 ? "Enter" : aid >= 0x31 && aid <= 0x3c ? "PF" + (aid - 0x30)
@@ -80,6 +94,8 @@ public final class DemoHost implements AutoCloseable {
             }
         } catch (EOFException | SocketException e) {
             // Closing a pane or workspace normally ends its loopback session.
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException e) {
             if (!closed) failures.add("Synthetic session failed: " + e.getMessage());
         } finally { clients.remove(socket); }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Distribution,[string[]]$OlderPackages=@())
+param([Parameter(Mandatory=$true)][string]$Distribution,[string[]]$OlderPackages=@(),[string[]]$ServicedPackages=@())
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $dist=(Resolve-Path -LiteralPath $Distribution).Path
@@ -18,7 +18,7 @@ try {
     $tools=Import-PowerShellDataFile (Join-Path $root 'tools.psd1')
     $zig=Join-Path $root ('.tools\'+$tools.Native.Directory+'\zig.exe')
     $env:ZIG_LOCAL_CACHE_DIR=Join-Path $temp 'zig-local'
-    $env:ZIG_GLOBAL_CACHE_DIR=Join-Path $temp 'zig-global'
+    $env:ZIG_GLOBAL_CACHE_DIR=Join-Path $root '.tools\zig-cache'
     $probe=Join-Path $temp 'repair-test.exe'
     & $zig cc -Wall -Wextra -Werror -O2 -municode -target x86_64-windows-gnu ("-I"+$temp.FullName) `
         (Join-Path $root 'tests\native\setup-repair.c') -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lmsi -lversion -lbcrypt -ldwmapi -lcomctl32 -ladvapi32 -o $probe
@@ -31,6 +31,12 @@ try {
     $marker=Join-Path $linkTarget.FullName 'marker.txt'
     [IO.File]::WriteAllText($marker,'unchanged')
     New-Item -ItemType Junction -Path $link -Target $linkTarget.FullName | Out-Null
+    $junctions.Add((Join-Path $temp 'image\app\local-notes.txt'))
+    foreach ($serviced in $ServicedPackages) {
+        $serviced=(Resolve-Path -LiteralPath $serviced).Path
+        & $probe --servicing $serviced (Join-Path $temp 'image') $link
+        if ($LASTEXITCODE) {throw "Direct servicing fixture failed ($LASTEXITCODE): $serviced"}
+    }
     foreach ($older in $OlderPackages) {
         $older=(Resolve-Path -LiteralPath $older).Path
         $inventoryDir=(New-Item -ItemType Directory -Path (Join-Path $temp ([guid]::NewGuid().ToString('N').Substring(0,8)))).FullName

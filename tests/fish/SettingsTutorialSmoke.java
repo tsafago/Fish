@@ -186,7 +186,7 @@ public final class SettingsTutorialSmoke {
             check(!primary.isEmpty() && !primary.contains(" / "),"One primary accelerator: "+title);
         }
         check(w.shortcutLabel("Copy selection / screen").equals(KeyChord.parse("ctrl C").label()),"Common Copy chord is primary");
-        p.select("Profiles"); check(p.profiles.getParent()!=null && button(p.dialog(),"New")!=null,"Actual profile editor inline, not a launcher");
+        p.select("Profiles"); check(p.profiles.getParent()!=null && button(p.dialog(),"New profile")!=null,"Actual profile editor inline, not a launcher");
         ComboBox<String> profilePalette=p.profiles.terminalColorCombo();
         check(Preferences.paletteLabel("Orchid").equals("Purple")
                 && Preferences.paletteLabel("Crimson vivid").equals("Vivid red")
@@ -238,9 +238,12 @@ public final class SettingsTutorialSmoke {
             ComboBox<?> shortcut=(ComboBox<?>)p.tutorialTarget("startup-layout");
             HBox row=(HBox)shortcut.getParent();
             Label label=(Label)row.getChildren().getFirst();
-            check(label.getLabelFor()==shortcut && shortcut.getLayoutX()-label.getBoundsInParent().getMaxX()<=13
+            Node leader=row.lookup(".fish-setting-leader");
+            check(label.getLabelFor()==shortcut && leader!=null && leader.isVisible()
+                            && label.getBoundsInParent().getMaxX()<=leader.getBoundsInParent().getMinX()
+                            && leader.getBoundsInParent().getMaxX()<=shortcut.getLayoutX()
                             && shortcut.getBoundsInParent().getMaxX()<=row.getWidth()+.5,
-                    "Default Fish shortcut label and selector sit together inside the minimum-width General form");
+                    "Default Fish shortcut label, leader, and selector fit the minimum-width General form");
             check(children(stage).stream().noneMatch(n -> n instanceof Label l && l.getText().startsWith("If a chosen Desktop shortcut")),
                     "The startup selector has no redundant helper paragraph");
             if (evidence!=null) FxTestSupport.writeSnapshot(stage.getScene().getRoot(),1.5,evidence.resolve("general-min-150.png"));
@@ -285,7 +288,7 @@ public final class SettingsTutorialSmoke {
 
         w.openTutorial(TutorialDialog.Guide.NEW_PROFILE,false); w.preferences("Profiles");
         check(step(w)==1,"Profile guide selects actual inline editor");
-        button(p.dialog(),"New").fire(); check(step(w)==2 && w.profileList().size()==profilesBefore+1,"New creates one profile");
+        button(p.dialog(),"New profile").fire(); check(step(w)==2 && w.profileList().size()==profilesBefore+1,"New creates one profile");
         @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(p.profiles,"authentication");
         ((TextField)field(p.profiles,"host")).setText("127.0.0.1"); check(step(w)==3,"Actual host edit progresses");
         auth.setValue(Profile.Authentication.PASSWORD);

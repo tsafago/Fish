@@ -12,6 +12,19 @@
     private boolean noticeReadOpen, noticeInvited;
     private boolean noticeParsed, noticeDisplayChanged, noticeReadInRecord;
     private boolean hostDisplayInRecord, initialHostScreenReceived;
+    private boolean typeAheadRead, typeAheadInvite, typeAheadAwaitingRead, typeAheadRetryRead;
+    private boolean keyboardErrorInRecord, keyboardDisplayChanged;
+
+    public boolean awaitingKeyboardRead() {
+        return typeAheadAwaitingRead || awaitingHostScreenOrInput();
+    }
+
+    public boolean keyboardReadReady() {
+        ScreenOIA oia = screen52.getOIA();
+        return typeAheadRead && typeAheadInvite && !oia.isKeyBoardLocked()
+                && !oia.isKeysBuffered() && !screen52.isStatusErrorCode()
+                && oia.getInputInhibited() == ScreenOIA.INPUTINHIBITED_NOTINHIBITED;
+    }
 
     public boolean awaitingHostScreenOrInput() {
         ScreenOIA oia = screen52.getOIA();
@@ -38,6 +51,7 @@
             throw new IllegalStateException("Core records must be processed on the JavaFX Application Thread.");
         bk.initialize(record);
         noticeParsed = noticeDisplayChanged = noticeReadInRecord = hostDisplayInRecord = false;
+        keyboardErrorInRecord = keyboardDisplayChanged = false;
         screen52.setCursorActive(false);
         switch (bk.getOpCode()) {
             case 0: break;
@@ -91,6 +105,24 @@
         int opcode = bk.getOpCode();
         boolean invited = opcode == 1 || opcode == 3;
         boolean complete = bk.streamSize == record.length && bk.getCurrentPos() == bk.streamSize;
+        if (complete && noticeParsed && (invited || opcode == 2 || opcode == 5)) {
+            if (keyboardDisplayChanged || noticeReadInRecord) typeAheadRetryRead = false;
+            if (keyboardDisplayChanged && !noticeReadInRecord)
+                typeAheadRead = typeAheadInvite = false;
+            if (keyboardErrorInRecord && screen52.isStatusErrorCode() && typeAheadRetryRead) {
+                // Write Error Code cancels the rejected AID without replacing its input screen.
+                // The operator must still Reset before any input can use the unchanged read.
+                typeAheadRead = typeAheadInvite = true;
+                typeAheadRetryRead = false;
+            }
+            if (noticeReadInRecord) typeAheadRead = true;
+            if (invited) typeAheadInvite = true;
+        } else if (!(complete && (opcode == 4 || opcode == 8
+                || bk.dataStart == bk.streamSize && (opcode == 0 || opcode == 11 || opcode == 12)))) {
+            typeAheadRead = typeAheadInvite = typeAheadRetryRead = false;
+        }
+        if (typeAheadRead && typeAheadInvite) typeAheadAwaitingRead = false;
+        else if (opcode == 10) typeAheadAwaitingRead = true;
         if (complete && noticeParsed && (hostDisplayInRecord || screen52.isStatusErrorCode()))
             initialHostScreenReceived = true;
         if (complete && noticeParsed && (invited || opcode == 2)) {

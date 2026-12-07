@@ -25,14 +25,14 @@ public final class StateStore implements AutoCloseable {
                         UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
                         UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
                         boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout,boolean clickableFunctionKeys,
-                        boolean acsStylePaste) {
+                        boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter) {
         public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
                      Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
                      UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
                      UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
                      boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout) {
             this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
-                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,false,false);
+                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,false,false,true,false);
         }
         public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
                      Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
@@ -157,24 +157,27 @@ public final class StateStore implements AutoCloseable {
             }
         }
         public State withTutorial(Tutorial value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,value,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,value,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
         }
         public State withWindows(List<WindowState> value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,value,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,value,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
         }
         public State forWindow(WindowState window) {
-            return new State(profiles,window.layout(),window.width(),window.height(),appTheme,window.lastProfile(),shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,List.of(),window.addProfile(),savedLayouts,selectedLayout,window.displays(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
+            return new State(profiles,window.layout(),window.width(),window.height(),appTheme,window.lastProfile(),shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,List.of(),window.addProfile(),savedLayouts,selectedLayout,window.displays(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
         }
         public State withSavedLayouts(List<SavedLayout> value,UUID selected) {
             UUID preferred=startupLayout!=null && savedLayouts.stream().anyMatch(s -> s.id().equals(startupLayout))
                     && value.stream().noneMatch(s -> s.id().equals(startupLayout)) ? null : startupLayout;
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,value,selected,displays,skipQueueNotice,autoResetTypingErrors,preferred,clickableFunctionKeys,acsStylePaste);
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,value,selected,displays,skipQueueNotice,autoResetTypingErrors,preferred,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
         }
         public State withClickableFunctionKeys(boolean value) {
             return withTerminalInput(value,acsStylePaste);
         }
         public State withTerminalInput(boolean keys,boolean overlay) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,keys,overlay);
+            return withTerminalInput(keys,overlay,keyboardBuffering,doubleClickEnter);
+        }
+        public State withTerminalInput(boolean keys,boolean overlay,boolean buffering,boolean doubleClick) {
+            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,keys,overlay,buffering,doubleClick);
         }
     }
     private static void validateDisplays(Layout layout,Map<UUID,SavedLayout.Display> displays) {
@@ -493,7 +496,9 @@ public final class StateStore implements AutoCloseable {
                     properties.containsKey("autoResetTypingErrors") && bool(properties,"autoResetTypingErrors"),
                     startupLayout.isEmpty() ? null : SavedLayout.reference(startupLayout),
                     properties.containsKey("clickableFunctionKeys") && bool(properties,"clickableFunctionKeys"),
-                    properties.containsKey("acsStylePaste") && bool(properties,"acsStylePaste"));
+                    properties.containsKey("acsStylePaste") && bool(properties,"acsStylePaste"),
+                    !properties.containsKey("keyboardBuffering") || bool(properties,"keyboardBuffering"),
+                    properties.containsKey("doubleClickEnter") && bool(properties,"doubleClickEnter"));
             if (usability && (result.width()!=Integer.parseInt(required(properties,"width"))
                     || result.height()!=Integer.parseInt(required(properties,"height"))))
                 throw new IllegalArgumentException("Window dimensions exceed the supported bounds.");
@@ -502,6 +507,8 @@ public final class StateStore implements AutoCloseable {
             known.setProperty("autoResetTypingErrors","");
             known.setProperty("clickableFunctionKeys","");
             known.setProperty("acsStylePaste","");
+            known.setProperty("keyboardBuffering","");
+            known.setProperty("doubleClickEnter","");
             if (exact) known.setProperty("binding.Theme: Charcoal","");
             for (String action:retiredActions) known.setProperty((exact ? "binding." : "shortcut.")+action,"");
             if (!exact) for (String key:properties.stringPropertyNames()) {
@@ -593,6 +600,8 @@ public final class StateStore implements AutoCloseable {
         if (state.autoResetTypingErrors) properties.setProperty("autoResetTypingErrors","true");
         if (state.clickableFunctionKeys) properties.setProperty("clickableFunctionKeys","true");
         if (state.acsStylePaste) properties.setProperty("acsStylePaste","true");
+        if (!state.keyboardBuffering) properties.setProperty("keyboardBuffering","false");
+        if (state.doubleClickEnter) properties.setProperty("doubleClickEnter","true");
         properties.setProperty("startup.layout",state.startupLayout()==null ? "" : state.startupLayout().toString());
         properties.setProperty("updates.startup",Boolean.toString(state.updates.startup()));
         properties.setProperty("updates.startupPatches",Boolean.toString(state.updates.startupPatches()));

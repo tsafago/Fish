@@ -2,7 +2,7 @@ package fish.ui;
 
 import java.util.UUID;
 import java.util.function.UnaryOperator;
-import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import fish.LayoutShortcuts;
@@ -19,17 +19,14 @@ final class DesktopShortcutForm extends VBox {
     private boolean switchingWindow;
     final ListView<SavedLayout> list=new ListView<>();
     final CheckBox signIn=new CheckBox("Open at Windows sign-in");
-    private final VBox management=new VBox(8);
+    private final VBox management=new VBox(6);
     private final Label empty=new Label("No saved shortcuts yet.");
     private final Label result=feedback();
 
     DesktopShortcutForm(Workspace workspace) {
-        super(8);
+        super(20);
         owner=source=workspace;
-        Label label=new Label("Shortcut name");
-        label.setLabelFor(name);
         name.setText(defaultName());
-        name.setAccessibleText(label.getText());
         name.textProperty().addListener((o,old,value) -> {
             if (!switchingWindow && !value.isBlank()) owner.tutorialAction("shortcut-named");
         });
@@ -44,12 +41,40 @@ final class DesktopShortcutForm extends VBox {
                 owner.tutorialAction("shortcut-created");
             },error -> { setDisable(false); message(status,"Shortcut not created: "+error,true); });
         });
+        create.getStyleClass().addAll("fish-shortcut-create","fish-primary-action");
 
         list.setAccessibleText("Saved shortcuts");
-        list.setFixedCellSize(30);
+        list.setFixedCellSize(35);
+        list.setCellFactory(ignored -> new ListCell<>() {
+            private final Label title=new Label();
+            private final Label atSignIn=new Label("At sign-in");
+            private final HBox row=new HBox(8,title,atSignIn);
+            {
+                title.setMinWidth(0);
+                title.setMaxWidth(Double.MAX_VALUE);
+                title.getStyleClass().add("fish-setting-label");
+                HBox.setHgrow(title,Priority.ALWAYS);
+                row.setAlignment(Pos.CENTER_LEFT);
+                row.prefWidthProperty().bind(widthProperty().subtract(20));
+                atSignIn.getStyleClass().add("fish-shortcut-sign-in");
+                atSignIn.managedProperty().bind(atSignIn.visibleProperty());
+            }
+            @Override protected void updateItem(SavedLayout value,boolean empty) {
+                super.updateItem(value,empty);
+                if (empty || value==null) {
+                    setGraphic(null);
+                    setAccessibleText(null);
+                } else {
+                    title.setText(value.name());
+                    atSignIn.setVisible(value.autostart());
+                    setGraphic(row);
+                    setAccessibleText(value.name()+(value.autostart() ? ", opens at Windows sign-in" : ""));
+                }
+            }
+        });
         list.getSelectionModel().selectedItemProperty().addListener((o,old,value) -> {
             signIn.setSelected(value!=null && value.autostart());
-            management.setDisable(value==null);
+            management.setVisible(value!=null);
             result.setVisible(false);
         });
         signIn.setOnAction(e -> {
@@ -73,13 +98,32 @@ final class DesktopShortcutForm extends VBox {
             if (s!=null && confirm("Delete shortcut","Delete “"+s.name()+"” and its Desktop and Startup links? Open windows won't change.","Delete"))
                 edit(s,old -> null,"Shortcut deleted.");
         });
-        management.getChildren().addAll(signIn,new FlowPane(8,8,replace,rename,delete));
-        Label saved=Preferences.section("Saved shortcuts");
-        VBox.setMargin(saved,new Insets(12,0,0,0));
+        Ui.role(delete,"error");
+        management.getChildren().addAll(signIn,new FlowPane(8,6,replace,rename,delete));
         Ui.role(empty,"muted");
         Label help=new Label("Reopen this window’s panes from your Desktop."); Ui.role(help,"muted"); help.setWrapText(true);
-        getChildren().addAll(Preferences.section("Current window"),help,label,name,autostart,create,status,
-                saved,empty,list,management,result);
+        Label nameLabel=new Label("Shortcut name");
+        nameLabel.getStyleClass().add("fish-setting-label");
+        nameLabel.setLabelFor(name);
+        name.setAccessibleText(nameLabel.getText());
+        name.setMaxWidth(Double.MAX_VALUE);
+        HBox nameActions=new HBox(8,name,create);
+        nameActions.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(name,Priority.ALWAYS);
+        name.setMinWidth(0);
+        create.setMinWidth(Region.USE_PREF_SIZE);
+        autostart.getStyleClass().add("fish-setting-label");
+        signIn.getStyleClass().add("fish-setting-label");
+        Label currentTitle=Preferences.section("Current window");
+        Label savedTitle=Preferences.section("Saved shortcuts");
+        for (Label heading:java.util.List.of(currentTitle,savedTitle)) heading.getStyleClass().add("fish-shortcut-section");
+        VBox intro=new VBox(4,currentTitle,help);
+        VBox createForm=new VBox(8,new VBox(4,nameLabel,nameActions),autostart,status);
+        VBox current=new VBox(12,intro,createForm);
+        VBox saved=new VBox(6,savedTitle,empty,list,management,result);
+        create.prefHeightProperty().bind(name.heightProperty());
+        for (VBox section:java.util.List.of(current,saved)) section.setMaxWidth(680);
+        getChildren().addAll(current,saved);
         for (var node:java.util.List.of(empty,list,management)) node.managedProperty().bind(node.visibleProperty());
         refresh();
     }
@@ -111,7 +155,7 @@ final class DesktopShortcutForm extends VBox {
             if (!saved.isEmpty()) list.getSelectionModel().select(saved.stream().filter(s -> s.id().equals(id))
                     .findFirst().orElse(saved.get(Math.min(index,saved.size()-1))));
         }
-        empty.setVisible(saved.isEmpty()); list.setVisible(!saved.isEmpty()); management.setVisible(!saved.isEmpty());
+        empty.setVisible(saved.isEmpty()); list.setVisible(!saved.isEmpty()); management.setVisible(selected()!=null);
         list.setPrefHeight(Math.min(4,Math.max(1,saved.size()))*list.getFixedCellSize()+4);
     }
     private void edit(SavedLayout before,UnaryOperator<SavedLayout> mutation,String success) {

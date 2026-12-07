@@ -10,13 +10,13 @@ if ($Image) {
     }
 }
 $lines.Add('{NULL,{0}}};')
-$lines.Add('static const WCHAR *const image_entries[]={')
+$lines.Add('static const struct { const WCHAR *path; BOOL directory; } image_entries[]={')
 if ($Image) {
     foreach ($file in (Get-ChildItem -LiteralPath $Image -Recurse -Force)) {
         $rel=$file.FullName.Substring($Image.Length+1)
         if ($rel -notmatch '^[A-Za-z0-9_ .()+\\-]+$') { throw "Unexpected image filename: $rel" }
-        $lines.Add('L"'+$rel.Replace('\','\\')+'",')
+        $lines.Add('{L"'+$rel.Replace('\','\\')+'",'+$(if ($file.PSIsContainer) {'TRUE'} else {'FALSE'})+'},')
     }
 }
-$lines.Add('L"app\\.package",NULL};')
+$lines.Add('{L"app\\.package",FALSE},{NULL,FALSE}};')
 [IO.File]::WriteAllLines($Output,$lines,[Text.UTF8Encoding]::new($false))

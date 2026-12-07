@@ -71,9 +71,61 @@ static int older_inventory(const WCHAR *msi,const WCHAR *root,const WCHAR *junct
     wprintf(L"Fish %ls: exact prior MSI files permit one direct target transaction; altered, foreign, misplaced and linked files reject.\n",version);
     return 0;
 }
+static int modern_servicing(const WCHAR *msi,const WCHAR *image,const WCHAR *link) {
+    WCHAR product[39],package[39],version[32],extra[MAX_PATH],launcher[MAX_PATH],config[MAX_PATH],walk[32768];
+    MSIHANDLE db=0;
+    REQUIRE(!package_product(msi,product) && !MsiOpenDatabaseW(msi,MSIDBOPEN_READONLY,&db));
+    REQUIRE(inventory_package_code(db,package) && inventory_property(db,L"ProductVersion",version,ARRAYSIZE(version)));
+    MsiCloseHandle(db);
+    PriorImage prior={.product=product,.attempted=TRUE,.same_version=TRUE};
+    REQUIRE(open_inventory(&prior,msi,package,version) && !prior.recursive);
+    REQUIRE(swprintf(extra,MAX_PATH,L"%ls\\app\\local-notes.txt",image)>0);
+    HANDLE file=CreateFileW(extra,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    REQUIRE(file!=INVALID_HANDLE_VALUE);
+    DWORD written;
+    REQUIRE(WriteFile(file,"keep",4,&written,NULL) && written==4);
+    CloseHandle(file);
+    /* Fish 0.10.9 treated a different product code as recursive, regardless of the prior MSI. */
+    wcscpy(walk,image);
+    REQUIRE(!directory_owned(walk,wcslen(walk),LEGACY,&prior) && problem_code==ERROR_DIR_NOT_EMPTY && !wcscmp(problem_path,extra));
+    REQUIRE(prepare_image(walk,&prior,FALSE)==ERROR_SUCCESS && !*quarantine_path && startup_intact(image));
+    REQUIRE(GetFileAttributesW(extra)!=INVALID_FILE_ATTRIBUTES);
+    REQUIRE(swprintf(launcher,MAX_PATH,L"%ls\\Fish.exe",image)>0);
+    file=CreateFileW(launcher,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    REQUIRE(file!=INVALID_HANDLE_VALUE && prepare_image(walk,&prior,FALSE)==ERROR_SHARING_VIOLATION && !wcscmp(problem_path,launcher));
+    CloseHandle(file);
+    REQUIRE(!prepare_image(walk,&prior,FALSE) && !*quarantine_path);
+    REQUIRE(DeleteFileW(extra) && MoveFileW(link,extra));
+    DWORD blocked=prepare_image(walk,&prior,FALSE);
+    REQUIRE(MoveFileW(extra,link));
+    REQUIRE(blocked==ERROR_REPARSE_POINT_ENCOUNTERED && !wcscmp(problem_path,extra) && !*quarantine_path);
+    REQUIRE(swprintf(config,MAX_PATH,L"%ls\\app\\Fish.cfg",image)>0);
+    REQUIRE(MoveFileW(launcher,extra) && CreateDirectoryW(launcher,NULL));
+    wcscpy(data_directory,config);
+    REQUIRE(prepare_image(walk,&prior,FALSE)==ERROR_DIR_NOT_EMPTY && !*quarantine_path);
+    *data_directory=0;
+    REQUIRE(!prepare_image(walk,&prior,FALSE) && *quarantine_path && GetFileAttributesW(image)==INVALID_FILE_ATTRIBUTES);
+    WCHAR saved[MAX_PATH]; wcscpy(saved,quarantine_path);
+    REQUIRE(!restore_quarantine(image,quarantine_path));
+    REQUIRE(RemoveDirectoryW(launcher) && MoveFileW(extra,launcher) && startup_intact(image));
+    /* A stale prior backup is not deleted or reused by the next attempt. */
+    REQUIRE(CreateDirectoryW(saved,NULL));
+    REQUIRE(!prepare_image(walk,&prior,FALSE) && GetFileAttributesW(saved)!=INVALID_FILE_ATTRIBUTES);
+    REQUIRE(RemoveDirectoryW(saved));
+    close_inventory(&prior);
+    wprintf(L"Fish %ls: reproduced the published non-empty guard; verified direct preflight, preservation, locks, links, and reversible path conflicts.\n",version);
+    return 0;
+}
 int wmain(int argc,WCHAR **argv) {
     if (argc==6 && !wcscmp(argv[1],L"--inventory")) return older_inventory(argv[2],argv[3],argv[4],argv[5]);
+    if (argc==5 && !wcscmp(argv[1],L"--servicing")) return modern_servicing(argv[2],argv[3],argv[4]);
     REQUIRE(argc==5);
+    WCHAR diagnostic[2000];
+    issue_at(L"Check the installation folder",L"C:\\Fish\\name\u202E.txt",ERROR_ACCESS_DENIED);
+    setup_result=ERROR_INSTALL_FAILURE;
+    details_text(diagnostic);
+    REQUIRE(wcsstr(diagnostic,L"C:\\Fish\\name?.txt") && wcsstr(diagnostic,L"Windows code: 5")
+        && wcsstr(diagnostic,L"Original setup result: 1603") && local_path_error(argv[4])==ERROR_REPARSE_POINT_ENCOUNTERED);
     WCHAR *setup=argv[1],*fixture=argv[2],*image=argv[3],msi[MAX_PATH],legacy[MAX_PATH],product[39];
     HANDLE input=CreateFileW(setup,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL),hold=INVALID_HANDLE_VALUE;
     REQUIRE(input!=INVALID_HANDLE_VALUE);
@@ -83,12 +135,11 @@ int wmain(int argc,WCHAR **argv) {
     REQUIRE(!package_product(msi,product) && _wcsicmp(product,RELEASED_PRODUCT));
     CloseHandle(hold);
     /* Simulate an interrupted write and a truncated previous source. */
-    WCHAR scratch[MAX_PATH]; wcscpy(scratch,msi); wcscpy(wcsrchr(scratch,L'\\')+1,L"staging.tmp");
-    HANDLE interrupted=CreateFileW(scratch,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
-    REQUIRE(interrupted!=INVALID_HANDLE_VALUE); CloseHandle(interrupted);
-    HANDLE damaged=CreateFileW(msi,GENERIC_WRITE,0,NULL,TRUNCATE_EXISTING,0,NULL); REQUIRE(damaged!=INVALID_HANDLE_VALUE); CloseHandle(damaged);
+    WCHAR scratch[MAX_PATH],blocked[MAX_PATH];
+    wcscpy(blocked,msi); wcscpy(scratch,msi); wcscpy(wcsrchr(scratch,L'\\')+1,L"staging.tmp");
+    REQUIRE(CreateDirectoryW(scratch,NULL) && DeleteFileW(blocked) && CreateDirectoryW(blocked,NULL));
     REQUIRE(!stage_source(input,pos,&id,fixture,L"Fish-" FISH_VERSION L".msi",msi,&hold)); CloseHandle(hold);
-    REQUIRE(GetFileAttributesW(scratch)==INVALID_FILE_ATTRIBUTES);
+    REQUIRE(wcscmp(blocked,msi) && RemoveDirectoryW(blocked) && RemoveDirectoryW(scratch));
     REQUIRE(!exclude_same_or_newer(msi,fixture,product));
     REQUIRE(pos>=released_msi.length && !stage_source(input,pos-released_msi.length,&released_msi,fixture,L"Fish-0.10.4.msi",legacy,&hold));
     REQUIRE(!package_product(legacy,product) && !_wcsicmp(product,RELEASED_PRODUCT));

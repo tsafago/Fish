@@ -1,6 +1,7 @@
 package fish.ui;
 
 import java.util.*;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -50,7 +51,8 @@ public final class KeyboardEditor extends BorderPane {
 
         TableColumn<ActionBindingRow,String> cScope=new TableColumn<>("Works in");
         cScope.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().scope));
-        cScope.setPrefWidth(75);
+        cScope.setMinWidth(84);
+        cScope.setMaxWidth(84);
 
         TableColumn<ActionBindingRow,String> cAction=new TableColumn<>("Action");
         cAction.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().action));
@@ -59,9 +61,33 @@ public final class KeyboardEditor extends BorderPane {
         TableColumn<ActionBindingRow,String> cKeys=new TableColumn<>("Current shortcuts");
         cKeys.setCellValueFactory(d -> d.getValue().effective);
         cKeys.setPrefWidth(280);
+        cKeys.setCellFactory(column -> new TableCell<>() {
+            private final Label chip=new Label();
+            {
+                chip.getStyleClass().add("fish-key-chip");
+            }
+
+            @Override protected void updateItem(String value,boolean empty) {
+                super.updateItem(value,empty);
+                boolean present=!empty && value!=null;
+                setText(present && value.equals("Unbound") ? value : null);
+                chip.setText(present ? value : "");
+                setGraphic(present && !value.equals("Unbound") ? chip : null);
+                setTooltip(present ? new Tooltip(value) : null);
+                setAccessibleText(present ? value : null);
+            }
+        });
 
         table.getColumns().setAll(List.of(cScope,cAction,cKeys));
-        table.setFixedCellSize(27);
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.getStyleClass().add("fish-settings-keys");
+        table.setFixedCellSize(34);
+        table.prefHeightProperty().bind(Bindings.min(5,Bindings.max(1,Bindings.size(filtered)))
+                .multiply(table.getFixedCellSize()).add(33));
+        table.setMinHeight(Region.USE_PREF_SIZE);
+        table.setMaxHeight(Region.USE_PREF_SIZE);
+        setMaxWidth(728);
+        table.setPlaceholder(new Label("No matching keyboard actions."));
         table.setAccessibleText("Application-wide Fish and host key actions");
 
         search.setAccessibleText("Find keyboard action");
@@ -73,7 +99,6 @@ public final class KeyboardEditor extends BorderPane {
         });
 
         HBox searchInput=Ui.searchBox(search,"Find action or shortcut...");
-        HBox.setHgrow(searchInput,Priority.ALWAYS);
         Label findLbl=new Label("Find action");
         findLbl.setLabelFor(search);
         Button refBtn=Ui.button("Allowed keys and actions...",() -> {
@@ -81,8 +106,10 @@ public final class KeyboardEditor extends BorderPane {
             if (workspace.isShowing()) reference.show();
             workspace.tutorialAction("keyboard-reference");
         });
-        HBox topRow=new HBox(8,findLbl,searchInput,refBtn);
-        topRow.setAlignment(Pos.CENTER_LEFT);
+        VBox find=new VBox(4,findLbl,searchInput);
+        HBox.setHgrow(find,Priority.ALWAYS);
+        HBox topRow=new HBox(8,find,refBtn);
+        topRow.setAlignment(Pos.BOTTOM_LEFT);
 
         VBox topBox=new VBox(6,topRow);
         if (workspace.keyboardRecovery().containsKey("report")) {
@@ -109,13 +136,14 @@ public final class KeyboardEditor extends BorderPane {
             } catch (IllegalArgumentException ignored) {}
         });
 
+        Label keysLbl=new Label("Key combinations");
+        keysLbl.getStyleClass().add("fish-setting-label");
+        keysLbl.setLabelFor(keys);
         table.getSelectionModel().selectedItemProperty().addListener((o,a,b) -> {
             load();
+            keysLbl.setText(selected()==null ? "Key combinations" : selected()+": key combinations");
             if (selected()!=null) workspace.tutorialAction("keyboard-action");
         });
-
-        Label keysLbl=new Label("Key combinations (one per line)");
-        keysLbl.setLabelFor(keys);
 
         record=Ui.button("Record and add...",() -> {
             if (selected()!=null) {
@@ -126,6 +154,7 @@ public final class KeyboardEditor extends BorderPane {
                 rec.showAndWait();
             }
         });
+        record.getStyleClass().add("fish-primary-action");
         Button removeLine=Ui.button("Remove line",() -> {
             if (selected()==null || keys.getText().isEmpty()) return;
             int caret=keys.getCaretPosition();
@@ -149,19 +178,20 @@ public final class KeyboardEditor extends BorderPane {
                 Ui.message(getScene()==null ? workspace.stage() : getScene().getWindow(),
                         KeyboardMigration.report(workspace.keyboardRecovery()),"Keyboard migration"));
 
-        HBox primary=new HBox(6,record,removeLine,unbind);
-        HBox secondary=new HBox(6,restore,migrated);
+        FlowPane operations=new FlowPane(6,6,record,removeLine,unbind,restore,migrated);
 
         Label examples=new Label(KeyboardReference.EXAMPLES+"\n"+KeyboardReference.ALTERNATIVES);
         examples.setWrapText(true);
         Ui.role(examples,"muted");
-        Label note=new Label("Your shortcuts replace the defaults for this action. Each custom shortcut can only run one action.");
+        Label note=new Label("One combination per line. Custom keys replace the defaults and can only run one action.");
         note.setWrapText(true);
+        Ui.role(note,"muted");
         status.setAccessibleText("Keyboard validation and default replacements");
+        status.setWrapText(true);
 
-        VBox editor=new VBox(6,keysLbl,keys,primary,secondary,examples,note,status);
+        VBox editor=new VBox(6,keysLbl,note,keys,operations,examples,status);
         setBottom(editor);
-        BorderPane.setMargin(editor,new Insets(10,0,0,0));
+        BorderPane.setMargin(editor,new Insets(14,0,0,0));
 
         refreshRows();
         if (!filtered.isEmpty()) table.getSelectionModel().select(0);

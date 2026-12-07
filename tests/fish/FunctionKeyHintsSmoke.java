@@ -87,6 +87,22 @@ public final class FunctionKeyHintsSmoke {
                 y+(Math.rint(row*h)+insideY*(Math.rint((row+1)*h)-Math.rint(row*h)))/dy);
     }
 
+    private static void capInsets() {
+        for (double cell: new double[]{18,18.625,7.25}) {
+            for (boolean outerGap: new boolean[]{false,true}) {
+                int left=3,leftEnd=left+7,right=leftEnd+1,rightEnd=right+9;
+                var f3=new FunctionKeyHints.Target(left,7,org.tn5250j.keyboard.KeyMnemonic.PF3,false,outerGap,true);
+                var f4=new FunctionKeyHints.Target(right,9,org.tn5250j.keyboard.KeyMnemonic.PF4,false,true,outerGap);
+                var a=TerminalView.functionKeyCap(f3,80,cell);
+                var b=TerminalView.functionKeyCap(f4,80,cell);
+                check(Math.rint(left*cell)-a.x==a.x+a.width-Math.rint(leftEnd*cell)
+                                && Math.rint(right*cell)-b.x==b.x+b.width-Math.rint(rightEnd*cell),
+                        "Adjacent F3/F4 caps have uneven insets at cell width "+cell);
+                check(a.x+a.width<b.x,"Neighboring caps share clickable pixels");
+            }
+        }
+    }
+
     private static Point2D hint(SessionPane pane,String hint,double x,double y) throws Exception {
         String keys=pane.view().visibleText().split("\\R")[21];
         int col=keys.indexOf(hint);
@@ -140,6 +156,7 @@ public final class FunctionKeyHintsSmoke {
         Path root=Files.createTempDirectory(Path.of("build"),"function-keys-");
         try (DemoHost host=new DemoHost()) {
             fxRun(FunctionKeyHintsSmoke::parse);
+            capInsets();
             StateStore store=new StateStore(root);
             var state=Main.demoState(host.port());
             check(!state.clickableFunctionKeys() && !store.load().clickableFunctionKeys(),"Setting must default off");
@@ -253,6 +270,10 @@ public final class FunctionKeyHintsSmoke {
                                 hovered.getRGB(0,0,hovered.getWidth(),hovered.getHeight(),null,0,hovered.getWidth())),
                                 "Hover cue did not render");
                         focus(w,second);
+                        second.view().setRelativeZoom(1.175,false);
+                        second.view().forceSurfaceRender();
+                        if (theme==AppTheme.Charcoal)
+                            evidence(second,second.view().paintToImage(1.25),"function-keys-alignment-fractional",1.25);
                         second.view().setRelativeZoom(1.0,false);
                         second.view().forceSurfaceRender();
                         evidence(second,second.view().paintToImage(1.25),

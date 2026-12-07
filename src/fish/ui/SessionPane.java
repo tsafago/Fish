@@ -57,6 +57,19 @@ public final class SessionPane extends BorderPane {
         reconnect();
     },this::kioskActive);
     private boolean hostTransportReady, processingHostRecord;
+    private static final int TYPE_AHEAD_LIMIT=256;
+    private final Deque<KeyboardInput> typeAhead=new ArrayDeque<>();
+    private boolean typeAheadOverflow,typeAheadScheduled;
+
+    private sealed interface KeyboardInput {
+        boolean apply(SessionPane pane);
+    }
+    private record TypedCharacter(char value) implements KeyboardInput {
+        public boolean apply(SessionPane pane) { return pane.type(value); }
+    }
+    private record HostKey(KeyMnemonic value) implements KeyboardInput {
+        public boolean apply(SessionPane pane) { return pane.send(value); }
+    }
     boolean kioskActive() { return workspace.kioskActive(); }
     private final Region dragZone=new Region();
     private final Pane stage=new Pane() {
@@ -106,7 +119,7 @@ public final class SessionPane extends BorderPane {
     private final Timeline zoomHudHide=new Timeline();
     private FadeTransition zoomHudFade;
     private final HBox resetCallout=new HBox(8);
-    private final Label resetCalloutLabel=new Label("Are you stuck? Press Enter or press this button!");
+    private final Label resetCalloutLabel=new Label("Press Tab or Enter, or click Reset.");
     private final Button resetCalloutButton;
     private boolean resetCalloutDismissedForCurrentLock;
     private final ConnectionSpinner spinner=new ConnectionSpinner();
@@ -466,7 +479,12 @@ public final class SessionPane extends BorderPane {
 
     public UUID id() { return id; }
     Workspace workspace() { return workspace; }
-    void moveTo(Workspace owner) { workspace=owner; refreshKeys(); }
+    void moveTo(Workspace owner) {
+        workspace=owner;
+        if (!owner.keyboardBuffering()) clearTypeAhead();
+        view.cancelDoubleClick();
+        refreshKeys();
+    }
     public Profile profile() { return profile; }
     public Screen5250 screen() { return core==null ? null : core.getScreen(); }
     public Keymap keys() { return keys; }
@@ -708,6 +726,14 @@ public final class SessionPane extends BorderPane {
                 && core.recoverableInputError();
     }
 
+    boolean resetInputErrorOnKeyPress(KeyEvent event) {
+        if ((event.getCode()!=KeyCode.ENTER && event.getCode()!=KeyCode.TAB)
+                || event.isControlDown() || event.isShiftDown() || event.isAltDown() || event.isMetaDown()
+                || !recoverableInputError()) return false;
+        send(KeyMnemonic.RESET);
+        return true;
+    }
+
     public void connect() { connect(true); }
     void connectOnStartup() { if (!busy()) connect(false); }
 
@@ -880,6 +906,7 @@ public final class SessionPane extends BorderPane {
                 hostTransportReady=true;
                 refreshHostWait();
                 view.functionKeyAvailabilityChanged();
+                scheduleTypeAhead();
             }));
             environment.clear();
             updateHeader();
@@ -896,16 +923,16 @@ public final class SessionPane extends BorderPane {
 
     private void acceptHostRecord(byte[] record) {
         view.cancelFunctionKeyPress();
+        view.cancelDoubleClick();
         cancelStartupNotice();
         if (!startupNoticeHandled) startupNoticeResult=null;
         boolean complete;
         processingHostRecord=true;
         try { complete=core.accept(record); }
-        finally {
-            processingHostRecord=false;
-            refreshHostWait();
-            view.functionKeyAvailabilityChanged();
-        }
+        finally { processingHostRecord=false; }
+        updateOia();
+        if (recoverableInputError()) discardTypeAheadAfterError();
+        else scheduleTypeAhead();
         if (!workspace.skipQueueNotice()) {
             core.getVT().discardStartupNoticeInput();
             return;
@@ -972,6 +999,8 @@ public final class SessionPane extends BorderPane {
 
     private void disconnectNetwork() {
         cancelStartupNotice();
+        clearTypeAhead();
+        view.cancelDoubleClick();
         hostTransportReady=false;
         hostWait.update(false);
         startupNoticeHandled=startupNoticeSeen=false;
@@ -1099,11 +1128,12 @@ public final class SessionPane extends BorderPane {
         refreshHostWait();
         view.functionKeyAvailabilityChanged();
         Screen5250 screen=screen();
+        boolean waiting=waitingForHostInput();
         Appearance.PaneInfo info=workspace.appearanceSettings().info();
         String dimensions=screen==null ? "" : (info.dimensions() ? "  "+screen.getRows()+"x"+screen.getColumns() : "")
                 +(info.cursor() ? "  "+screen.getCurrentRow()+":"+screen.getCurrentCol() : "");
-        String state=screen==null || !connected() ? notice : screen.getOIA().isKeyBoardLocked()
-                ? recoverableInputError() ? "Input error - Enter or Reset to continue" : "Waiting for host - input inhibited"
+        String state=screen==null || !connected() ? notice : waiting || screen.getOIA().isKeyBoardLocked()
+                ? recoverableInputError() ? "Input error - Tab, Enter, or Reset to continue" : "Waiting for host - input inhibited"
                 : notice;
         if (screen!=null && screen.getOIA().getInhibitedText()!=null && screen.getOIA().isKeyBoardLocked())
             state+="  "+screen.getOIA().getInhibitedText();
@@ -1117,7 +1147,7 @@ public final class SessionPane extends BorderPane {
         if (footer.isManaged()!=showFooter) { footer.setManaged(showFooter); layoutDirty=true; }
         Ui.setTooltipText(oia,oiaTooltip,state+dimensions);
         ColorRole statusRole=recoverableInputError() || notice.startsWith("Disconnected -") ? ColorRole.STATUS_ERROR
-                : screen!=null && screen.getOIA().isKeyBoardLocked() ? ColorRole.STATUS_WAIT : ColorRole.FOOTER_TEXT;
+                : waiting || screen!=null && screen.getOIA().isKeyBoardLocked() ? ColorRole.STATUS_WAIT : ColorRole.FOOTER_TEXT;
         Ui.setStyleIfChanged(oia,"-fx-font-family: 'Consolas'; -fx-font-size: 11px; -fx-text-fill: "+Ui.hex(statusRole)+";");
 
         boolean rec=recoverableInputError();
@@ -1144,8 +1174,13 @@ public final class SessionPane extends BorderPane {
 
     private void refreshHostWait() {
         if (processingHostRecord) return;
-        hostWait.update(hostTransportReady && !disposed && core!=null && core.getVT().awaitingHostScreenOrInput()
-                && !recoverableInputError());
+        hostWait.update(waitingForHostInput());
+    }
+
+    private boolean waitingForHostInput() {
+        return hostTransportReady && !disposed && core!=null && !recoverableInputError()
+                && (core.getVT().awaitingKeyboardRead()
+                || screen().getOIA().getInputInhibited()==ScreenOIA.INPUTINHIBITED_SYSTEM_WAIT);
     }
 
     private CharsetEncoder encoder() {
@@ -1160,19 +1195,24 @@ public final class SessionPane extends BorderPane {
     }
 
     public boolean send(KeyMnemonic key) {
+        if (key==KeyMnemonic.ATTN || key==KeyMnemonic.SYSREQ) clearTypeAhead();
         manualStartupNoticeInput(key==KeyMnemonic.ENTER || key==KeyMnemonic.PF3 || key==KeyMnemonic.PF12);
         if (!pasting) view.restartCursor();
         if (!connected()) { problem("Not connected. Ctrl+Alt+R connects this pane."); return false; }
         if (key==KeyMnemonic.ENTER && recoverableInputError()) key=KeyMnemonic.RESET;
-        if (key==KeyMnemonic.RESET && recoverableInputError()) dismissResetCalloutImmediately();
-        if (key==KeyMnemonic.RESET && screen().getOIA().isKeyBoardLocked() && !recoverableInputError()) {
+        if (key==KeyMnemonic.RESET && recoverableInputError()) {
+            discardTypeAheadAfterError();
+            dismissResetCalloutImmediately();
+        }
+        if (key==KeyMnemonic.RESET && (waitingForHostInput() || screen().getOIA().isKeyBoardLocked()) && !recoverableInputError()) {
+            clearTypeAhead();
             problem("Waiting for host. Reset cannot clear host-busy inhibition."); return false;
         }
         boolean ordinaryKey=key!=KeyMnemonic.RESET && key!=KeyMnemonic.ATTN && key!=KeyMnemonic.SYSREQ;
         boolean localReset=ordinaryKey && workspace.autoResetTypingErrors();
         var terminal=screen();
         if (ordinaryKey && inputBlocked(terminal,localReset)) {
-            problem(recoverableInputError() ? "Input error. Press Enter or Reset; no keys were queued."
+            problem(recoverableInputError() ? "Input error. Press Tab, Enter, or Reset; no keys were queued."
                     : "Waiting for host. Attention / System Request available; no keys were queued.");
             return false;
         }
@@ -1190,12 +1230,109 @@ public final class SessionPane extends BorderPane {
     }
 
     boolean functionKeyClickReady() {
-        if (!workspace.clickableFunctionKeys() || kioskActive() || disposed || pasting || processingHostRecord
-                || !hostTransportReady || !connected() || core==null || workspace.active()!=this || workspace.menuShowing()
-                || hostWait.isVisible() || core.getVT().awaitingHostScreenOrInput()) return false;
+        return workspace.clickableFunctionKeys() && !kioskActive() && mouseInputReady();
+    }
+
+    boolean mouseInputReady() {
+        if (disposed || pasting || processingHostRecord || !hostTransportReady || !connected()
+                || workspace.active()!=this || workspace.menuShowing()
+                || waitingForHostInput() || !typeAhead.isEmpty()) return false;
         var oia=screen().getOIA();
         return !oia.isKeysBuffered() && oia.getInputInhibited()==ScreenOIA.INPUTINHIBITED_NOTINHIBITED
                 && !inputBlocked(screen(),false);
+    }
+
+    boolean doubleClickReady() {
+        return workspace.doubleClickEnter() && mouseInputReady() && core.getVT().keyboardReadReady();
+    }
+
+    void mouseEnter(int cell) {
+        if (!doubleClickReady()) return;
+        network.ifInboundIdle(() -> {
+            if (doubleClickReady() && screen().getCurrentPos()-1==cell) send(KeyMnemonic.ENTER);
+        });
+    }
+
+    boolean keyboard(char character) { return keyboard(new TypedCharacter(character)); }
+
+    boolean keyboard(KeyMnemonic key) {
+        return switch (key) {
+            case RESET, ATTN, SYSREQ -> send(key);
+            default -> keyboard(new HostKey(key));
+        };
+    }
+
+    private boolean keyboard(KeyboardInput input) {
+        if (recoverableInputError()) {
+            discardTypeAheadAfterError();
+            return input.apply(this);
+        }
+        boolean waiting=waitingForKeyboardRead();
+        if (!waiting && typeAhead.isEmpty()) return input.apply(this);
+        manualStartupNoticeInput(true);
+        if (!workspace.keyboardBuffering()) {
+            problem("Waiting for host. Keyboard buffering is off.");
+            return false;
+        }
+        if (input instanceof TypedCharacter text && !encoder().canEncode(text.value())) {
+            problem("Character is not representable in code page "+profile.codePage()+".");
+            return false;
+        }
+        if (typeAheadOverflow) return false;
+        if (typeAhead.size()==TYPE_AHEAD_LIMIT) {
+            typeAhead.clear();
+            typeAheadOverflow=true;
+            String message="Keyboard buffer full. Buffered input discarded; wait for the host before trying again.";
+            problem(message);
+            noticeOverlay.showToast(message);
+            stage.requestLayout();
+            return false;
+        }
+        typeAhead.addLast(input);
+        if (!waiting) scheduleTypeAhead();
+        return true;
+    }
+
+    private boolean waitingForKeyboardRead() {
+        if (!connected() || !waitingForHostInput()) return false;
+        var oia=screen().getOIA();
+        int inhibition=oia.getInputInhibited();
+        return !oia.isKeysBuffered() && (inhibition==ScreenOIA.INPUTINHIBITED_SYSTEM_WAIT
+                || inhibition==ScreenOIA.INPUTINHIBITED_NOTINHIBITED);
+    }
+
+    void clearTypeAhead() {
+        typeAhead.clear();
+        typeAheadOverflow=false;
+    }
+
+    private void discardTypeAheadAfterError() {
+        boolean pending=!typeAhead.isEmpty();
+        clearTypeAhead();
+        if (pending) problem("Input error. Buffered keystrokes discarded.");
+    }
+
+    private void scheduleTypeAhead() {
+        if (typeAheadScheduled || (typeAhead.isEmpty() && !typeAheadOverflow) || !connected()
+                || !hostTransportReady || !core.getVT().keyboardReadReady()) return;
+        typeAheadScheduled=true;
+        NetworkSession connection=network;
+        Session5250 terminal=core;
+        Ui.runLater(() -> {
+            typeAheadScheduled=false;
+            if (connection!=network || terminal!=core) { scheduleTypeAhead(); return; }
+            connection.ifInboundIdle(() -> {
+                if (disposed || workspace.closing() || !workspace.keyboardBuffering()) { clearTypeAhead(); return; }
+                if (!terminal.getVT().keyboardReadReady()) return;
+                typeAheadOverflow=false;
+                while (terminal.getVT().keyboardReadReady() && !typeAhead.isEmpty()) {
+                    boolean accepted=typeAhead.removeFirst().apply(this);
+                    if (recoverableInputError()) { discardTypeAheadAfterError(); break; }
+                    // A typed character can trigger Auto Enter and lock input successfully.
+                    if (!accepted && !waitingForKeyboardRead()) { clearTypeAhead(); break; }
+                }
+            });
+        });
     }
 
     public boolean type(char character) {
@@ -1228,7 +1365,7 @@ public final class SessionPane extends BorderPane {
 
     private boolean inputBlocked(Screen5250 terminal,boolean localReset) {
         var oia=terminal.getOIA();
-        return oia.isKeyBoardLocked() || (localReset && (recoverableInputError()
+        return waitingForHostInput() || oia.isKeyBoardLocked() || (localReset && (recoverableInputError()
                 || oia.isKeysBuffered() || oia.getInputInhibited()!=ScreenOIA.INPUTINHIBITED_NOTINHIBITED));
     }
 
@@ -1255,6 +1392,10 @@ public final class SessionPane extends BorderPane {
 
     private boolean paste(String text,boolean overlay) {
         view.restartCursor();
+        if (waitingForKeyboardRead() || !typeAhead.isEmpty()) {
+            problem("Paste not started. Wait for the host and buffered keystrokes to finish.");
+            return false;
+        }
         if (text.length()>32768) { problem("Paste exceeds the 32768-character safety limit; nothing pasted."); return false; }
         text=text.replace("\r\n","\n").replace('\r','\n');
         var enc=encoder();

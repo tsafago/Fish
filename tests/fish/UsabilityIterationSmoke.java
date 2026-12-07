@@ -208,7 +208,7 @@ public final class UsabilityIterationSmoke {
         check(edt(() -> p.profiles.dirty()),"Password entry remains an explicit unsaved operation");
         edt(() -> { p.profiles.passwordField().clear(); return null; });
         await(() -> !p.profiles.saving(),"Clean profile settles");
-        edt(() -> { button(p.dialog(),"New").fire(); return null; });
+        edt(() -> { button(p.dialog(),"New profile").fire(); return null; });
         await(() -> !p.profiles.saving(),"New profile autosaves without connecting");
         check(f.store.load().profiles().size()==2 && !p.profiles.dirty(),"New creates one durable profile");
         edt(() -> {

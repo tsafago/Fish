@@ -191,11 +191,16 @@ public final class KeyboardPreferencesSmoke {
 
         workspace.updateSettings(workspace.updateSettings().ignore("0.7.3"));
         Preferences updates=new Preferences(workspace,"Updates");
+        updates.openTopic("Updates","Release channel");
+        @SuppressWarnings("unchecked") ComboBox<UpdateSettings.Channel> channel=(ComboBox<UpdateSettings.Channel>)field(updates,"updateChannel");
+        channel.setValue(UpdateSettings.Channel.STABLE);
+        updates.openTopic("Updates","Startup checks");
         CheckBox discover=(CheckBox)field(updates,"checkUpdates");
         boolean wasEnabled=discover.isSelected(); discover.fire(); updates.closeSettings();
         UsabilityIterationSmoke.settle(updates::ended,"Discovery preference did not persist on close");
-        check(workspace.updateSettings().startup()!=wasEnabled && workspace.updateSettings().ignoredVersion().equals("0.7.3"),
-                "Changing discovery does not discard an existing update policy.");
+        check(workspace.updateSettings().startup()!=wasEnabled && workspace.updateSettings().ignoredVersion().equals("0.7.3")
+                        && workspace.updateSettings().channel()==UpdateSettings.Channel.STABLE,
+                "Release channel and startup changes save together without discarding the hidden version.");
 
         ProfilesDialog profiles=new ProfilesDialog(workspace,workspace.profileList().getFirst());
         check(profiles.editor.deviceField().isVisible(),"Optional device is beside the connection settings");
@@ -300,8 +305,10 @@ public final class KeyboardPreferencesSmoke {
             ByteArrayOutputStream screen=new ByteArrayOutputStream();
             DemoScreens.command(screen,4,0x40,4,0x11,0,8);
             DemoScreens.at(screen,1,1,0x22,"FIXTURE"); DemoScreens.field(screen,2,1,8,0x43,0x24);
+            DemoScreens.field(screen,3,1,8,0x40,0x24);
             DemoScreens.command(screen,4,0x42,0,0);
-            recording.accept(DemoScreens.gds(3,screen.toByteArray()));
+            byte[] numericScreen=DemoScreens.gds(3,screen.toByteArray());
+            recording.accept(numericScreen);
             pane.type('X'); bytes.reset();
             check(pane.recoverableInputError(),"Actual local numeric error available");
             dispatch.dispatchKey(pane.view(),fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ENTER,false,false,false),KeyEvent.KEY_LOCATION_NUMPAD);
@@ -309,6 +316,35 @@ public final class KeyboardPreferencesSmoke {
             check(!pane.recoverableInputError() && bytes.size()==0,"First custom keypad Enter still performs Reset only with zero host bytes");
             dispatch.dispatchKey(pane.view(),fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ENTER,false,false,false),KeyEvent.KEY_LOCATION_NUMPAD);
             check(bytes.size()>=13 && (bytes.toByteArray()[12]&255)==0xb1,"Next keypad Enter resumes its explicit PF13 mapping");
+
+            recording.accept(numericScreen); pane.type('X'); bytes.reset();
+            check(pane.recoverableInputError() && pane.resetCalloutBox().isVisible(),"Tab fixture starts with an active input error");
+            int position=pane.screen().getCurrentPos();
+            var press=fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.TAB,false,false,false);
+            var release=fxKey(javafx.scene.input.KeyEvent.KEY_RELEASED,KeyCode.TAB,false,false,false);
+            pane.view().fireEvent(fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.TAB,true,false,false));
+            pane.view().fireEvent(fxKey(javafx.scene.input.KeyEvent.KEY_RELEASED,KeyCode.TAB,true,false,false));
+            check(pane.recoverableInputError(),"Shift+Tab does not trigger recovery");
+            check(!dispatch.dispatchKey(new TextField(),press) && pane.recoverableInputError(),
+                    "Tab outside the terminal does not reset the active pane");
+            check(!pane.pasteSequentially("\t") && pane.recoverableInputError(),"Pasted Tab does not reset the pane");
+            pane.view().fireEvent(press);
+            check(!pane.recoverableInputError() && !pane.resetCalloutBox().isVisible()
+                    && pane.screen().getCurrentPos()==position && bytes.size()==0,
+                    "First Tab resets immediately without advancing fields or emitting any host bytes");
+            pane.view().fireEvent(press);
+            check(pane.screen().getCurrentPos()==position && bytes.size()==0,"Held recovery Tab is consumed until release");
+            pane.view().fireEvent(release);
+            pane.view().fireEvent(press); pane.view().fireEvent(release);
+            check(pane.screen().getCurrentPos()!=position && bytes.size()==0,"Next Tab moves to the next host field normally");
+
+            recording.accept(DemoScreens.gds(2,new byte[]{4,0x21,0x20,(byte)0xc5}));
+            check(pane.recoverableInputError(),"A host Write Error Code also allows manual recovery");
+            pane.view().fireEvent(press); pane.view().fireEvent(release);
+            check(!pane.recoverableInputError() && bytes.size()==0,"Tab can manually clear a host Write Error Code without sending an AID");
+            recording.accept(DemoScreens.gds(3,new byte[]{4,0x11,0x20,0}));
+            pane.view().fireEvent(press); pane.view().fireEvent(release);
+            check(pane.screen().getOIA().isKeyBoardLocked() && bytes.size()==0,"Tab does not clear host-busy inhibition");
             return null;
         });
     }

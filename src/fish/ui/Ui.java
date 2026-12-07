@@ -1002,7 +1002,7 @@ public final class Ui {
                 -fx-background-insets: 2 0;
                 -fx-padding: 0 12;
             }
-            .fish-settings .fish-sidebar:focused .list-cell:filled:selected {
+            .fish-settings .fish-sidebar:focus-visible .list-cell:filled:selected {
                 -fx-border-color: -fish-focus;
                 -fx-border-width: __PX__;
                 -fx-border-insets: 2 0;
@@ -1019,6 +1019,157 @@ public final class Ui {
             }
             .fish-settings-body {
                 -fx-padding: 8 24 20 24;
+            }
+            .fish-settings .fish-settings-breadcrumb {
+                -fx-padding: 0 24 0 19;
+                -fx-min-height: 52;
+                -fx-pref-height: 52;
+            }
+            .fish-settings .fish-settings-current {
+                -fx-font-size: 14px;
+            }
+            .fish-settings .fish-topic-list {
+                -fx-padding: 8 18 20 18;
+            }
+            .fish-settings .fish-topic-title {
+                -fx-font-size: 14px;
+                -fx-text-fill: -fish-text;
+            }
+            .fish-settings .fish-settings-current, .fish-settings .fish-topic-title,
+            .fish-settings .fish-setting-label, .fish-settings .fish-shortcut-section,
+            .fish-settings .fish-settings-keys .column-header .label {
+                -fx-font-family: "Segoe UI Semibold";
+                -fx-font-weight: normal;
+            }
+            .fish-settings .fish-shortcut-section {
+                -fx-font-size: 15px;
+            }
+            .fish-settings .fish-topic-summary, .fish-settings .fish-profile-address, .fish-settings .fish-shortcut-sign-in {
+                -fx-font-size: 11px;
+                -fx-text-fill: -fish-muted;
+            }
+            .fish-settings .button.fish-settings-back, .fish-settings .button.fish-topic-link {
+                -fx-background-color: transparent;
+                -fx-background-insets: 0, 1;
+                -fx-background-radius: 5, 4;
+                -fx-border-color: transparent;
+                -fx-border-width: 1.5;
+                -fx-border-radius: 5;
+            }
+            .fish-settings .button.fish-settings-back {
+                -fx-padding: 4 5;
+                -fx-font-size: 14px;
+                -fx-text-fill: -fish-focus;
+            }
+            .fish-settings .button.fish-topic-link {
+                -fx-alignment: center-left;
+                -fx-content-display: graphic-only;
+                -fx-min-height: 54;
+                -fx-padding: 9 12;
+            }
+            .fish-settings .button.fish-settings-back:hover, .fish-settings .button.fish-topic-link:hover {
+                -fx-background-color: -fish-hover;
+            }
+            .fish-settings .button.fish-settings-back:armed, .fish-settings .button.fish-topic-link:armed {
+                -fx-background-color: -fish-pressed;
+            }
+            .fish-settings .button.fish-settings-back:focus-visible, .fish-settings .button.fish-topic-link:focus-visible,
+            .fish-settings .button.fish-settings-back:topic-keyboard-focus, .fish-settings .button.fish-topic-link:topic-keyboard-focus {
+                -fx-border-color: -fish-focus;
+            }
+            .fish-settings .fish-setting-row {
+                -fx-min-height: 44;
+                -fx-padding: 7 0;
+            }
+            .fish-settings .fish-setting-leader {
+                -fx-min-width: 0;
+                -fx-pref-width: 0;
+                -fx-max-height: __PX__;
+                -fx-border-color: -fish-muted transparent transparent transparent;
+                -fx-border-style: segments(1, 4) line-cap butt;
+                -fx-border-width: __PX__ 0 0 0;
+                -fx-opacity: 0.50;
+            }
+            .fish-settings .fish-settings-body .combo-box-base,
+            .fish-settings .fish-settings-body .text-field,
+            .fish-settings .fish-settings-body .button.fish-shortcut-create {
+                -fx-min-height: 30;
+                -fx-background-radius: 6, 5;
+            }
+            .fish-settings .fish-setting-switch {
+                -fx-padding: 0;
+            }
+            .fish-settings .fish-setting-switch > .box {
+                -fx-background-color: -fish-muted, -fish-field-face;
+                -fx-background-insets: 0, 1;
+                -fx-background-radius: 10;
+                -fx-padding: 3 11;
+            }
+            .fish-settings .fish-setting-switch:selected > .box {
+                -fx-background-color: -fish-focus;
+            }
+            .fish-settings .fish-setting-switch > .box > .mark {
+                -fx-background-color: -fish-muted;
+                -fx-background-insets: 0;
+                -fx-background-radius: 7;
+                -fx-shape: null;
+                -fx-padding: 7;
+                -fx-translate-x: -8;
+            }
+            .fish-settings .fish-setting-switch:selected > .box > .mark {
+                -fx-background-color: -fish-dialog;
+                -fx-translate-x: 8;
+            }
+            .fish-settings .fish-setting-switch:focused > .box {
+                -fx-border-color: -fish-focus;
+                -fx-border-insets: -2;
+                -fx-border-radius: 12;
+            }
+            .fish-settings .fish-setting-switch:disabled > .box {
+                -fx-opacity: 0.6;
+            }
+            .fish-settings .fish-profile-picker {
+                -fx-border-color: transparent -fish-divider transparent transparent;
+                -fx-border-width: 0 __PX__ 0 0;
+                -fx-padding: 0 12 0 0;
+            }
+            .fish-settings .fish-profile-list.list-view {
+                -fx-background-color: transparent;
+            }
+            .fish-settings .fish-profile-list .list-cell:filled {
+                -fx-background-radius: 5;
+                -fx-background-insets: 2 0;
+            }
+            .fish-settings .fish-profile-list:focused .list-cell:filled:selected {
+                -fx-border-color: -fish-focus;
+                -fx-border-width: __PX__;
+                -fx-border-insets: 2 0;
+                -fx-border-radius: 5;
+            }
+            .fish-settings .fish-settings-keys .table-cell {
+                -fx-padding: 4 10;
+            }
+            .fish-settings .fish-key-chip {
+                -fx-font-family: Consolas;
+                -fx-font-size: 11px;
+                -fx-background-color: -fish-panel;
+                -fx-background-radius: 4;
+                -fx-padding: 1 4;
+            }
+            .fish-settings .button.fish-primary-action {
+                -fx-background-color: -fish-focus, -fish-selection;
+                -fx-text-fill: -fish-selection-text;
+            }
+            .fish-settings .button.fish-primary-action:hover, .fish-settings .button.fish-primary-action:focused {
+                -fx-background-color: -fish-focus, -fish-hover-face;
+                -fx-text-fill: -fish-text;
+            }
+            .fish-settings .button.fish-primary-action:armed {
+                -fx-background-color: -fish-focus, -fish-pressed;
+            }
+            .fish-settings .button.fish-primary-action:disabled {
+                -fx-background-color: -fish-divider, -fish-panel;
+                -fx-text-fill: -fish-disabled;
             }
             .fish-settings .combo-box-base, .fish-spectrum-field {
                 -fx-min-height: 28;
@@ -1070,9 +1221,6 @@ public final class Ui {
             .fish-settings-body > .fish-section-title {
                 -fx-font-size: 14px;
                 -fx-padding: 12 0 0 0;
-            }
-            .fish-settings .fish-section-title {
-                -fx-font-weight: normal;
             }
             .fish-settings-footer {
                 -fx-padding: 14 16;
@@ -1296,6 +1444,7 @@ public final class Ui {
             case "search" -> "M 7.5 7.5 L 11 11 M 8 4.5 A 3.5 3.5 0 1 1 1 4.5 A 3.5 3.5 0 1 1 8 4.5";
             case "connect" -> "M 1 6 L 10 6 M 6 2 L 10 6 L 6 10";
             case "right" -> "M 4 2 L 8 6 L 4 10";
+            case "back" -> "M 1 6 H 11 M 5 2 L 1 6 L 5 10";
             case "down" -> "M 2 4 L 6 8 L 10 4";
             case "minimize" -> "M 1 6 L 10 6";
             case "maximize" -> "M 1.5 1.5 H 10.5 V 10.5 H 1.5 Z";
@@ -1502,14 +1651,12 @@ public final class Ui {
         shell.getStyleClass().add("fish-dialog-shell");
         BorderPane controls=settings ? new BorderPane() : shell;
         controls.setTop(header);
-        if (settings) controls.setCenter(content);
-        else {
-            BorderPane page=new BorderPane(content);
-            page.setTop(titleLabel);
-            controls.setCenter(page);
-        }
         if (settings) {
-            header.getStyleClass().add("fish-settings-header"); header.setMaxHeight(32);
+            // A page's minimum width must not push the caption past the client area.
+            shell.setMinWidth(0);
+            controls.setMinWidth(0);
+            content.setMinWidth(0);
+            controls.setCenter(content);
             Region railSurface=new Region();
             railSurface.getStyleClass().add("fish-settings-rail");
             railSurface.setMouseTransparent(true);
@@ -1518,6 +1665,10 @@ public final class Ui {
             StackPane.setAlignment(railSurface,Pos.CENTER_LEFT);
             shell.setCenter(new StackPane(railSurface,controls));
             shell.getStyleClass().add("fish-settings-shell");
+        } else {
+            BorderPane page=new BorderPane(content);
+            page.setTop(titleLabel);
+            shell.setCenter(page);
         }
 
         // A missing height must not discard an explicit width. With EXTENDED

@@ -3,6 +3,8 @@
 typedef struct {
     const WCHAR *product;
     BOOL attempted;
+    BOOL same_version;
+    BOOL recursive;
     HANDLE source;
     MSIHANDLE db;
 } PriorImage;
@@ -78,10 +80,25 @@ static BOOL inventory_removal_contract(MSIHANDLE db,const WCHAR *version) {
     MsiCloseHandle(view);
     return err==ERROR_NO_MORE_ITEMS && roots!=0;
 }
+static BOOL no_named_removals(MSIHANDLE db) {
+    MSICONDITION table=MsiDatabaseIsTablePersistentW(db,L"RemoveFile");
+    if (table!=MSICONDITION_TRUE) return table==MSICONDITION_NONE;
+    MSIHANDLE view=inventory_query(db,L"SELECT `FileName` FROM `RemoveFile`",NULL),rec=0;
+    if (!view) return FALSE;
+    UINT result; BOOL safe=TRUE;
+    while (!(result=MsiViewFetch(view,&rec))) {
+        safe=MsiRecordIsNull(rec,1);
+        MsiCloseHandle(rec);
+        if (!safe) break;
+    }
+    MsiCloseHandle(view);
+    return safe && result==ERROR_NO_MORE_ITEMS;
+}
 static void close_inventory(PriorImage *prior) {
     if (prior->db) MsiCloseHandle(prior->db);
     if (prior->source) CloseHandle(prior->source);
     prior->db=0; prior->source=NULL;
+    prior->recursive=FALSE;
 }
 static BOOL open_inventory(PriorImage *prior,const WCHAR *path,const WCHAR *package,const WCHAR *registered_version) {
     if (!safe_local_path(path)) return FALSE;
@@ -96,8 +113,12 @@ static BOOL open_inventory(PriorImage *prior,const WCHAR *path,const WCHAR *pack
             && inventory_property(prior->db,L"UpgradeCode",upgrades,ARRAYSIZE(upgrades)) && !_wcsicmp(upgrades,FISH_UPGRADE)
             && inventory_package_code(prior->db,code) && !_wcsicmp(code,package)
             && inventory_property(prior->db,L"ProductVersion",version,ARRAYSIZE(version)) && !wcscmp(version,registered_version)
-            && inventory_version(version,&previous) && inventory_version(FISH_VERSION,&current) && previous<current
-            && inventory_removal_contract(prior->db,version)) return TRUE;
+            && inventory_version(version,&previous) && inventory_version(FISH_VERSION,&current)
+            && (previous<current || (previous==current && prior->same_version))
+            && inventory_removal_contract(prior->db,version)) {
+        prior->recursive=MsiDatabaseIsTablePersistentW(prior->db,L"WixRemoveFolderEx")==MSICONDITION_TRUE;
+        if (no_named_removals(prior->db)) return TRUE;
+    }
     close_inventory(prior);
     return FALSE;
 }
@@ -117,7 +138,7 @@ static BOOL registered_inventory(PriorImage *prior,const WCHAR *root) {
     wcscat(windows,L"\\Installer\\"); len=(UINT)wcslen(windows);
     if (p<=len+4 || _wcsnicmp(windows,local,len) || wcschr(local+len,L'\\') || _wcsicmp(local+p-4,L".msi")) return FALSE;
     if (open_inventory(prior,local,package,version)) {
-        if (legacy_root_matches(root,version)) return TRUE;
+        if (!prior->recursive || legacy_root_matches(root,version)) return TRUE;
         close_inventory(prior);
     }
     return FALSE;

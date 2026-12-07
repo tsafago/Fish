@@ -2,21 +2,23 @@
 
 Fish is a keyboard-driven 5250 terminal for Windows 10 and 11 (x64). Open up to eight IBM i sessions in one window.
 
-**[Download Fish 0.10.9 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.9)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
+**[Download Fish 0.10.10 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.10)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
 
 ## Install
 
-Run `Fish-0.10.9-setup.exe` to install for your Windows account. No administrator access or separate Java installation is required. Existing all-users installations can still be serviced in their original scope.
+Run the setup executable from your download to install for your Windows account. No administrator access or separate Java installation is required. Existing all-users installations can still be serviced in their original scope.
 
-For a portable copy, extract `Fish-0.10.9-windows-x64.zip` and open `Fish\Fish.exe`. Keep `Fish.exe` with its `app` and `runtime` folders. The release includes SHA-256 checksums. The beta is unsigned; follow your organization's software policy.
+For a portable copy, extract the Windows x64 ZIP and open `Fish\Fish.exe`. Keep `Fish.exe` with its `app` and `runtime` folders. The release includes SHA-256 checksums. The beta is unsigned; follow your organization's software policy.
 
 Use **Windows Installed apps** for an MSI installation. For a PowerShell installation, use its matching `Uninstall-Fish.ps1`. New uninstallers keep settings, saved layouts and credentials; they do not close running programs or remove other Fish installations. Close the copy of Fish you are uninstalling first.
 
 New installs are for the current Windows account. Existing all-users installs retain their scope for updates, repair and removal. `Install-Fish.ps1` records its files in `.fish-script-image`. A rerun replaces a clean script installation, but refuses a mixed or unidentified folder rather than deleting personal files. Use an empty destination for a fresh current-user install. When the uninstaller finds an older registered script installation without an inventory, it removes the known launchers and leaves unlisted files for manual review. These safeguards do not change previously shipped uninstallers.
 
-If `Fish.exe` reports a missing `app\Fish.cfg`, close Fish and run setup again. You do not need to uninstall first. Setup repairs the installed image and verifies the launcher, config, app and runtime before opening Fish. It keeps its MSI source in `Fish Setup Sources` under Local AppData (Program Files for all-users installs); leave it there for future repairs. Error **1612** means Windows needs the original installation package, not that another installer is busy. The release installer can restore the exact public 0.10.4 MSI offline. If setup cannot verify the installation or finds personal files a legacy uninstaller could remove, it stops rather than deleting them. Use the portable image if you need Fish immediately.
+If `Fish.exe` reports a missing `app\Fish.cfg`, close Fish and run setup again. You do not need to uninstall first. Setup repairs the installed image and verifies the launcher, config, app and runtime before opening Fish. It keeps its MSI source in `Fish Setup Sources` under Local AppData (Program Files for all-users installs); leave it there for future repairs. Error **1612** means Windows needs the original installation package, not that another installer is busy. The release installer can restore the exact public 0.10.4 MSI offline. Use the portable image if you need Fish immediately.
 
-On failure, **Details** shows the step, path and Windows error. If setup recognizes an unregistered, incomplete copy in the standard per-user Fish folder, **Set aside** asks permission to rename it to a backup beside the new installation. Setup restores the old folder if the attempt fails and the destination is clear. If Windows Installer is still running or leaves files behind, setup keeps the backup and shows where it is. Setup never deletes that backup.
+During servicing, setup leaves unrelated files alone when the verified prior MSI doesn't recursively remove the folder. If a verified installation must be moved out of the way, setup keeps it in a uniquely named sibling folder and doesn't move an active data directory. Setup won't replace an unverified installation or follow linked paths. For a recognized incomplete, unregistered copy in the standard per-user Fish folder, **Set aside** asks before moving it. If installation fails and the destination is clear, setup restores the old folder; otherwise it keeps the backup and reports its location.
+
+If setup pauses, use **Retry** after closing Fish or other software using its files. **Copy details** gives you the exact step, path and Windows code without asking you to delete anything.
 
 ## Use Fish
 
@@ -39,11 +41,11 @@ Start with `Setup-Fish.cmd` in the complete source download, or clone this repos
 .\build.ps1 Maintenance
 .\build.ps1 Check
 .\build.ps1 Test
-.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.9\Fish
-.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.9\Fish
+.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.10\Fish
+.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.10\Fish
 ```
 
-`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.9-setup.exe --preview-update dark`.
+`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.10-setup.exe --preview-update dark`.
 
 The [configuration reference](AI-CONFIG.md) documents the offline `--config` CLI. `src\fish` contains the Java application; `src\core-adapter` integrates TN5250J and `src\native` contains the Windows bridges and setup. See [DESIGN.md](DESIGN.md) for implementation details.
 

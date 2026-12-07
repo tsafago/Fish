@@ -54,6 +54,9 @@ public final class AppCommand {
         refresh();
         if (isEnabled()) { run.run(); performed.accept(title); }
     }
+    void executeHostShortcut(SessionPane pane) {
+        if (pane.keyboard(hostKey)) performed.accept(title);
+    }
     public MenuItem createMenuItem(String displayText) {
         MenuItem item=new MenuItem();
         bindMenuItem(item,displayText);

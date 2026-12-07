@@ -22,7 +22,7 @@ public final class NoticeSmoke {
             StackPane host=new StackPane(notice);
             Scene scene=new Scene(host,300,40);
             scene.getStylesheets().setAll(Ui.activeStylesheetUrl());
-            notice.showMessage("Input error - Enter or Reset to continue",true);
+            notice.showMessage("Input error - Tab, Enter, or Reset to continue",true);
             host.applyCss(); host.layout();
             check(TransientNotice.LIFETIME<3000,"Notice lifetime shortened");
             WritableImage snap=scene.snapshot(null);

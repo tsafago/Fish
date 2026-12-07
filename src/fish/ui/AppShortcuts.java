@@ -19,6 +19,7 @@ public final class AppShortcuts {
     private Map<String,String> overrides=Map.of();
     private Map<KeyChord,String> bindings=Map.of();
     private final Set<PhysicalKey> claimed=new HashSet<>();
+    private final Set<PhysicalKey> resetKeys=new HashSet<>();
     private final Set<KeyChord> retired=new HashSet<>();
     private Set<KeyChord> unbound=Set.of();
     private boolean suppressTyped;
@@ -37,7 +38,7 @@ public final class AppShortcuts {
         scene.addEventFilter(KeyEvent.ANY,sceneFilter);
         scene.addEventFilter(ScrollEvent.SCROLL,scrollFilter);
         workspace.stage().focusedProperty().addListener((obs,was,focused) -> {
-            if (!focused) { claimed.clear(); suppressTyped=false; }
+            if (!focused) { claimed.clear(); resetKeys.clear(); suppressTyped=false; }
         });
     }
 
@@ -55,7 +56,7 @@ public final class AppShortcuts {
         for (AppCommand command:commands) command.setStroke(strokes(command,next,values));
         overrides=KeyBindings.normalize(values); bindings=next;
         unbound=Set.copyOf(KeyChord.list(overrides.getOrDefault(KeyBindings.UNBOUND,"")));
-        claimed.clear(); suppressTyped=false;
+        claimed.clear(); resetKeys.clear(); suppressTyped=false;
         if (workspace.chrome()!=null) workspace.chrome().invalidateMenuWidth();
     }
 
@@ -117,7 +118,8 @@ public final class AppShortcuts {
         }
         if (event.getEventType()==KeyEvent.KEY_RELEASED) {
             if (event.getCode()==null) return false;
-            return claimed.remove(new PhysicalKey(event.getCode().getCode(),location));
+            var physical=new PhysicalKey(event.getCode().getCode(),location);
+            return resetKeys.remove(physical) || claimed.remove(physical);
         }
         if (event.getEventType()==KeyEvent.KEY_TYPED) {
             return suppressTyped;
@@ -125,13 +127,13 @@ public final class AppShortcuts {
         if (event.getEventType()==KeyEvent.KEY_PRESSED) {
             if (!KeyChord.actionKey(event.getCode())) return false;
             suppressTyped=false;
-            if (inTerminal && event.getCode()==KeyCode.ENTER
-                    && !event.isControlDown() && !event.isShiftDown() && !event.isAltDown() && !event.isMetaDown()
-                    && workspace.active()!=null && workspace.active().recoverableInputError()) {
-                claimed.add(new PhysicalKey(event.getCode().getCode(),location));
+            var physical=new PhysicalKey(event.getCode().getCode(),location);
+            // Auto-repeat must not advance or submit after a recovery press.
+            if (resetKeys.contains(physical)
+                    || (inTerminal && workspace.active()!=null && workspace.active().resetInputErrorOnKeyPress(event))) {
+                claimed.remove(physical);
+                resetKeys.add(physical);
                 suppressTyped=true;
-                workspace.active().dismissResetCalloutImmediately();
-                workspace.active().send(KeyMnemonic.RESET);
                 return true;
             }
             KeyChord chord;
@@ -159,7 +161,10 @@ public final class AppShortcuts {
             if ((explicitlyUnbound || command==null) && !inTerminal) return false;
             claimed.add(new PhysicalKey(chord.code(),location));
             suppressTyped=true;
-            if (command!=null) command.execute();
+            if (command!=null) {
+                if (command.hostKey==null) command.execute();
+                else if (workspace.active()!=null) command.executeHostShortcut(workspace.active());
+            }
             return true;
         }
         return false;

@@ -113,11 +113,11 @@ public final class UpdateController implements AutoCloseable {
         startupCancel=null;
     }
 
-    void settings() { workspace.preferences("Updates"); }
+    void settings() { workspace.preferences("Check for updates"); }
 
     public void manual() {
         if (closed || workspace.closing()) return;
-        workspace.preferences("Updates");
+        workspace.preferences("Check for updates");
         ensureCheck();
     }
 

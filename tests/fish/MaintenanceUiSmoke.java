@@ -201,6 +201,7 @@ public final class MaintenanceUiSmoke {
         fixture.manualReady();
         edt(() -> {
             Stage dialog=fixture.dialog();
+            fixture.workspace.tutorialPreferences().openTopic("Updates","Startup checks");
             CheckBox patch=(CheckBox)button(dialog,"Include patch updates in startup checks");
             check(!patch.isSelected() && !patch.isDisabled(),"Patch notices are opt-in when checking on startup");
             dialog.setWidth(dialog.getMinWidth()); dialog.setHeight(dialog.getMinHeight());

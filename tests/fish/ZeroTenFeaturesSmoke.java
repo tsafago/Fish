@@ -38,7 +38,7 @@ import fish.security.KioskMode;
  *  3. Startup-error factory reset with Kiosk admin gate; uninstall preserves config and user layouts
  *  4. Independent Windows sign-in shortcuts and Settings export.
  *  5. Admin-controlled Kiosk mode full UI/menu/logo/splitter/zoom/persistence/launch lockdown + live admin unlock
- *  6. Stuck / Reset callout ("Are you stuck? Press Enter or press this button!") with 0ms dismissal on Enter & button
+ *  6. Stuck / Reset callout with immediate dismissal on Enter or the Reset button
  *  7. System-wide installation (-AllUsers) scripts & Preferences > General controls
  */
 public final class ZeroTenFeaturesSmoke {
@@ -394,7 +394,7 @@ public final class ZeroTenFeaturesSmoke {
                             "Typing alpha into signed-numeric field enters recoverable input-inhibited state");
                     FxTestSupport.layout(w);
                     check(active.resetCalloutBox().isVisible(), "Reset callout pops up immediately when Reset appears");
-                    check("Are you stuck? Press Enter or press this button!".equals(active.resetCalloutLabel().getText()),
+                    check("Press Tab or Enter, or click Reset.".equals(active.resetCalloutLabel().getText()),
                             "Reset callout displays exact helpful message");
                     check(!active.resetCalloutButton().isFocusTraversable(),
                             "Reset callout button is non-focus-traversable so TerminalView keeps focus");
@@ -402,6 +402,7 @@ public final class ZeroTenFeaturesSmoke {
                     // 1) Press Enter -> must dismiss synchronously in 0 ms!
                     KeyEvent enterPress = new KeyEvent(active.view(), active.view(), KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false);
                     Event.fireEvent(active.view(), enterPress);
+                    Event.fireEvent(active.view(), new KeyEvent(KeyEvent.KEY_RELEASED, "", "", KeyCode.ENTER, false, false, false, false));
                     check(!active.recoverableInputError() && !active.resetCalloutBox().isVisible(),
                             "Reset callout disappears immediately (0 ms) upon pressing Enter");
 

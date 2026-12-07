@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = '0.10.9'
+$version = '0.10.10'
 $image = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ImageDirectory)
 $distribution = Split-Path -Parent $image
 if ((Split-Path -Leaf $image) -ne 'Fish') { throw 'ImageDirectory must end in Fish (the jpackage application name).' }
@@ -110,6 +110,10 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     if ($LASTEXITCODE -ne 0) { throw 'Clickable function-key label fixture failed.' }
     & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --overlay-paste-only
     if ($LASTEXITCODE -ne 0) { throw 'ACS-style paste fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --terminal-input-only
+    if ($LASTEXITCODE -ne 0) { throw 'Terminal keyboard buffering and mouse fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --aid-error-only
+    if ($LASTEXITCODE -ne 0) { throw 'Rejected host key recovery fixture failed.' }
     & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.SettingsTerminalPreviewSmoke
     if ($LASTEXITCODE -ne 0) { throw 'Settings preview fixture failed.' }
     if ($DedicatedTestDesktop) {

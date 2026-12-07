@@ -210,7 +210,7 @@ public final class TutorialDialog {
                     s("Auto-save status","Valid changes apply right away and persist automatically when the footer shows Saved.","Appearance","apply","settings-applied"));
             case NEW_PROFILE -> List.of(
                     s("Open Profiles","Open Edit > Settings > Profiles to create or edit workstation profiles.","Profiles","list","settings-Profiles"),
-                    s("Create a profile","Click New. Profile changes save automatically.","Profiles","new","profile-new"),
+                    s("Create a profile","Click New profile. Profile changes save automatically.","Profiles","new","profile-new"),
                     s("Name your profile and enter the host","Enter an IBM i hostname or IP address and a name you will recognize.","Profiles","host","profile-address"),
                     s("Choose how to sign in","Choose the sign-in method your workplace uses, then enter any details it requires. Click Next when ready.","Profiles","authentication",""),
                     s("Set a device name (optional)","Enter a device name if your workstation requires one. Otherwise, click Next.","Profiles","device","profile-device"),

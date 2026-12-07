@@ -224,15 +224,22 @@ Without a footer, Reset is a keyboard-reachable, non-focus-stealing corner
 overlay opposite the editing cursor. Hidden status errors use temporary notices.
 Host-busy/disconnected states never receive a false unlock. Alt+drag/context
 menus and keyboard actions remain available when headers are hidden.
-Enter is never remapped to recovery.
-Settings is one visible Edit > Settings action and Ctrl+Comma, with persistent,
-direct category navigation: Appearance, Profiles, Keyboard Shortcuts, General,
-Updates. The modeless dialog shows actual editable controls, not launcher cards.
-Appearance orders workspace theme, selected-profile palette/effect, workspace
-font, pane information and window/focus controls. Its selected-profile scope is
-explicit and never silently switches a pane or changes every saved profile.
+While a terminal input error is recoverable, plain Tab and Enter perform Reset
+only. After release, the next press resumes normal key handling.
+Settings is one visible Edit > Settings action and Ctrl+Comma. Appearance,
+General and Updates open topic lists in the settings rail's content area.
+Subtle rules frame the topic list and separate its options; never leave a lone bottom rule.
+Topic details use a named Back action that restores focus to the originating topic,
+with a visible ring for keyboard navigation. Whitespace separates individual
+controls within a topic; a faint dotted leader connects a setting's label to its
+control when there is room. Rules between rows are reserved for distinct visible sections.
+Profiles, Desktop Shortcuts and Keyboard Shortcuts open their editable controls
+directly. Theme, terminal palette, font/cursor and pane appearance have separate
+topics. Per-profile overrides are edited only in the Profiles workspace.
 One shared profile list/form is embedded in Settings and reused by the operational
-Profiles dialog; only genuinely optional host/device/code-page/Kerberos identity
+Profiles dialog. Settings places a single vertical rule between the picker and
+the editor, with a centered, full-width New profile action below the list.
+Only genuinely optional host/device/code-page/Kerberos identity
 fields live under Advanced. Username/password controls appear only in the proper
 mode. Labels and mnemonics accompany controls. Owned forms, confirmations, errors and System Request
 prompts share custom draggable chrome, Escape dismissal and icon-free content.

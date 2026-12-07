@@ -118,6 +118,7 @@ public class TerminalView extends Region {
     private boolean geometryFit,revealQueued;
     private int surfaceDevX,surfaceDevY;
     private int anchor=-1,end=-1,pressCell=-1;
+    private int firstClickCell=-1,doubleClickPressCell=-1;
     private boolean dragging;
     private boolean functionKeyGesture,functionKeysReady;
     private FunctionKeyHints.Target hoveredFunctionKey,pressedFunctionKey;
@@ -184,7 +185,7 @@ public class TerminalView extends Region {
 
         focusedProperty().addListener((obs,was,focused) -> {
             if (focused) { pane.activate(); restartCursor(); }
-            else { repaintCursor(); updateAnimation(); }
+            else { cancelDoubleClick(); repaintCursor(); updateAnimation(); }
             functionKeyAvailabilityChanged();
         });
         visibleProperty().addListener((o,a,b) -> { updateAnimation(); functionKeyAvailabilityChanged(); });
@@ -205,11 +206,8 @@ public class TerminalView extends Region {
         setOnKeyPressed(event -> {
             suppressTyped[0]=false;
             if (event.isControlDown() && event.isAltDown()) return;
-            if (event.getCode()==KeyCode.ENTER && !event.isControlDown() && !event.isShiftDown() && !event.isAltDown()
-                    && pane.recoverableInputError()) {
+            if (pane.resetInputErrorOnKeyPress(event)) {
                 suppressTyped[0]=true;
-                pane.dismissResetCalloutImmediately();
-                pane.send(KeyMnemonic.RESET);
                 event.consume();
                 return;
             }
@@ -230,7 +228,7 @@ public class TerminalView extends Region {
             KeyMnemonic mnemonic=pane.keys().lookup(event);
             if (mnemonic!=null) {
                 suppressTyped[0]=true;
-                pane.send(mnemonic);
+                pane.keyboard(mnemonic);
                 event.consume();
             }
         });
@@ -241,7 +239,7 @@ public class TerminalView extends Region {
             if (ch!=null && !ch.isEmpty()) {
                 char c=ch.charAt(0);
                 if (c>=32 && c!=127 && c!=65535) {
-                    pane.type(c);
+                    pane.keyboard(c);
                     event.consume();
                 }
             }
@@ -250,14 +248,16 @@ public class TerminalView extends Region {
         boolean[] paneDrag={false};
         double[] pressPt={0,0};
         setOnMousePressed(event -> {
-            if (event.getButton()!=MouseButton.PRIMARY) return;
+            if (event.getButton()!=MouseButton.PRIMARY) { cancelDoubleClick(); return; }
             boolean readyBeforePress=functionKeyClickReady() && !pane.workspace().dismissedMenuOnPress();
+            boolean menuDismissed=pane.workspace().dismissedMenuOnPress();
             functionKeyGesture=false;
             cancelFunctionKeyPress();
             pane.activate();
             requestFocus();
             paneDrag[0]=event.isAltDown() && !pane.kioskActive();
             if (paneDrag[0]) {
+                cancelDoubleClick();
                 restartCursor();
                 pane.beginAltDrag(event);
                 event.consume();
@@ -268,6 +268,10 @@ public class TerminalView extends Region {
             pressCell=position(event.getX(),event.getY());
             dragging=false;
             var hint=plainClick(event) ? functionKeyAt(event.getX(),event.getY()) : null;
+            doubleClickPressCell=!menuDismissed && plainClick(event)
+                    && event.getClickCount()<=2 && hint==null && pane.doubleClickReady()
+                    ? cellInsideGrid(event.getX(),event.getY()) : -1;
+            if (event.getClickCount()!=2 || doubleClickPressCell!=firstClickCell) firstClickCell=-1;
             if (hint!=null) {
                 functionKeyGesture=true;
                 if (readyBeforePress && !selected(hint)) {
@@ -306,6 +310,7 @@ public class TerminalView extends Region {
                 double travel=Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1]);
                 if (functionKeyGesture ? travel<FUNCTION_KEY_CLICK_SLOP : pos==pressCell && travel<4.0) return;
                 dragging=true;
+                cancelDoubleClick();
                 cancelFunctionKeyPress();
                 hoverFunctionKey(null);
                 anchor=pressCell>=0 ? pressCell : pos;
@@ -319,6 +324,7 @@ public class TerminalView extends Region {
         });
         setOnMouseReleased(event -> {
             if (event.getButton()==MouseButton.SECONDARY) {
+                cancelDoubleClick();
                 cancelFunctionKeyPress();
                 hoverFunctionKey(null);
                 pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
@@ -332,10 +338,12 @@ public class TerminalView extends Region {
                 pane.finishAltDrag(event);
                 return;
             }
+            int nextFirstClick=-1;
             if (functionKeyGesture) {
                 var pressed=pressedFunctionKey;
                 cancelFunctionKeyPress();
                 if (!dragging && pressed!=null && plainClick(event) && functionKeyClickReady()
+                        && (!pane.workspace().doubleClickEnter() || event.getClickCount()==1)
                         && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<FUNCTION_KEY_CLICK_SLOP
                         && pressed==functionKeyAt(event.getX(),event.getY())) pane.send(pressed.key());
             } else if (!dragging && pane.screen()!=null && pane.connected()) {
@@ -345,22 +353,33 @@ public class TerminalView extends Region {
                 int gui=target>=0 && target<guiPlane.length ? guiPlane[target] : 0;
                 boolean hotspot=gui>=BUTTON_LEFT && gui<=BUTTON_LAST;
                 repaintCursor();
-                if (hotspot || screen.getCurrentPos()-1!=target) {
+                if (hotspot ? !pane.workspace().doubleClickEnter() || event.getClickCount()==1
+                        : screen.getCurrentPos()-1!=target) {
                     screen.moveCursor(target);
                 }
                 if (!screen.isCursorActive()) screen.setCursorActive(true);
                 anchor=end=-1;
                 restartCursor();
                 pane.updateOia();
+                if (!hotspot && doubleClickPressCell>=0 && plainClick(event) && event.isStillSincePress()
+                        && pane.doubleClickReady() && cellInsideGrid(event.getX(),event.getY())==doubleClickPressCell
+                        && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<FUNCTION_KEY_CLICK_SLOP) {
+                    if (event.getClickCount()==2 && firstClickCell==doubleClickPressCell) {
+                        pane.mouseEnter(doubleClickPressCell);
+                    } else if (event.getClickCount()==1) nextFirstClick=doubleClickPressCell;
+                }
             }
+            cancelDoubleClick();
+            firstClickCell=nextFirstClick;
             pressCell=-1;
             dragging=false;
             functionKeyGesture=false;
         });
         setOnMouseMoved(event -> hoverFunctionKey(functionKeysReady ? functionKeyAt(event.getX(),event.getY()) : null));
-        setOnMouseExited(event -> { hoverFunctionKey(null); cancelFunctionKeyPress(); });
+        setOnMouseExited(event -> { hoverFunctionKey(null); cancelFunctionKeyPress(); cancelDoubleClick(); });
         setOnContextMenuRequested(event -> {
             cancelFunctionKeyPress();
+            cancelDoubleClick();
             hoverFunctionKey(null);
             pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
             event.consume();
@@ -489,6 +508,8 @@ public class TerminalView extends Region {
         pressedFunctionKey=null;
         repaintFunctionKey(old);
     }
+
+    void cancelDoubleClick() { firstClickCell=doubleClickPressCell=-1; }
 
     private void hoverFunctionKey(FunctionKeyHints.Target target) {
         if (target!=null && selected(target)) target=null;
@@ -772,6 +793,14 @@ public class TerminalView extends Region {
         while (row+1<rows && dy>=rowY(row+1)) row++;
         while (row>0 && dy<rowY(row)) row--;
         return row*cols+col;
+    }
+
+    private int cellInsideGrid(double x,double y) {
+        Screen5250 screen=pane.screen();
+        if (screen==null) return -1;
+        ensureGeometry();
+        double dx=(x-originX)*geometryDpiX,dy=(y-originY)*geometryDpiY;
+        return dx>=0 && dy>=0 && dx<colX(screen.getColumns()) && dy<rowY(screen.getRows()) ? position(x,y) : -1;
     }
 
     private void ensureGeometry() {
@@ -1122,12 +1151,22 @@ public class TerminalView extends Region {
     }
 
     private Rectangle functionKeyCap(FunctionKeyHints.Target hint,int cols) {
-        int row=hint.start()/cols,col=hint.start()%cols,end=col+hint.length();
-        int x=colX(col),right=colX(end),y=rowY(row);
-        // Share a single blank cell without letting neighboring caps touch.
-        if (hint.padLeft()) x-=Math.max(0,(x-colX(col-1)-1)/2);
-        if (hint.padRight()) right+=Math.max(0,(colX(end+1)-right-1)/2);
-        return new Rectangle(x,y,right-x,rowY(row+1)-y-1);
+        int row=hint.start()/cols;
+        int y=rowY(row);
+        Rectangle cap=functionKeyCap(hint,cols,baseWidth);
+        cap.y=y;
+        cap.height=rowY(row+1)-y-1;
+        return cap;
+    }
+
+    static Rectangle functionKeyCap(FunctionKeyHints.Target hint,int cols,double cellWidth) {
+        int col=hint.start()%cols,end=col+hint.length();
+        int x=colX(col,cellWidth),right=colX(end,cellWidth);
+        // Use only as much space as both sides can spare, leaving a pixel
+        // between neighbors that share a blank cell. The ink stays on-grid.
+        int pad=hint.padLeft() && hint.padRight()
+                ? Math.max(0,(Math.min(x-colX(col-1,cellWidth),colX(end+1,cellWidth)-right)-1)/2) : 0;
+        return new Rectangle(x-pad,0,right-x+2*pad,0);
     }
 
     private Color functionKeyEdge(Color accent) {

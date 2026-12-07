@@ -9,6 +9,7 @@ import fish.model.StateStore;
 import fish.net.TelnetCodec;
 import java.io.ByteArrayOutputStream;
 import java.net.*;
+import java.nio.charset.Charset;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.Map;
@@ -16,8 +17,13 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javafx.animation.PauseTransition;
+import javafx.event.Event;
+import javafx.event.EventType;
+import javafx.geometry.Point2D;
+import javafx.geometry.Point3D;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Menu;
+import javafx.scene.input.*;
 import javafx.util.Duration;
 import org.tn5250j.framework.tn5250.ScreenOIA;
 import org.tn5250j.keyboard.KeyMnemonic;
@@ -143,6 +149,14 @@ public final class StartupQueueNoticeSmoke {
                     try (Socket a=connect(server,first,false); Socket b=connect(server,second,false)) {
                         operatorReset(w,store,first,second,a,b);
                     }
+                    return;
+                }
+                if (java.util.Arrays.asList(args).contains("--terminal-input-only")) {
+                    terminalInput(w,store,server,first,second);
+                    return;
+                }
+                if (java.util.Arrays.asList(args).contains("--aid-error-only")) {
+                    aidErrorRecovery(w,server,first);
                     return;
                 }
                 byte[] exact=notice("",true,true,false);
@@ -350,10 +364,331 @@ public final class StartupQueueNoticeSmoke {
             fxRun(option::fire);
             await(() -> !store.load().acsStylePaste(),"Overlay opt-out did not persist");
         }
-        await(() -> !pane.connected(),"Fixture peer did not close");
-        if (fx(() -> pane.paste("Z"))) throw new AssertionError("Disconnected pane accepted paste");
-        System.out.println("Overlay paste passed: two anchored rows, tabs, overwrite, field restrictions and no AID.");
-    }
+            await(() -> !pane.connected(),"Fixture peer did not close");
+            if (fx(() -> pane.paste("Z"))) throw new AssertionError("Disconnected pane accepted paste");
+            System.out.println("Overlay paste passed: two anchored rows, tabs, overwrite, field restrictions and no AID.");
+        }
+
+        private static byte[] keyboardScreen(int row,int opcode,boolean read) {
+            return keyboardScreen(row,opcode,read,false);
+        }
+
+        private static byte[] keyboardScreen(int row,int opcode,boolean read,boolean numeric) {
+            var out=new ByteArrayOutputStream();
+            command(out,4,0x40,4,0x11,0,8);
+            field(out,row,10,6,numeric ? 0x43 : 0x40,0x24);
+            field(out,row,24,6,0x40,0x24);
+            at(out,21,3,0x20,"F4=Prompt");
+            if (read) command(out,4,0x52,0,0);
+            return gds(opcode,out.toByteArray());
+        }
+
+        private static void key(SessionPane pane,KeyCode code,boolean ctrl) {
+            for (var type : java.util.List.of(KeyEvent.KEY_PRESSED,KeyEvent.KEY_RELEASED))
+                Event.fireEvent(pane.view(),new KeyEvent(type,"","",code,false,ctrl,false,false));
+        }
+
+        private static void keys(SessionPane pane,String text) {
+            for (char ch:text.toCharArray()) {
+                KeyCode code=KeyCode.valueOf(String.valueOf(ch));
+                Event.fireEvent(pane.view(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",code,false,false,false,false));
+                Event.fireEvent(pane.view(),new KeyEvent(KeyEvent.KEY_TYPED,String.valueOf(ch),"",KeyCode.UNDEFINED,false,false,false,false));
+                Event.fireEvent(pane.view(),new KeyEvent(KeyEvent.KEY_RELEASED,"","",code,false,false,false,false));
+            }
+        }
+
+        private static void click(SessionPane pane,Point2D from,Point2D to,int count,boolean modified) {
+            mouse(pane,MouseEvent.MOUSE_PRESSED,from,count,modified,true);
+            if (!from.equals(to)) mouse(pane,MouseEvent.MOUSE_DRAGGED,to,count,modified,false);
+            mouse(pane,MouseEvent.MOUSE_RELEASED,to,count,modified,from.equals(to));
+        }
+
+        private static void mouse(SessionPane pane,EventType<MouseEvent> type,Point2D point,int count,boolean modified,boolean still) {
+            TerminalView view=pane.view();
+            var picked=new PickResult(view,new Point3D(point.getX(),point.getY(),0),0);
+            var event=new MouseEvent(view,view,type,point.getX(),point.getY(),0,0,MouseButton.PRIMARY,count,
+                    modified,false,false,false,type!=MouseEvent.MOUSE_RELEASED,false,false,false,false,still,picked);
+            Event.fireEvent(view,event);
+        }
+
+        private static Point2D cell(SessionPane pane,int row,int col) throws Exception {
+            TerminalView view=pane.view();
+            double x=(double)field(view,"originX"),y=(double)field(view,"originY");
+            double w=(double)field(view,"baseWidth"),h=(double)field(view,"baseHeight");
+            return new Point2D(x+(col-.5)*w/(double)field(view,"geometryDpiX"),
+                    y+(row-.5)*h/(double)field(view,"geometryDpiY"));
+        }
+
+        private static byte[] aid(Socket peer,int aid,int row,int col) throws Exception {
+            peer.setSoTimeout(3500);
+            byte[] record=DemoHost.clientRecord(peer.getInputStream());
+            if (record.length<13 || (record[12]&255)!=aid || (record[10]&255)!=row || (record[11]&255)!=col)
+                throw new AssertionError("Unexpected AID or cursor: "+java.util.HexFormat.of().formatHex(record));
+            return record;
+        }
+
+        private static boolean ready(SessionPane pane,int row) {
+            return pane.mouseInputReady() && pane.screen().getCurrentRow()==row;
+        }
+
+        private static void aidErrorRecovery(Workspace w,ServerSocket server,SessionPane pane) throws Exception {
+            try (Socket peer=connect(server,pane,false)) {
+                fxRun(() -> {
+                    w.terminalGestures(true,true);
+                    w.clickableFunctionKeys(true);
+                    w.applyShortcuts(Map.of("RESET","ctrl U"));
+                    w.activate(pane);
+                    pane.view().requestFocus();
+                });
+                send(peer,keyboardScreen(3,3,true));
+                await(() -> ready(pane,3),"Initial display did not become ready");
+                var target=fx(() -> {
+                    layout(w);
+                    pane.view().forceSurfaceRender();
+                    return cell(pane,3,25);
+                });
+                fxRun(() -> {
+                    click(pane,target,target,1,false); click(pane,target,target,2,false);
+                    key(pane,KeyCode.F2,false);
+                    keys(pane,"ZZ"); key(pane,KeyCode.ENTER,false);
+                });
+                aid(peer,0xf1,3,25);
+                noEnter(peer);
+                send(peer,keyboardScreen(7,3,true));
+                aid(peer,0x32,7,11);
+                send(peer,DemoScreens.unavailableFunctionKey(7,25));
+                await(() -> pane.recoverableInputError() && pane.resetCalloutBox().isVisible(),"Host error did not show Reset");
+                fxRun(() -> key(pane,KeyCode.U,true));
+                if (fx(() -> pane.recoverableInputError() || !pane.mouseInputReady()))
+                    throw new AssertionError("Reset removed the error but left the AID wait latched");
+                noEnter(peer);
+                fxRun(() -> {
+                    keys(pane,"A");
+                    if (pane.screen().getCharacters()[6*80+24]!='A' || pane.screen().getCharacters()[6*80+10]=='Z')
+                        throw new AssertionError("Fresh typing did not land at the requested error cursor, or queued input leaked; cursor "
+                                +pane.screen().getCurrentRow()+":"+pane.screen().getCurrentCol()
+                                +", input error="+pane.recoverableInputError());
+                });
+                fx(() -> {
+                    pane.view().forceSurfaceRender();
+                    var hint=cell(pane,21,5);
+                    click(pane,hint,hint,1,false);
+                    return null;
+                });
+                aid(peer,0x34,7,26);
+                send(peer,keyboardScreen(9,3,true));
+                await(() -> ready(pane,9),"Display did not reopen after the function-key click");
+                fx(() -> {
+                    var clicked=cell(pane,9,25);
+                    click(pane,clicked,clicked,1,false); click(pane,clicked,clicked,2,false);
+                    return null;
+                });
+                aid(peer,0xf1,9,25);
+                noEnter(peer);
+                send(peer,keyboardScreen(11,2,false),gds(1,new byte[0]));
+                await(() -> waitingOverlay(pane),3,"Display-only/Invite wait should show loading despite the unlocked OIA");
+                fx(() -> {
+                    key(pane,KeyCode.U,true);
+                    keys(pane,"N");
+                    if (pane.mouseInputReady() || pane.doubleClickReady())
+                        throw new AssertionError("Reset must not release a genuine host wait");
+                    var elapsed=(PauseTransition)field(pane.lookup("#host-wait"),"escalation");
+                    elapsed.jumpTo(Duration.seconds(119.8));
+                    return null;
+                });
+                noEnter(peer);
+                await(() -> reconnectShown(pane),3,"Genuine wait should offer Reconnect");
+                send(peer,read(2,0x52));
+                await(() -> ready(pane,11) && pane.screen().getCharacters()[10*80+10]=='N',
+                        "Fresh Read must finish the split invitation and resume input");
+                noEnter(peer);
+
+                send(peer,gds(4,new byte[]{4,2}));
+                peer.setSoTimeout(3500);
+                byte[] saved=DemoHost.clientRecord(peer.getInputStream());
+                if (saved[9]!=4) throw new AssertionError("Expected Save Screen response");
+                fxRun(() -> key(pane,KeyCode.F2,false));
+                aid(peer,0x32,11,12);
+                var error=new ByteArrayOutputStream();
+                command(error,4,0x22,1,40,0x22);
+                error.writeBytes("Function key not available.".getBytes(Charset.forName("Cp037")));
+                send(peer,gds(2,error.toByteArray()));
+                await(pane::recoverableInputError,"Window error code did not enter prehelp");
+                fxRun(() -> {
+                    key(pane,KeyCode.U,true);
+                    if (!ready(pane,11) || pane.screen().getCurrentCol()!=12)
+                        throw new AssertionError("Reset after a window error without IC must retain the input cursor");
+                    key(pane,KeyCode.F2,false);
+                });
+                aid(peer,0x32,11,12);
+                send(peer,DemoScreens.unavailableFunctionKey(11,12),gds(10,new byte[0]));
+                byte[] cancel=DemoHost.clientRecord(peer.getInputStream());
+                if (cancel.length!=10 || cancel[9]!=10) throw new AssertionError("Expected Cancel Invite acknowledgment");
+                fxRun(() -> {
+                    key(pane,KeyCode.U,true);
+                    if (pane.recoverableInputError() || pane.mouseInputReady())
+                        throw new AssertionError("Reset clears the error but must not undo Cancel Invite");
+                    keys(pane,"B"); key(pane,KeyCode.ENTER,false);
+                });
+                byte[] restored=gds(5,java.util.Arrays.copyOfRange(saved,10,saved.length));
+                send(peer,restored,read(2,0x52));
+                noEnter(peer);
+                send(peer,gds(1,new byte[0]));
+                byte[] retried=aid(peer,0xf1,11,13);
+                if (!new String(retried,13,retried.length-13,Charset.forName("Cp037")).contains("B"))
+                    throw new AssertionError("Restored format did not receive input after the split Read/Invite");
+                noEnter(peer);
+            }
+            System.out.println("Rejected F2 recovered after mapped Reset; typing, PF4 and double-click restored. Wait, Cancel Invite and Restore + split Read/Invite preserved.");
+        }
+
+        private static void terminalInput(Workspace w,StateStore store,ServerSocket server,SessionPane pane,SessionPane other) throws Exception {
+            var implicit=store.load();
+            var old=StateStore.properties(implicit);
+            if (old.containsKey("keyboardBuffering") || old.containsKey("doubleClickEnter")
+                    || !implicit.keyboardBuffering() || implicit.doubleClickEnter())
+                throw new AssertionError("Absent input properties must retain upgrade defaults");
+            var explicit=StateStore.properties(implicit.withTerminalInput(false,false,false,true));
+            if (!"false".equals(explicit.getProperty("keyboardBuffering")) || !"true".equals(explicit.getProperty("doubleClickEnter")))
+                throw new AssertionError("Nondefault input properties must serialize explicitly");
+
+            try (Socket a=connect(server,pane,false); Socket b=connect(server,other,false)) {
+                fxRun(() -> { w.activate(pane); pane.view().requestFocus(); });
+                send(a,keyboardScreen(3,3,true));
+                send(b,keyboardScreen(5,3,true));
+                await(() -> ready(pane,3) && other.screen().getCurrentRow()==5,"Input fixtures not ready");
+                fxRun(() -> {
+                    key(pane,KeyCode.ENTER,false);
+                    keys(pane,"AB");
+                    key(pane,KeyCode.TAB,false);
+                    keys(pane,"CX");
+                    key(pane,KeyCode.BACK_SPACE,false);
+                    key(pane,KeyCode.ENTER,false);
+                    keys(pane,"D");
+                    key(pane,KeyCode.F4,false);
+                    key(pane,KeyCode.TAB,true);
+                    if (w.active()==pane || pane.paste("NO"))
+                        throw new AssertionError("App shortcut did not switch panes immediately, or busy paste was accepted");
+                    w.activate(other);
+                    key(other,KeyCode.ENTER,false);
+                });
+                aid(a,0xf1,3,11);
+                aid(b,0xf1,5,11);
+                send(a,keyboardScreen(7,2,false));
+                send(b,keyboardScreen(5,3,true));
+                noEnter(a); noEnter(b);
+                send(a,read(2,0x52));
+                noEnter(a);
+                send(a,gds(1,new byte[0]));
+                byte[] edited=aid(a,0xf1,7,26);
+                String fields=new String(edited,13,edited.length-13,Charset.forName("Cp037"));
+                if (!fields.contains("AB") || !fields.contains("C") || fields.contains("X") || fields.contains("D"))
+                    throw new AssertionError("Buffered edits were not replayed in FIFO order on the next screen: "+fields);
+                noEnter(a);
+                send(a,keyboardScreen(9,3,true));
+                aid(a,0x34,9,12);
+                await(() -> pane.screen().getCharacters()[8*80+10]=='D',"Second screen did not receive the remaining text");
+                noEnter(a);
+
+                fxRun(() -> {
+                    w.activate(pane);
+                    keys(pane,"Q"); key(pane,KeyCode.ENTER,false);
+                    w.preferences("General");
+                    var settings=w.tutorialPreferences().dialog().getScene();
+                    CheckBox buffering=(CheckBox)settings.lookup("#prefs-keyboard-buffering");
+                    CheckBox doubleClick=(CheckBox)settings.lookup("#prefs-double-click-enter");
+                    if (!buffering.isSelected() || doubleClick.isSelected())
+                        throw new AssertionError("Terminal Input shows the wrong setting defaults");
+                    buffering.fire();
+                    if (w.keyboardBuffering()) throw new AssertionError("Buffering did not disable immediately");
+                    w.closeSettings();
+                    keys(pane,"NO"); key(pane,KeyCode.ENTER,false);
+                });
+                await(() -> !store.load().keyboardBuffering(),"Explicit off did not persist");
+                send(a,keyboardScreen(11,3,true));
+                await(() -> ready(pane,11),"Host did not reopen after disabling buffering");
+                noEnter(a);
+                if (fx(() -> pane.screen().getCharacters()[10*80+10]=='Q' || pane.screen().getCharacters()[10*80+10]=='N'))
+                    throw new AssertionError("Disabled or discarded input leaked to the next display");
+
+                fxRun(() -> { layout(w); pane.view().forceSurfaceRender(); });
+                var target=fx(() -> cell(pane,11,25));
+                fxRun(() -> { click(pane,target,target,1,false); click(pane,target,target,2,false); });
+                noEnter(a);
+                fxRun(() -> {
+                    w.preferences("General");
+                    var settings=w.tutorialPreferences().dialog().getScene();
+                    ((CheckBox)settings.lookup("#prefs-double-click-enter")).fire();
+                    ((CheckBox)settings.lookup("#prefs-keyboard-buffering")).fire();
+                    ((CheckBox)settings.lookup("#prefs-clickable-function-keys")).fire();
+                    w.closeSettings();
+                    if (!w.doubleClickEnter() || !w.keyboardBuffering()) throw new AssertionError("Input toggles did not apply");
+                    w.activate(other);
+                    other.view().requestFocus();
+                    click(pane,target,target,1,false);
+                    if (w.active()!=pane) throw new AssertionError("First click did not focus the target pane");
+                });
+                await(() -> store.load().doubleClickEnter() && store.load().keyboardBuffering(),"Input toggles did not persist");
+                noEnter(a);
+                fxRun(() -> click(pane,target,target,2,false));
+                aid(a,0xf1,11,25);
+                fxRun(() -> { click(pane,target,target,1,false); click(pane,target,target,2,false); });
+                send(a,keyboardScreen(11,3,true));
+                await(() -> ready(pane,11),"Mouse fixture did not reopen");
+                noEnter(a); noEnter(b);
+                fx(() -> {
+                    Point2D outside=new Point2D(-1,target.getY()),drag=cell(pane,11,29);
+                    click(pane,outside,outside,1,false); click(pane,outside,outside,2,false);
+                    click(pane,target,target,1,true); click(pane,target,target,2,true);
+                    click(pane,target,target,1,false); click(pane,target,drag,2,false);
+                    if ((int)field(pane.view(),"anchor")<0 || (int)field(pane.view(),"end")<0)
+                        throw new AssertionError("Double-click gesture broke drag selection");
+                    pane.view().forceSurfaceRender();
+                    var hint=cell(pane,21,5);
+                    click(pane,hint,hint,1,false); click(pane,hint,hint,2,false);
+                    return null;
+                });
+                a.setSoTimeout(3500);
+                byte[] function=DemoHost.clientRecord(a.getInputStream());
+                if (function.length<13 || (function[12]&255)!=0x34)
+                    throw new AssertionError("Function-key target must send only its own AID, not Enter");
+                noEnter(a);
+
+                fxRun(() -> {
+                    keys(pane,"Z".repeat(257)); key(pane,KeyCode.ENTER,false);
+                    if (!pane.noticeOverlay().messageText().contains("Keyboard buffer full"))
+                        throw new AssertionError("Buffer overflow was not reported");
+                });
+                send(a,keyboardScreen(13,3,true));
+                await(() -> ready(pane,13),"Host did not reopen after overflow");
+                noEnter(a);
+                if (fx(() -> pane.screen().getCharacters()[12*80+10]=='Z')) throw new AssertionError("Overflow submitted partial input");
+                fxRun(() -> { key(pane,KeyCode.ENTER,false); keys(pane,"XYZ"); key(pane,KeyCode.ENTER,false); });
+                aid(a,0xf1,13,11);
+                send(a,keyboardScreen(14,3,true,true));
+                await(pane::recoverableInputError,"Buffered alpha should hit the normal numeric-field input error");
+                a.setSoTimeout(3500);
+                byte[] error=DemoHost.clientRecord(a.getInputStream());
+                if ((error[7]&255)!=1) throw new AssertionError("Expected the standard operator-error response, not an AID");
+                fxRun(() -> {
+                    key(pane,KeyCode.TAB,false);
+                    if (pane.recoverableInputError()) throw new AssertionError("Tab did not clear the replayed input error");
+                });
+                send(a,keyboardScreen(13,3,true));
+                await(() -> ready(pane,13),"Host did not reopen after a buffered operator error");
+                noEnter(a);
+                if (fx(() -> pane.screen().getCharacters()[12*80+10]=='Y')) throw new AssertionError("Input survived a replay error");
+                fxRun(() -> { key(pane,KeyCode.ENTER,false); keys(pane,"R"); key(pane,KeyCode.ENTER,false); });
+                aid(a,0xf1,13,11);
+            }
+            try (Socket replacement=connect(server,pane,true)) {
+                send(replacement,keyboardScreen(15,3,true));
+                await(() -> ready(pane,15),"Replacement connection did not open");
+                noEnter(replacement);
+                if (fx(() -> pane.screen().getCharacters()[14*80+10]=='R')) throw new AssertionError("Input leaked across reconnect");
+            }
+            System.out.println("Terminal input defaults, persistence, split reads, FIFO/wire, pane isolation, mouse gestures, overflow and reconnect passed.");
+        }
 
     private static void hostWait(ServerSocket server,SessionPane first,SessionPane second) throws Exception {
         try (Socket ready=connect(server,first,false); Socket slow=connect(server,second,false)) {

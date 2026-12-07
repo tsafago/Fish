@@ -939,6 +939,11 @@
       "default": true,
       "type": "boolean"
     },
+    "doubleClickEnter": {
+      "constraints": "Double-click a terminal cell to position the cursor and send Enter when the host is ready.",
+      "default": false,
+      "type": "boolean"
+    },
     "font.family": {
       "constraints": "Automatic or an installed fixed-width family. Local file takes precedence.",
       "default": "Automatic",
@@ -1011,6 +1016,11 @@
     },
     "info.status": {
       "constraints": "true or false; hidden/empty information rows reserve no band.",
+      "default": true,
+      "type": "boolean"
+    },
+    "keyboardBuffering": {
+      "constraints": "Keep terminal keystrokes in memory while the host is busy and replay them when it requests input.",
       "default": true,
       "type": "boolean"
     },

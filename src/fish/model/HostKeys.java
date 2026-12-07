@@ -61,7 +61,7 @@ public class HostKeys {
         return "F1-F12: F1-F12     Shift+F1-F12: F13-F24\n"
                 + "Enter / Keypad Enter: Enter     Ctrl+Enter: Field Exit\n"
                 + "Keypad +/-: Field +/-     Escape: Attention\n"
-                + "Ctrl+R: Reset     Enter during a local input error: Reset only\n"
+                + "Ctrl+R: Reset     Tab or Enter during a recoverable input error: Reset only\n"
                 + "Shift+Escape: System Request     Pause: Clear\n"
                 + "Ctrl+Backspace: Clear     Alt+F1 / Ctrl+H: Help\n"
                 + "Shift+Insert: Dup     Ctrl+Pause: Host print\n"

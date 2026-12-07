@@ -4,7 +4,7 @@
 
 Ask your administrator for your IBM i address and sign-in method. Use Fish on your organization's trusted network or VPN.
 
-1. Open **Edit > Settings > Profiles**. Choose a profile or click **New**.
+1. Open **Edit > Settings > Profiles**. Choose a profile or click **New profile**.
 2. Fill in **Profile name** and **IBM i address**. Leave **Device name** blank unless you were given one.
 3. Use Windows sign-in if your administrator set it up. For a password login, choose **Password / manual**.
 4. Choose the profile next to **+** in the main window, then click **+** to connect.
@@ -13,9 +13,13 @@ If Fish can't connect, check the address and your VPN, then click **Reconnect**.
 
 Open **Help > Tutorials** for an interactive guide. Follow the highlighted control or click **Next** to move on. **Finish** completes the guide; the title-bar **X** ends it early.
 
-Under **Edit > Settings > General**, **Skip the message queue in-use notice** is on by default. This experimental option presses Enter once per connection for the specific English notice that the message queue is allocated to another job, after the host requests input on that display. Other program messages stay on screen.
+Under **Edit > Settings > General > When Fish opens**, **Skip the message queue in-use notice** is on by default. This experimental option presses Enter once per connection for the specific English notice that the message queue is allocated to another job, after the host requests input on that display. Other program messages stay on screen.
 
 Under **Edit > Settings > General > Terminal input**, turn on **Automatically reset local input errors** to keep typing after a rejected key, such as a letter in a numeric-only field, Backspace at the start of a field, or Delete in a protected area. Fish briefly shows a notification instead of a Reset button. A paste stops at the first rejected character: what was already entered stays, and Fish doesn't retry or continue the paste. Host errors and host-busy states aren't cleared. This option is off by default.
+
+**Keyboard buffering** is on by default. You can type, navigate, and press Enter or function keys while a connected host is busy. Fish holds up to 256 keystrokes in that pane and replays them in order when the host requests input. Fish discards the buffer on an input error, overflow, disconnect, or when you turn the setting off. Clipboard pastes and app shortcuts aren't buffered.
+
+**Double-click to send Enter** is off by default. Double-click a terminal cell to place the cursor there and send Enter when the host is ready. This doesn't queue clicks or change how function-key buttons work.
 
 **Use ACS-style paste** (off by default) overlays clipboard text instead of typing it in sequence. Each clipboard line starts at the original cursor column on the next screen row; CRLF, CR and LF are line breaks. Spaces advance through protected gaps or overwrite a visible input cell, and Tab skips to the next eligible field on that row. Other characters skip protected gaps to the next visible input cell, but never wrap into another screen row. If there is no room, or a field rejects a character, Fish stops and leaves earlier edits in place. Non-display, bypass, selection, continued, signed-numeric and Auto Enter fields are skipped. This is a local overlay, not a full reproduction of IBM ACS paste options; Fish never submits the pasted record for you.
 
@@ -25,13 +29,11 @@ If Fish leaves that notice on screen, launch with `--diagnose-startup-notice`. S
 
 ## Using the terminal
 
-Click a pane to type. **Tab** moves between host fields; **Enter** sends your entry. If the keyboard locks after a typing mistake, press **Reset**.
-
-If Fish is waiting for the host, three dots appear after about a second. If there is still no response after ten seconds, you can choose **Reconnect** for that pane. Reconnecting ends the current session; Fish never reconnects automatically from this message.
+Click a pane to type. **Tab** moves between host fields; **Enter** sends your entry. If a typing mistake or a host-rejected function key locks the terminal, use the **Reset** button or press **Tab**, **Enter**, or your Reset shortcut. This clears the error without submitting or retrying buffered keystrokes.
 
 Drag to select text. Right-click for **Copy** and **Paste**. Press **Escape** or click outside the menu to close it.
 
-The waiting dots appear after a short host delay. If the host has still not responded after two minutes, Fish offers **Reconnect** where permitted; it never reconnects automatically from this notice.
+If Fish is waiting for the host, three dots appear after about a second. Reset does not unlock a real host wait. Choose **Session > Reconnect** if you do not want to wait, or use the pane's **Reconnect** button when it appears after two minutes, where permitted. Reconnecting ends the session and discards unsent input.
 
 Open **Help > Keyboard reference** to find a key or change a shortcut.
 
@@ -49,10 +51,10 @@ Arrange the panes and position the window, then open **Settings > Desktop Shortc
 
 ## Appearance and updates
 
-In **Settings > Appearance > App theme**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. Set **Default terminal color** in **Appearance**. Select **Edit color** to reveal the custom hue and hex controls; changing either selects **Custom color**. In **Profiles**, set the selected profile's **Terminal color** and **Terminal effect**, or choose **Use default** to follow Appearance. Existing explicit palettes stay as they are.
+In **Settings > Appearance > Window appearance**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. Set **Default terminal color** in **Appearance > Terminal colors**. Select **Edit color** to reveal the custom hue and hex controls; changing either selects **Custom color**. In **Profiles**, set the selected profile's **Terminal color** and **Terminal effect**, or choose **Use default** to follow Appearance. Existing explicit palettes stay as they are.
 
 The active pane's outline highlights its existing edges without taking up space; you can turn it off in **Appearance**. **Keep a faint cursor while it blinks** is on by default so you can still find the cursor between blinks.
 
-Under **Settings > General > Default Fish shortcut**, choose **Restore the last session** (the default) or a layout made in **Shortcuts**. If the matching Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session. Custom layout shortcuts always open their own layout.
+Under **Settings > General > When Fish opens**, use **Default Fish shortcut** to restore the last session (the default) or a layout made in **Desktop Shortcuts**. If the matching Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session. Custom layout shortcuts always open their own layout.
 
-**Settings > Updates** checks for a newer Fish and shows what's changed. When Fish opens, it looks for newer minor or major releases. Turn on **Include patch updates in startup checks** if you also want notices for patches on your current release line. **Check for updates** always includes patches in your update channel. Updating closes active sessions; you can also turn off startup checks entirely.
+**Settings > Updates > Release channel** lets you choose eligible releases, check for a newer Fish and read release notes. Under **Startup checks**, turn on **Include patch updates in startup checks** if you want notices for patches on your current release line, or turn off startup checks entirely. **Check for updates** always includes patches in your update channel. Updating closes active sessions.

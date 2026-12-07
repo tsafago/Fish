@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.9";
+    public static final String VERSION = "0.10.10";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");
@@ -109,12 +109,13 @@ public final class Main {
                 } catch (Throwable ignored) {}
             });
             StateStore store=claim.store();
-            DemoHost host = demonstration ? new DemoHost() : null;
+            DemoHost host = demonstration ? DemoHost.interactive() : null;
             openedHost=host;
             StateStore.State savedDemo=demonstration && supplied!=null && Files.isRegularFile(store.file()) ? store.load() : null;
             StateStore.State state=demonstration
                     ? demoState(Objects.requireNonNull(host).port()).withTerminalInput(
-                            savedDemo!=null && savedDemo.clickableFunctionKeys(),savedDemo!=null && savedDemo.acsStylePaste())
+                            savedDemo!=null && savedDemo.clickableFunctionKeys(),savedDemo!=null && savedDemo.acsStylePaste(),
+                            savedDemo==null || savedDemo.keyboardBuffering(),savedDemo!=null && savedDemo.doubleClickEnter())
                     : WorkspaceRecovery.load(store);
             if (state==null) { claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return; }
             UUID launchLayout=defaultShortcut && !KioskMode.isEnabled()

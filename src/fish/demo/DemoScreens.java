@@ -81,6 +81,12 @@ public final class DemoScreens {
         out.writeBytes(payload);
         return out.toByteArray();
     }
+    public static byte[] unavailableFunctionKey(int row,int col) {
+        var error=new ByteArrayOutputStream();
+        command(error,4,0x21,0x13,row,col,0x22);
+        error.writeBytes("F2 is not available on this demo screen. Press Reset.".getBytes(EBCDIC));
+        return gds(2,error.toByteArray());
+    }
     public static void at(ByteArrayOutputStream out,int row,int col,int attr,String text) {
         command(out,0x11,row,col,attr);
         out.writeBytes(text.getBytes(EBCDIC));

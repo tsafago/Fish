@@ -109,29 +109,29 @@ public final class CustomizationSmoke {
         FxTestSupport.layout(prefs.dialog());
         var editor=prefs.profiles;
         var colors=editor.terminalColorCombo();
-        var hex=editor.terminalColorHex();
+        var hue=editor.terminalColorHue();
         check(colors.getItems().contains(Preferences.CUSTOM_COLOR),
                 "Text palette dropdown includes Custom color alongside built-in palettes.");
         colors.setValue(Preferences.CUSTOM_COLOR);
         BufferedImage beforeColor=paint(pane.view());
-        check(hex.getText().equals(Profile.formatCustomColor(HostPalette.primaryPreviewRgb(savedProfileTheme))),
+        check(Profile.formatCustomColor(HostPalette.primaryPreviewRgb(savedProfileTheme)).equals(w.active().profile().theme()),
                 "The first custom selection starts from the profile's palette, not a hardcoded hue.");
-        hex.setText("#596cd2");
-        check("#596CD2".equals(w.active().profile().theme()),"A selected arbitrary RGB color updates the profile immediately.");
-        hex.setText("#34");
-        check("#596CD2".equals(w.active().profile().theme()),"Incomplete hex input never overwrites the saved color.");
+        hue.setValue(230);
+        String custom=Profile.formatCustomColor(Color.HSBtoRGB(230/360f,.72f,.93f));
+        check(custom.equals(w.active().profile().theme()),"Picking a hue updates the profile immediately.");
         BufferedImage afterRoyal=paint(pane.view());
         check(different(beforeColor,afterRoyal),"Choosing a primary color repaints terminal ink immediately.");
 
         colors.setValue("Amber");
         check("Amber".equals(w.active().profile().theme()),"A built-in palette restores its original name.");
         colors.setValue(Preferences.CUSTOM_COLOR);
-        check("#596CD2".equals(w.active().profile().theme()),"Returning to custom restores this profile's last picked color.");
+        check(custom.equals(w.active().profile().theme()),"Returning to custom restores this profile's last picked color.");
         Profile other=w.profileList().stream().filter(p -> !p.id().equals(pane.profile().id())).findFirst().orElseThrow();
         editor.profileListView().getSelectionModel().select(other);
         check(other.theme().equals(colors.getValue()),"Switching profiles restores the other named palette.");
         editor.profileListView().getSelectionModel().select(pane.profile());
-        check("#596CD2".equals(hex.getText()),"Switching back restores the exact color without altering either profile.");
+        check(Math.abs(hue.getValue()-230)<1 && custom.equals(pane.profile().theme()),
+                "Switching back restores the exact color without altering either profile.");
         for (String fxName:Profile.EFFECTS) {
             editor.terminalEffectCombo().setValue(fxName);
             BufferedImage fxImg=paint(pane.view());

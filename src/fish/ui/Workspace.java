@@ -252,6 +252,7 @@ public final class Workspace {
     private StateStore.Tutorial tutorialStatus;
     private TutorialDialog tutorial;
     private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste;
+    private boolean keyboardBuffering,doubleClickEnter;
     private boolean menuDismissalPress,popupAutoHiding;
     private UUID startupLayout;
     private UpdateSettings updateSettings;
@@ -291,6 +292,8 @@ public final class Workspace {
         autoResetTypingErrors=state.autoResetTypingErrors();
         clickableFunctionKeys=state.clickableFunctionKeys();
         acsStylePaste=state.acsStylePaste();
+        keyboardBuffering=state.keyboardBuffering();
+        doubleClickEnter=state.doubleClickEnter();
         updateSettings=state.updates();
         keyboardRecovery=state.keyboardRecovery();
         addProfile=state.addProfile();
@@ -824,6 +827,19 @@ public final class Workspace {
     boolean autoResetTypingErrors() { return autoResetTypingErrors; }
     boolean clickableFunctionKeys() { return clickableFunctionKeys; }
     boolean acsStylePaste() { return acsStylePaste; }
+    boolean keyboardBuffering() { return keyboardBuffering; }
+    boolean doubleClickEnter() { return doubleClickEnter; }
+    void terminalGestures(boolean buffering,boolean doubleClick) {
+        if (keyboardBuffering==buffering && doubleClickEnter==doubleClick) return;
+        applyTerminalGestures(buffering,doubleClick);
+        changed();
+    }
+    private void applyTerminalGestures(boolean buffering,boolean doubleClick) {
+        if (keyboardBuffering && !buffering) panes.values().forEach(SessionPane::clearTypeAhead);
+        if (doubleClickEnter!=doubleClick) panes.values().forEach(p -> p.view().cancelDoubleClick());
+        keyboardBuffering=buffering;
+        doubleClickEnter=doubleClick;
+    }
     void acsStylePaste(boolean value) {
         if (acsStylePaste==value) return;
         acsStylePaste=value;
@@ -1217,7 +1233,7 @@ public final class Workspace {
         stateBuildCount++;
         return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
-                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste);
+                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
     }
 
     private Map<UUID,SavedLayout.Display> displayState() {
@@ -2239,6 +2255,7 @@ public final class Workspace {
         autoResetTypingErrors=value.autoResetTypingErrors();
         applyClickableFunctionKeys(value.clickableFunctionKeys());
         acsStylePaste=value.acsStylePaste();
+        applyTerminalGestures(value.keyboardBuffering(),value.doubleClickEnter());
         shortcuts.apply(value.shortcuts(),profileList());
         if (!previous.font().equals(appearance.font())) resolveFont();
         for (SessionPane pane:panes.values()) {

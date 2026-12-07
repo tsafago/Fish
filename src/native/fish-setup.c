@@ -40,6 +40,7 @@
 #define OPTIONS 106
 #define MINIMIZE 107
 #define DETAILS 108
+#define COPY_DETAILS 109
 #define FISH_PARTIAL_FOLDER 0x20000001
 #define FISH_UPGRADE L"{55B0674D-E226-46CB-852F-6BEDDD35A74B}"
 static COLORREF background=RGB(17,21,25),panel=RGB(25,31,37),text=RGB(229,234,240),
@@ -47,7 +48,7 @@ static COLORREF background=RGB(17,21,25),panel=RGB(25,31,37),text=RGB(229,234,24
 static unsigned option_paints=0;
 typedef struct { char magic[16]; ULONGLONG length; BYTE hash[32]; } Footer;
 _Static_assert(sizeof(Footer)==56,"Payload footer layout");
-static HWND window,folder,change,install,cancel,open_app,options,minimize,description,progress_bar,details_button;
+static HWND window,folder,change,install,cancel,open_app,options,minimize,description,progress_bar,details_button,copy_button;
 static HFONT body_font,title_font,medium_font;
 static HBRUSH field_brush;
 static IAccPropServices *accessible_properties;
@@ -427,8 +428,23 @@ static void installed_location(void) {
     normalize_destination();
     trim_trailing_slash(user_default_dest);
 }
-static void show_details(HWND hwnd) {
-    WCHAR explanation[330],message[2000],setup_path[MAX_PATH]=L"",transaction[80]=L"";
+static BOOL copy_details(HWND hwnd,const WCHAR *message) {
+    size_t bytes=(wcslen(message)+1)*sizeof(WCHAR);
+    HGLOBAL data=GlobalAlloc(GMEM_MOVEABLE,bytes);
+    if (!data) return FALSE;
+    void *buffer=GlobalLock(data);
+    if (buffer) {
+        memcpy(buffer,message,bytes); GlobalUnlock(data);
+        if (OpenClipboard(hwnd)) {
+            BOOL copied=EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,data);
+            CloseClipboard();
+            if (copied) return TRUE;
+        }
+    }
+    GlobalFree(data); return FALSE;
+}
+static void details_text(WCHAR message[2000]) {
+    WCHAR explanation[330],setup_path[MAX_PATH]=L"",transaction[80]=L"";
     if (!*problem_path) GetModuleFileNameW(NULL,setup_path,MAX_PATH);
     DWORD code=problem_code ? problem_code : setup_result;
     DWORD chars=FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS,NULL,code,0,
@@ -438,11 +454,10 @@ static void show_details(HWND hwnd) {
             : L"Windows did not provide an additional description.");
     if (problem_code && setup_result && problem_code!=setup_result)
         swprintf(transaction,80,L"\nOriginal setup result: %lu (0x%08lX)",(unsigned long)setup_result,(unsigned long)setup_result);
-    swprintf(message,2000,L"%ls\n\nStep: %ls\nInstall folder: %.259ls\nPath: %.259ls\nWindows code: %lu (0x%08lX)\n%ls%ls%ls%ls",
-        status,problem_step ? problem_step : L"Run Windows Installer",destination,
+    swprintf(message,2000,L"%ls\n\nStep: %ls\nPath: %.259ls\nWindows code: %lu (0x%08lX)\n%ls%ls%ls%ls",
+        status,problem_step ? problem_step : L"Run Windows Installer",
         *problem_path ? problem_path : setup_path,(unsigned long)code,(unsigned long)code,explanation,transaction,
         *quarantine_path ? L"\n\nOriginal files kept at:\n" : L"",quarantine_path);
-    MessageBoxW(hwnd,message,L"Fish setup details",MB_OK|MB_ICONINFORMATION);
 }
 static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
     switch (message) {
@@ -456,10 +471,11 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             open_app=BUTTON(OPEN_APP,L"Open Fish when finished",BS_AUTOCHECKBOX);
             install=BUTTON(INSTALL,L"Install",BS_PUSHBUTTON);
             details_button=BUTTON(DETAILS,L"Details",BS_PUSHBUTTON);
+            copy_button=BUTTON(COPY_DETAILS,L"Copy details",BS_PUSHBUTTON);
             #undef BUTTON
             description=CreateWindowW(L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,0,0,0,0,hwnd,NULL,NULL,NULL);
             progress_bar=CreateWindowW(PROGRESS_CLASSW,L"Installation progress",WS_CHILD|WS_CLIPSIBLINGS|PBS_MARQUEE,0,0,0,0,hwnd,NULL,NULL,NULL);
-            HWND buttons[]={change,options,install,cancel,minimize,details_button};
+            HWND buttons[]={change,options,install,cancel,minimize,details_button,copy_button};
             for (unsigned i=0;i<sizeof(buttons)/sizeof(buttons[0]);i++)
                 if (!buttons[i] || !SetWindowSubclass(buttons[i],skin_proc,2,0)) return -1;
             if (!folder || !description || !progress_bar || !SetWindowSubclass(description,skin_proc,3,0)
@@ -590,7 +606,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 busy=FALSE; stop_frames();
                 offer_quarantine=wp==FISH_PARTIAL_FOLDER;
                 can_retry=wp==ERROR_CANCELLED || wp==ERROR_ACCESS_DENIED || wp==ERROR_SHARING_VIOLATION || wp==ERROR_LOCK_VIOLATION ||
-                    wp==ERROR_INSTALL_ALREADY_RUNNING || (demo && wp==ERROR_INSTALL_FAILURE);
+                    wp==ERROR_INSTALL_ALREADY_RUNNING || wp==ERROR_INSTALL_FAILURE || wp==ERROR_PRODUCT_VERSION;
                 if (offer_quarantine) wcscpy(status,L"An incomplete Fish folder is blocking installation. Set it aside to keep its files and install a fresh copy.");
                 else if (wp==ERROR_CANCELLED) wcscpy(status,L"Installation was cancelled. No permanent cleanup was performed.");
                 else if (wp==ERROR_ACCESS_DENIED) wcscpy(status,L"Windows denied access. See Details for the step and path before retrying.");
@@ -599,9 +615,11 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 else if (wp==ERROR_INSTALL_SOURCE_ABSENT) wcscpy(status,L"Windows needs the original Fish MSI (1612). Use that build's repair source or run the portable ZIP.");
                 else if (wp==ERROR_FAIL_REBOOT_REQUIRED) wcscpy(status,L"Restart Windows, then run setup again to finish repairing Fish.");
                 else if (wp==ERROR_BAD_CONFIGURATION) wcscpy(status,L"Installation records disagree. Use the original folder and install scope, or run the portable ZIP.");
-                else if (wp==ERROR_DIR_NOT_EMPTY || wp==ERROR_REPARSE_POINT_ENCOUNTERED || wp==ERROR_BAD_PATHNAME) {
+                else if (wp==ERROR_DIR_NOT_EMPTY || wp==ERROR_REPARSE_POINT_ENCOUNTERED || wp==ERROR_BAD_PATHNAME ||
+                        wp==ERROR_DIRECTORY || wp==ERROR_TOO_MANY_LINKS) {
                     wcscpy(status,wp==ERROR_DIR_NOT_EMPTY ? L"Setup cannot safely replace this folder."
-                        : wp==ERROR_REPARSE_POINT_ENCOUNTERED ? L"The folder contains a link or junction."
+                        : wp==ERROR_REPARSE_POINT_ENCOUNTERED || wp==ERROR_TOO_MANY_LINKS ? L"The folder contains a linked path."
+                        : wp==ERROR_DIRECTORY ? L"A file and a folder need the same path."
                         : L"Setup needs a regular local folder.");
                     wcscat(status,location_controls() ? L" Choose another folder in Installation options or use the portable ZIP."
                         : L" See Details. Use the portable ZIP if the location cannot be repaired.");
@@ -609,14 +627,16 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                 else if (wp==ERROR_ALREADY_EXISTS) wcscpy(status,L"Check the Fish shortcuts on your Desktop and Start menu. Move any unrelated link aside, then retry.");
                 else if (wp==ERROR_TIMEOUT) wcscpy(status,L"Windows Installer is still working. Wait for it to finish before retrying.");
                 else if (wp==ERROR_CRC) wcscpy(status,L"Setup could not verify its repair source. Get a fresh copy of setup, then retry.");
-                else if (wp==ERROR_PRODUCT_VERSION) wcscpy(status,L"The installed version could not be verified. Fish was not opened.");
+                else if (wp==ERROR_PRODUCT_VERSION) wcscpy(status,L"Fish couldn't verify the installed files. Retry to repair them from this installer.");
+                else if (wp==ERROR_INSTALL_FAILURE) wcscpy(status,L"Windows Installer couldn't finish. Close apps using Fish files, then retry. Details shows the Windows code.");
                 else swprintf(status,512,L"Setup stopped (Windows code %lu). Check the Windows Application log under MsiInstaller.",(unsigned long)wp);
                 if (*quarantine_path) {
-                    can_retry=FALSE;
+                    if (wp!=ERROR_PRODUCT_VERSION) can_retry=FALSE;
                     wcscat(status,L" The original folder was kept; see Details.");
                 }
                 SetWindowTextW(install,offer_quarantine ? L"Set aside" : L"Retry");
             }
+            SetWindowTextW(copy_button,L"Copy details");
             issue=TRUE; layout(); SetFocus(IsWindowVisible(install) ? install : details_button); return 0;
         case WM_COMMAND:
             if (closing_since || HIWORD(wp)!=BN_CLICKED) return 0;
@@ -637,7 +657,15 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                             start_install(TRUE);
                     } else start_install(FALSE);
                     break;
-                case DETAILS: if (issue && !busy) show_details(hwnd); break;
+                case DETAILS:
+                case COPY_DETAILS:
+                    if (issue && !busy) {
+                        WCHAR details[2000]; details_text(details);
+                        if (LOWORD(wp)==COPY_DETAILS && copy_details(hwnd,details))
+                            SetWindowTextW(copy_button,L"Copied");
+                        else MessageBoxW(hwnd,details,L"Fish setup details",MB_OK|MB_ICONINFORMATION);
+                    }
+                    break;
                 case CANCEL: SendMessageW(hwnd,WM_CLOSE,0,0); break;
                 case MINIMIZE: ShowWindow(hwnd,SW_MINIMIZE); break;
                 case OPTIONS:

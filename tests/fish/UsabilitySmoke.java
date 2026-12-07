@@ -230,7 +230,8 @@ public final class UsabilitySmoke {
         String html=page.htmlSnapshot();
         String rendered=page.plainText();
         check(html.contains("<strong") && html.contains("<ol"),"Quick guide formats its numbered sign-in instructions.");
-        check(rendered.contains("host address") && !rendered.contains("**"),"Sign-in instructions have no raw markup.");
+        check(rendered.contains("IBM i address") && rendered.contains("New profile") && !rendered.contains("**"),
+                "Sign-in instructions use current Profiles labels without raw markup.");
         ((TextField)field(manual,"find")).setText("desktop shortcut");
         check(((List<?>)field(manual,"index")).size()>0,"Quick guide finds desktop shortcut instructions.");
         ((TextField)field(manual,"find")).setText(""); image(manual.stage(),"quick-guide-100",1);

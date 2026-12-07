@@ -59,7 +59,7 @@ public final class BetaSettingsSmoke {
                 cs.setValue(Appearance.CursorStyle.OUTLINE);
                 ProfilesEditor profiles=(ProfilesEditor)field(p,"profiles");
                 profiles.deviceField().setText("DSP1140");
-                check(w.profileList().getFirst().theme().equals("Azure vivid") && peer.profileList().getFirst().theme().equals("Azure vivid")
+                check(w.appearanceSettings().terminalPalette().equals("Azure vivid") && peer.appearanceSettings().terminalPalette().equals("Azure vivid")
                         && peer.connectOnStartup() && peer.appearanceSettings().cursorStyle()==Appearance.CursorStyle.OUTLINE
                         && peer.profileList().getFirst().device().equals("DSP1140"),
                         "Rendering/shared state must advance while an older generation's disk write is blocked");
@@ -72,7 +72,7 @@ public final class BetaSettingsSmoke {
             UsabilityIterationSmoke.settle(() -> !p.saving(),"Latest applied generation did not persist");
             StateStore.State state=f.store.load();
             check(state.appearance().cursorStyle()==Appearance.CursorStyle.OUTLINE && state.connectOnStartup()
-                    && !state.highlightActive() && state.profiles().getFirst().theme().equals("Azure vivid")
+                    && !state.highlightActive() && state.appearance().terminalPalette().equals("Azure vivid")
                     && state.profiles().getFirst().device().equals("DSP1140"),
                     "Older acknowledgement never loses newer edits/rebased shared changes");
             check(edt(() -> ((Label)field(p,"error")).getText().equals("Saved")),"Only latest durable generation reports Saved");
@@ -97,6 +97,7 @@ public final class BetaSettingsSmoke {
                 }
                 edt(() -> {
                     Workspace w=f.first(); paint(w); w.preferences("Appearance"); Preferences p=w.tutorialPreferences();
+                    p.openTopic("Appearance","Window appearance");
                     @SuppressWarnings("unchecked") ComboBox<Object> theme=(ComboBox<Object>)field(p,"theme");
                     FxTestSupport.layout(p.dialog());
                     double wBefore=theme.getWidth(),hBefore=theme.getHeight();
@@ -105,14 +106,19 @@ public final class BetaSettingsSmoke {
                     check(Math.abs(theme.getWidth()-wBefore)<=1 && Math.abs(theme.getHeight()-hBefore)<=1,
                             "Color-only theme choice preserves control layout");
                     @SuppressWarnings("unchecked") ComboBox<String> palette=(ComboBox<String>)field(p,"palette");
-                    change(f,p,"palette",() -> palette.setValue("Amber"),() -> w.profileList().getFirst().theme().equals("Amber"));
+                    p.openTopic("Appearance","Terminal colors");
+                    change(f,p,"palette",() -> palette.setValue("Amber"),() -> w.appearanceSettings().terminalPalette().equals("Amber"));
                     @SuppressWarnings("unchecked") ComboBox<String> family=(ComboBox<String>)field(p,"family");
+                    p.openTopic("Appearance","Font and cursor");
                     change(f,p,"font",() -> family.setValue("Consolas"),() -> w.appearanceSettings().font().family().equals("Consolas"));
                     CheckBox chrome=(CheckBox)field(p,"window");
+                    p.openTopic("Appearance","Panes and motion");
                     change(f,p,"outline",chrome::fire,() -> !w.appearanceSettings().windowOutline());
                     @SuppressWarnings("unchecked") ComboBox<Appearance.CursorStyle> cursor=(ComboBox<Appearance.CursorStyle>)field(p,"cursorStyle");
+                    p.openTopic("Appearance","Font and cursor");
                     change(f,p,"cursor",() -> cursor.setValue(Appearance.CursorStyle.FILLED),() -> w.appearanceSettings().cursorStyle()==Appearance.CursorStyle.FILLED);
                     CheckBox startup=(CheckBox)field(p,"startup");
+                    p.openTopic("General","When Fish opens");
                     change(f,p,"general",startup::fire,w::connectOnStartup);
                     return null;
                 });

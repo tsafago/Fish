@@ -99,6 +99,20 @@ public final class FunctionKeyHintsSmoke {
                                 && Math.rint(right*cell)-b.x==b.x+b.width-Math.rint(rightEnd*cell),
                         "Adjacent F3/F4 caps have uneven insets at cell width "+cell);
                 check(a.x+a.width<b.x,"Neighboring caps share clickable pixels");
+                // Every character keeps its own cell, so equal side padding means the cap reaches the same
+                // distance past the label's cells for a short key and a long one.
+                var lone=new FunctionKeyHints.Target(40,3,org.tn5250j.keyboard.KeyMnemonic.PF22,false,true,true);
+                var wide=new FunctionKeyHints.Target(50,29,org.tn5250j.keyboard.KeyMnemonic.PF10,false,true,true);
+                var loneCap=TerminalView.functionKeyCap(lone,80,cell);
+                var wideCap=TerminalView.functionKeyCap(wide,80,cell);
+                double shortPad=Math.rint(40*cell)-loneCap.x,longPad=Math.rint(50*cell)-wideCap.x;
+                check(shortPad==longPad && shortPad>=3 && shortPad==TerminalView.functionKeyPadding(cell)
+                                && loneCap.x+loneCap.width-Math.rint(43*cell)==shortPad && wideCap.x+wideCap.width-Math.rint(79*cell)==longPad,
+                        "Short and long keys need the same side padding at cell width "+cell+": "+shortPad+" vs "+longPad);
+                // Keys two cells apart keep more than a cell between their caps.
+                var next=new FunctionKeyHints.Target(45,3,org.tn5250j.keyboard.KeyMnemonic.PF23,false,true,true);
+                check(TerminalView.functionKeyCap(next,80,cell).x-(loneCap.x+loneCap.width)>cell,
+                        "Keys the host put two cells apart must stay clearly separate at cell width "+cell);
             }
         }
     }
@@ -255,8 +269,8 @@ public final class FunctionKeyHintsSmoke {
                         mouse(first,MouseEvent.MOUSE_MOVED,point(first,20,0,.5,.5));
                         BufferedImage normal=first.view().paintToImage(1.25);
                         int label=TerminalView.visibleText(first.screen(),-1,-1).split("\\R")[21].indexOf("F22");
-                        var top=point(first,21,label+1,.5,0);
-                        int x=(int)Math.round(top.getX()*1.25),y=(int)Math.round(top.getY()*1.25);
+                        var cap=first.view().functionKeyBounds(21*first.screen().getColumns()+label+1);
+                        int x=(int)Math.round(cap.getCenterX()*1.25),y=(int)Math.round(cap.getMinY()*1.25);
                         int border=normal.getRGB(x,y),face=normal.getRGB(x,y+1);
                         check(HostPalette.contrastRatio(border,face)>=3,"Default label border must be at least 3:1 against its face: "
                                 +Integer.toHexString(border)+"/"+Integer.toHexString(face)+" @"+x+","+y

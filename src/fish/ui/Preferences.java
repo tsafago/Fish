@@ -30,6 +30,8 @@ import fish.security.KioskMode;
 public final class Preferences {
     public static final List<String> CATEGORIES=List.of("Appearance","Profiles","Shortcuts","Keyboard Shortcuts","General","Updates");
     public static final String CUSTOM_COLOR="Custom color";
+    /** Every page shares one content column, so headings, rows and lists end on the same edge. */
+    static final double CONTENT_WIDTH=788;
     private final Workspace workspace;
     private final ListView<String> navigation=new ListView<>(FXCollections.observableArrayList(CATEGORIES));
     private final StackPane pages=new StackPane();
@@ -39,6 +41,7 @@ public final class Preferences {
             FXCollections.observableArrayList(UpdateSettings.Channel.values()));
     private final CheckBox startup,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,window,pane,tint,reducedMotion,checkUpdates,startupPatches;
     private final CheckBox keyboardBuffering=new CheckBox("Keyboard buffering"),doubleClickEnter=new CheckBox("Double-click to send Enter");
+    private final CheckBox clickableLinks=new CheckBox("Open web links with a click");
     private final List<CheckBox> info=new ArrayList<>();
     private final ComboBox<Object> theme=new ComboBox<>();
     private final CheckBox gradients=new CheckBox("Use gradient backgrounds");
@@ -46,7 +49,6 @@ public final class Preferences {
     private final CheckBox faintCursor=new CheckBox("Keep a faint cursor while it blinks");
     private final ComboBox<String> palette=new ComboBox<>();
     private final PrimaryColorBar primaryColor=new PrimaryColorBar(this::primaryChanged);
-    private final ToggleButton showPrimaryColor=new ToggleButton("Edit color");
     private final HBox palettePreviewStrip=new HBox(10);
     private final Label[] palettePreviewSamples={
             new Label("Primary"),new Label("Header"),new Label("Accent"),new Label("Warning"),new Label("Error")
@@ -66,7 +68,7 @@ public final class Preferences {
     public final ProfilesEditor profiles;
     private final DesktopShortcutForm shortcuts;
     private final Label error=new Label(" ");
-    private final Label fontStatus=note(""),paletteStatus=note("");
+    private final Label fontStatus=SettingRows.note(""),paletteStatus=SettingRows.note("");
     private final Button retryButton,reloadButton;
     private final Stage dialog;
     private Draft saved;
@@ -75,12 +77,12 @@ public final class Preferences {
     private record StartupChoice(UUID id,String label) {
         @Override public String toString() { return label; }
     }
-    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,UpdateSettings updates,Map<String,String> keys) {}
+    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks,UpdateSettings updates,Map<String,String> keys) {}
     private Shared currentShared() {
         return new Shared(workspace.appearanceSettings(),Ui.selectedTheme(),workspace.highlightActive(),workspace.connectOnStartup(),
-                workspace.startupLayout(),workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.clickableFunctionKeys(),workspace.acsStylePaste(),workspace.keyboardBuffering(),workspace.doubleClickEnter(),workspace.updateSettings(),workspace.shortcutOverrides());
+                workspace.startupLayout(),workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.clickableFunctionKeys(),workspace.acsStylePaste(),workspace.keyboardBuffering(),workspace.doubleClickEnter(),workspace.clickableLinks(),workspace.updateSettings(),workspace.shortcutOverrides());
     }
-    private record Draft(boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
+    private record Draft(boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
                          Appearance.PaneInfo info,Appearance.CursorStyle cursorStyle,String terminalPalette,boolean faintCursor,UpdateSettings updates,Map<String,String> keys) {}
 
     public Preferences(Workspace workspace,String category) {
@@ -116,6 +118,10 @@ public final class Preferences {
         doubleClickEnter.setSelected(workspace.doubleClickEnter());
         doubleClickEnter.setAccessibleHelp("Move the cursor and send Enter when the host is ready. Function-key buttons keep their own action.");
         doubleClickEnter.setTooltip(new Tooltip(doubleClickEnter.getAccessibleHelp()));
+        clickableLinks.setId("prefs-clickable-links");
+        clickableLinks.setSelected(workspace.clickableLinks());
+        clickableLinks.setAccessibleHelp("Underlines http, https and www addresses under the pointer. Click one to open it in your default browser; drag to select text instead.");
+        clickableLinks.setTooltip(new Tooltip(clickableLinks.getAccessibleHelp()));
         window=new CheckBox("Show a border around the Fish window"); window.setSelected(a.windowOutline());
         pane=new CheckBox("Outline the pane you're using"); pane.setSelected(a.outline());
         tint=new CheckBox("Tint the background of the pane you're using"); tint.setSelected(workspace.highlightActive());
@@ -129,7 +135,7 @@ public final class Preferences {
         updateChannel.valueProperty().addListener((o,old,value) -> { if (value!=null) edited(false); });
 
         keyboard=new KeyboardEditor(workspace);
-        profiles=new ProfilesEditor(workspace,workspace.active()==null ? workspace.lastProfile() : workspace.active().profile(),true,this::closeSettings);
+        profiles=new ProfilesEditor(workspace,workspace.active()==null ? workspace.lastProfile() : workspace.active().profile());
         theme.setCellFactory(list -> new ListCell<>() {
             private final javafx.css.PseudoClass groupStart=javafx.css.PseudoClass.getPseudoClass("theme-group-start");
             @Override protected void updateItem(Object item,boolean empty) {
@@ -156,22 +162,14 @@ public final class Preferences {
         loadPalette(a.terminalPalette());
         palette.valueProperty().addListener((obs,oldV,newV) -> {
             if (!loading && newV!=null) {
-                if (CUSTOM_COLOR.equals(newV)) {
-                    if (defaultCustomColor==null)
-                        defaultCustomColor=Profile.formatCustomColor(HostPalette.primaryPreviewRgb(
-                                oldV==null ? workspace.appearanceSettings().terminalPalette() : oldV));
-                    showPrimaryColor.setSelected(true);
-                } else {
-                    showPrimaryColor.setSelected(false);
-                }
+                if (CUSTOM_COLOR.equals(newV) && defaultCustomColor==null)
+                    defaultCustomColor=Profile.formatCustomColor(HostPalette.primaryPreviewRgb(
+                            oldV==null ? workspace.appearanceSettings().terminalPalette() : oldV));
                 syncPrimaryColor();
                 edited(false);
                 refreshColorControls();
                 workspace.tutorialAction("appearance-palette");
             }
-        });
-        primaryColor.hue.pressedProperty().addListener((o,was,pressed) -> {
-            if (!pressed && editPending && !loading) apply();
         });
         theme.valueProperty().addListener((obs,oldV,newV) -> {
             if (!loading && newV!=null) {
@@ -216,7 +214,7 @@ public final class Preferences {
         targets.put("shortcut-autostart",shortcuts.autostart);
         targets.put("shortcut-list",shortcuts.list);
         targets.put("shortcut-sign-in",shortcuts.signIn);
-        addPage("Keyboard Shortcuts",keyboard,true);
+        addPage("Keyboard Shortcuts",keyboard,false);
         addTopics("General",generalTopics());
         addTopics("Updates",updateTopics());
 
@@ -243,6 +241,7 @@ public final class Preferences {
             if (topicPage!=null) topicPage.showOverview(false);
             pageMap.forEach((k,node) -> { boolean match=k.equals(newV); node.setVisible(match); node.setManaged(match); });
             Node activePage=pageMap.get(newV);
+            attach(activePage);
             if (oldV!=null && activePage!=null) Ui.animateSubtle(activePage,0.65,0.0,75);
             if (newV.equals("Updates")) workspace.updateController().ensureCheck();
             workspace.tutorialAction("settings-"+newV);
@@ -272,7 +271,7 @@ public final class Preferences {
         Ui.decorateSettings(dialog,content,rail,this::closeSettings,980,714);
         dialog.setMinWidth(760);
         dialog.setMinHeight(540);
-        dialog.setOnShown(e -> { navigation.requestFocus(); workspace.tutorialChanged(); });
+        dialog.setOnShown(e -> { navigation.requestFocus(); workspace.tutorialChanged(); attachRest(250); });
 
         saved=draft();
         baseline=currentShared();
@@ -280,7 +279,7 @@ public final class Preferences {
         startup.selectedProperty().addListener((o,oldV,newV) -> {
             if (!loading) { edited(false); workspace.tutorialAction("startup-changed"); }
         });
-        for (CheckBox cb:List.of(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,window,pane,tint,reducedMotion,checkUpdates,startupPatches)) {
+        for (CheckBox cb:List.of(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks,window,pane,tint,reducedMotion,checkUpdates,startupPatches)) {
             cb.selectedProperty().addListener((o,oldV,newV) -> edited(false));
         }
         for (int idx=0;idx<info.size();idx++) {
@@ -386,7 +385,6 @@ public final class Preferences {
         Node resolved=control.equals("apply") ? error : targets.getOrDefault(control,navigation);
         TopicPage page=topicPages.get(category());
         if (page!=null) page.reveal(resolved);
-        if (resolved==primaryColor.hue && !showPrimaryColor.isDisabled()) showPrimaryColor.setSelected(true);
         if (resolved.getScene()!=null) resolved.getScene().getRoot().layout();
         scrollIntoView(resolved);
         return resolved;
@@ -506,7 +504,8 @@ public final class Preferences {
         }
         refreshInkPreview();
         workspace.tutorialAction("appearance-palette");
-        edited(primaryColor.hue.isPressed());
+        // Applies on every step of a drag, not only on release; the disk write still waits for it to settle.
+        edited(false);
     }
 
     private void refreshInkPreview() {
@@ -542,9 +541,7 @@ public final class Preferences {
     private void paletteEnabled() {
         boolean isCustom=theme.getValue() instanceof ColorTheme;
         palette.setDisable(isCustom);
-        showPrimaryColor.setDisable(isCustom);
-        primaryColor.setDisable(isCustom);
-        primaryColor.hex.setDisable(isCustom);
+        primaryColor.setAvailable(!isCustom);
         profiles.setPaletteAvailability(isCustom);
         palettePreviewStrip.setOpacity(isCustom ? 0.55 : 1.0);
         paletteStatus.setText(isCustom ? "This custom app theme supplies terminal colors. Choose a built-in app theme to use terminal palettes." : "");
@@ -558,6 +555,39 @@ public final class Preferences {
         gradients.setSelected(builtin ? !flatThemes.contains(theme.getValue()) : flatThemes.size()!=AppTheme.values().length);
     }
 
+    /* A page joins the window when it is first opened: styling six pages to show one is what made Settings slow to appear. */
+    private void attach(Node page) {
+        if (page==null || page.getParent()!=null) return;
+        pages.getChildren().add(page);
+        // Controls build their inner parts when styled; do it now so the page is complete the moment it is opened.
+        if (page.getScene()!=null) page.applyCss();
+    }
+    /* Once the window is on screen the other pages follow one at a time, so moving between them is immediate too. */
+    private void attachRest(double delay) {
+        javafx.animation.PauseTransition wait=new javafx.animation.PauseTransition(javafx.util.Duration.millis(delay));
+        wait.setOnFinished(e -> {
+            if (ended) return;
+            for (Node page:pageMap.values()) {
+                if (page.getParent()==null) { attach(page); attachRest(60); return; }
+            }
+        });
+        wait.play();
+    }
+    /** Pages that have joined the window so far. */
+    int attachedPages() { return pages.getChildren().size(); }
+    /** Styles and lays out every page once, to prepare the startup cache. Nothing is selected, checked or saved. */
+    public void warm() {
+        javafx.scene.Parent root=dialog.getScene().getRoot();
+        for (Node page:pageMap.values()) {
+            attach(page);
+            for (Node other:pageMap.values()) { other.setVisible(other==page); other.setManaged(other==page); }
+            root.applyCss();
+            root.layout();
+        }
+        String current=category();
+        pageMap.forEach((k,node) -> { boolean match=k.equals(current); node.setVisible(match); node.setManaged(match); });
+    }
+
     private void addPage(String name,Region body,boolean scroll) {
         BorderPane page=new BorderPane();
         Label heading=new Label(categoryLabel(name));
@@ -565,13 +595,14 @@ public final class Preferences {
         heading.setMaxWidth(Double.MAX_VALUE);
         page.setTop(heading);
         body.getStyleClass().add("fish-settings-body");
+        body.setMaxWidth(CONTENT_WIDTH);
         if (scroll) {
             page.setCenter(scroller(body));
         } else {
             page.setCenter(body);
+            BorderPane.setAlignment(body,Pos.TOP_LEFT);
         }
         pageMap.put(name,page);
-        pages.getChildren().add(page);
     }
 
     private record Topic(String title,String summary,Region body,boolean scroll) {
@@ -582,7 +613,6 @@ public final class Preferences {
         TopicPage page=new TopicPage(category,topics);
         topicPages.put(category,page);
         pageMap.put(category,page);
-        pages.getChildren().add(page);
     }
 
     private static final class TopicButton extends Button {
@@ -632,6 +662,7 @@ public final class Preferences {
             setTop(new VBox(title,breadcrumb));
             setCenter(content);
             overview.getStyleClass().add("fish-topic-list");
+            overview.setMaxWidth(CONTENT_WIDTH);
             content.getChildren().add(scroller(overview));
             overview.getChildren().add(topicDivider());
             for (Topic topic:topics) {
@@ -646,9 +677,9 @@ public final class Preferences {
                 link.setMaxWidth(Double.MAX_VALUE);
                 link.setPrefHeight(58);
                 link.setMaxHeight(58);
-                Label label=section(topic.title());
-                label.getStyleClass().add("fish-topic-title");
-                Label summary=note(topic.summary());
+                Label label=new Label(topic.title());
+                label.getStyleClass().addAll("fish-section-title","fish-topic-title");
+                Label summary=SettingRows.note(topic.summary());
                 summary.getStyleClass().add("fish-topic-summary");
                 VBox labels=new VBox(3,label,summary);
                 labels.setAlignment(Pos.CENTER_LEFT);
@@ -663,7 +694,7 @@ public final class Preferences {
                 links.put(topic.title(),link);
                 overview.getChildren().addAll(link,topicDivider());
                 topic.body().getStyleClass().add("fish-settings-body");
-                topic.body().setMaxWidth(638);
+                topic.body().setMaxWidth(CONTENT_WIDTH);
                 Node pane=topic.scroll() ? scroller(topic.body()) : topic.body();
                 StackPane.setAlignment(pane,Pos.TOP_LEFT);
                 views.put(topic.title(),pane);
@@ -712,7 +743,7 @@ public final class Preferences {
         }
     }
 
-    private static void setShown(Node node,boolean shown) { node.setVisible(shown); node.setManaged(shown); }
+    private static void setShown(Node node,boolean shown) { SettingRows.shown(node,shown); }
 
     private static ScrollPane scroller(Region body) {
         ScrollPane pane=new ScrollPane(body);
@@ -730,37 +761,22 @@ public final class Preferences {
         VBox windowLook=new VBox(), colors=new VBox(), font=new VBox(), panesLook=new VBox();
         for (ComboBox<?> cb:List.of(theme,palette,cursorStyle,family)) cb.setMaxWidth(Double.MAX_VALUE);
 
-        theme.setMinWidth(0);
-        windowLook.getChildren().addAll(row("App theme",theme),toggleRow(gradients));
+        windowLook.getChildren().addAll(SettingRows.row("App theme",theme),SettingRows.toggle(gradients));
         palette.setTooltip(new Tooltip("Applies to profiles set to Use default. Profile overrides stay the same."));
-        palette.setMinWidth(0);
-        HBox.setHgrow(palette,Priority.ALWAYS);
-        showPrimaryColor.setId("prefs-edit-terminal-color");
-        showPrimaryColor.setAccessibleText("Edit custom terminal color");
-        showPrimaryColor.setTooltip(new Tooltip("Show or hide the custom terminal color controls."));
-        showPrimaryColor.setMinWidth(Region.USE_PREF_SIZE);
-        HBox paletteRow=new HBox(8,palette,showPrimaryColor);
-        paletteRow.setAlignment(Pos.CENTER_LEFT);
-        colors.getChildren().add(rowNode("Default terminal color",paletteRow,palette));
-        primaryColor.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(primaryColor,Priority.ALWAYS);
-        HBox colorInputs=new HBox(8,primaryColor,primaryColor.hex);
-        colorInputs.setAlignment(Pos.CENTER_LEFT);
-        HBox colorInput=rowNode("Primary color",colorInputs,primaryColor.hue);
+        HBox colorInput=SettingRows.row("Custom color",primaryColor.editor(),primaryColor.hue);
         colorInput.setId("prefs-primary-color-editor");
-        colorInput.visibleProperty().bind(showPrimaryColor.selectedProperty().and(showPrimaryColor.disabledProperty().not()));
-        colorInput.managedProperty().bind(colorInput.visibleProperty());
-        HBox colorPreview=rowNode("Terminal preview",palettePreviewStrip,palettePreviewStrip);
-        colors.getChildren().addAll(colorInput,colorPreview,paletteStatus);
+        colors.getChildren().addAll(SettingRows.row("Default terminal color",palette),colorInput,
+                SettingRows.row("Terminal preview",palettePreviewStrip,palettePreviewStrip),paletteStatus);
         cursorStyle.setTooltip(new Tooltip("Replace mode uses an underline or outline; Insert fills the cell. Filled uses a block in both modes."));
 
         targets.put("theme",theme); targets.put("palette",palette); targets.put("primary-color",primaryColor.hue);
 
-        font.getChildren().addAll(row("Fixed-width font",family),row("Cursor style",cursorStyle),toggleRow(faintCursor));
+        font.getChildren().addAll(SettingRows.row("Fixed-width font",family),SettingRows.row("Cursor style",cursorStyle),SettingRows.toggle(faintCursor));
         targets.put("font",family);
 
         fontPath.setAccessibleText("Local custom TTF or OTF font path");
         fontPath.setPromptText("Optional .ttf or .otf path");
+        fontPath.setMinWidth(0);
         HBox.setHgrow(fontPath,Priority.ALWAYS);
         Button browse=Ui.button("Browse...",() -> {
             FileChooser chooser=new FileChooser();
@@ -769,55 +785,52 @@ public final class Preferences {
             File chosen=chooser.showOpenDialog(dialog);
             if (chosen!=null) fontPath.setText(chosen.getAbsolutePath());
         });
-        font.getChildren().add(rowNode("Custom font file",new HBox(8,fontPath,browse),fontPath));
+        browse.setMinWidth(Region.USE_PREF_SIZE);
+        HBox fontFile=new HBox(8,fontPath,browse);
+        fontFile.setAlignment(Pos.CENTER_LEFT);
+        font.getChildren().add(SettingRows.row("Custom font file",fontFile,fontPath));
 
-        Label preview=new Label("Aa 0O 1Il | 0123456789 [] {} @ #");
+        Label preview=new Label("Aa 0O 1Il | {} @#");
         preview.setStyle("-fx-font-family: 'Consolas'; -fx-font-size: 15px;");
+        preview.getStyleClass().add("fish-setting-sample");
+        preview.setAccessibleText("Font sample");
         Button checkFont=Ui.button("Check font",() -> {
             try {
                 Font resolved=TerminalFonts.resolve(fontChoice());
                 TerminalFonts.validate(resolved,workspace.profileList());
                 preview.setStyle("-fx-font-family: '"+resolved.getFamily()+"'; -fx-font-size: 15px;");
-                fontStatus.setText(""); fontStatus.setVisible(false); fontStatus.setManaged(false);
+                fontStatus.setText(""); SettingRows.shown(fontStatus,false);
                 Ui.markInvalid(fontPath,false);
             } catch (IOException | IllegalArgumentException e) {
                 fontStatus.setText(e.getMessage());
                 fontStatus.setTooltip(new Tooltip(e.getMessage()));
-                fontStatus.setVisible(true); fontStatus.setManaged(true);
+                SettingRows.shown(fontStatus,true);
                 Ui.markInvalid(fontPath,true);
             }
         });
-        HBox sample=new HBox(10,preview,checkFont);
-        sample.setAlignment(Pos.CENTER_LEFT);
         preview.setMinWidth(0);
         preview.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(preview,Priority.ALWAYS);
         checkFont.setMinWidth(Region.USE_PREF_SIZE);
-        font.getChildren().add(rowNode("Preview",sample,checkFont));
+        HBox sample=new HBox(8,preview,checkFont);
+        sample.setAlignment(Pos.CENTER_LEFT);
+        font.getChildren().add(SettingRows.row("Font preview",sample,checkFont));
         Ui.role(fontStatus,"error");
-        fontStatus.setVisible(false); fontStatus.setManaged(false);
+        SettingRows.shown(fontStatus,false);
         font.getChildren().add(fontStatus);
 
         for (int group=0;group<2;group++) {
-            int start=group*5;
+            int start=group*5,end=group==1 ? 11 : 5;
             CheckBox visibility=info.get(start);
-            VBox fields=new VBox(7);
-            fields.getChildren().addAll(info.subList(start+1,group==1 ? 11 : 5));
-            TitledPane disclosure=new TitledPane("Choose what to show",fields);
-            disclosure.setAccessibleText((group==0 ? "Header" : "Footer")+" fields");
-            disclosure.setExpanded(false); disclosure.setAnimated(false);
-            disclosure.getStyleClass().add("fish-fields-disclosure");
-            Runnable dependencies=() -> {
-                for (int n=start+1;n<start+5;n++) info.get(n).setDisable(!info.get(start).isSelected());
-                if (start==5) info.get(10).setDisable(!info.get(5).isSelected());
-            };
-            info.get(start).selectedProperty().addListener((o,a,b) -> dependencies.run());
-            dependencies.run();
-            VBox options=new VBox(toggleRow(visibility),disclosure);
-            panesLook.getChildren().add(options);
+            Node[] details=new Node[end-start-1];
+            for (int n=start+1;n<end;n++) {
+                details[n-start-1]=SettingRows.toggle(info.get(n));
+                info.get(n).disableProperty().bind(visibility.selectedProperty().not());
+            }
+            panesLook.getChildren().addAll(SettingRows.toggle(visibility),SettingRows.dependents(visibility,details));
         }
         targets.put("header",info.get(0)); targets.put("footer",info.get(5));
-        panesLook.getChildren().addAll(toggleRow(window),toggleRow(pane),toggleRow(tint),toggleRow(reducedMotion));
+        panesLook.getChildren().addAll(SettingRows.toggle(window),SettingRows.toggle(pane),SettingRows.toggle(tint),SettingRows.toggle(reducedMotion));
         targets.put("outline",window);
         return List.of(new Topic("Window appearance","Choose the window theme and whether it uses gradients.",windowLook),
                 new Topic("Terminal colors","Set the terminal colors inherited by profiles.",colors),
@@ -826,30 +839,30 @@ public final class Preferences {
     }
 
     private List<Topic> generalTopics() {
-        VBox start=new VBox(), input=new VBox(), maintenance=new VBox(10);
-        startupChoice.setMinWidth(0);
+        VBox start=new VBox(), input=new VBox(), maintenance=new VBox();
         startupChoice.setMaxWidth(Double.MAX_VALUE);
-        start.getChildren().addAll(row("Default Fish shortcut",startupChoice),toggleRow(startup),toggleRow(skipQueueNotice));
+        start.getChildren().addAll(SettingRows.row("Default Fish shortcut",startupChoice),SettingRows.toggle(startup),SettingRows.toggle(skipQueueNotice));
         targets.put("startup-layout",startupChoice);
         targets.put("startup",startup);
 
-        input.getChildren().addAll(toggleRow(keyboardBuffering),toggleRow(doubleClickEnter),toggleRow(autoResetTypingErrors),
-                toggleRow(clickableFunctionKeys),toggleRow(acsStylePaste));
+        input.getChildren().addAll(SettingRows.toggle(keyboardBuffering),SettingRows.toggle(doubleClickEnter),
+                SettingRows.toggle(autoResetTypingErrors),SettingRows.toggle(clickableFunctionKeys),
+                SettingRows.toggle(clickableLinks),SettingRows.toggle(acsStylePaste));
 
         Optional<Path> appImage=UserInstaller.currentAppImage();
         Path targetInstallDir=UserInstaller.defaultInstallDirectory();
         boolean alreadyInstalled=appImage.isPresent() && UserInstaller.isInstalledLocation(appImage.get());
         boolean alreadySystemInstalled=appImage.isPresent() && UserInstaller.isSystemInstalledLocation(appImage.get());
-        Label installStatus=note(appImage.isEmpty()
+        Label installStatus=SettingRows.note(appImage.isEmpty()
                 ? "Development build"
                 : alreadySystemInstalled
                 ? "Installed for all users"
                 : alreadyInstalled
                 ? "Installed for this account"
                 : "Portable copy");
-        CheckBox desktopLink=new CheckBox("Also create a Desktop shortcut");
-        Label installFeedback=note("");
-        installFeedback.setVisible(false); installFeedback.setManaged(false);
+        CheckBox desktopLink=new CheckBox("Add a Desktop shortcut when installing");
+        Label installFeedback=SettingRows.note("");
+        SettingRows.shown(installFeedback,false);
         Button installBtn=Ui.button(alreadySystemInstalled ? "Installed for all users"
                 : alreadyInstalled ? "Installed for this account" : "Install for my account...",() -> {});
         installBtn.setId("prefs-install-user");
@@ -860,7 +873,7 @@ public final class Preferences {
             installBtn.setDisable(true);
             installFeedback.setText("Installing Fish into "+targetInstallDir+"...");
             Ui.role(installFeedback,"muted");
-            installFeedback.setVisible(true); installFeedback.setManaged(true);
+            SettingRows.shown(installFeedback,true);
             boolean makeDesktop=desktopLink.isSelected();
             CompletableFuture.supplyAsync(() -> {
                 try { return UserInstaller.install(appImage.get(),targetInstallDir,true,makeDesktop,true); }
@@ -878,10 +891,12 @@ public final class Preferences {
                 }
             }));
         });
-        maintenance.getChildren().add(new VBox(settingRow(section("Install Fish"),installBtn),
-                actionNote(installStatus,desktopLink),installFeedback));
+        HBox desktopRow=SettingRows.toggle(desktopLink);
+        SettingRows.shown(desktopRow,!installBtn.isDisable());
+        maintenance.getChildren().addAll(SettingRows.described(SettingRows.action("Install Fish",installBtn),installStatus),
+                desktopRow,installFeedback);
 
-        Label kioskNote=note("Only desktop shortcuts can open Fish. Panes and settings are locked.");
+        Label kioskNote=SettingRows.note("Only desktop shortcuts can open Fish. Panes and settings are locked.");
         Button kioskToggle=Ui.button("",() -> {});
         kioskToggle.setId("prefs-kiosk-toggle");
         Button personal=Ui.button("Enter Personal Kiosk Mode",() -> {
@@ -939,28 +954,27 @@ public final class Preferences {
             syncKioskUi.run();
         });
         targets.put("kiosk",kioskToggle);
-        maintenance.getChildren().add(new VBox(settingRow(section("Kiosk mode"),kioskToggle),
-                actionNote(kioskNote,personal)));
-        maintenance.getChildren().add(settingRow(section("Reset this workspace"),
-                Ui.button("Factory reset...",workspace::factoryDefaults)));
+        HBox kioskActions=new HBox(8,personal,kioskToggle);
+        kioskActions.setAlignment(Pos.CENTER_RIGHT);
+        maintenance.getChildren().addAll(SettingRows.described(SettingRows.action("Kiosk mode",kioskActions),kioskNote),
+                SettingRows.action("Reset this workspace",Ui.button("Factory reset...",workspace::factoryDefaults)));
         return List.of(new Topic("When Fish opens","Choose a layout and how Fish restores its sessions.",start),
-                new Topic("Terminal input","Control paste, local input errors, and clickable function keys.",input),
+                new Topic("Terminal input","Control typing, paste, and clickable function keys and web links.",input),
                 new Topic("Workspace maintenance","Install Fish, set kiosk mode, or reset the workspace.",maintenance));
     }
 
     private List<Topic> updateTopics() {
         updateChannel.setMaxWidth(Double.MAX_VALUE);
+        VBox channel=SettingRows.described(SettingRows.row("Update channel",updateChannel),
+                SettingRows.note("Manual checks always include patches in your selected channel."));
         BorderPane releases=new BorderPane();
-        Label hint=note("Manual checks always include patches in your selected channel.");
-        VBox top=new VBox(4,row("Update channel",updateChannel),hint);
-        releases.setTop(top);
-        BorderPane.setMargin(top,new Insets(0,0,16,0));
+        releases.setTop(channel);
         releases.setCenter(workspace.updateController().panel(dialog,() -> dirty() || saving() || profiles.dirty(),
                 updateChannel::getValue));
         updateChannel.valueProperty().addListener((o,old,value) -> {
             if (!loading) workspace.updateController().refreshAvailability();
         });
-        VBox startupChecks=new VBox(toggleRow(checkUpdates),toggleRow(startupPatches));
+        VBox startupChecks=new VBox(SettingRows.toggle(checkUpdates),SettingRows.toggle(startupPatches));
         return List.of(new Topic("Release channel","Choose eligible releases, check manually, and read release notes.",releases,false),
                 new Topic("Startup checks","Choose when Fish looks for new releases and patches.",startupChecks));
     }
@@ -968,77 +982,6 @@ public final class Preferences {
     private UpdateSettings updateChoices() {
         UpdateSettings policy=workspace.updateSettings();
         return new UpdateSettings(checkUpdates.isSelected(),updateChannel.getValue(),policy.ignoredVersion(),startupPatches.isSelected());
-    }
-
-    private static HBox row(String title,Control input) {
-        return rowNode(title,input,input);
-    }
-
-    private static final int LEADER_GAP=10;
-
-    private static HBox rowNode(String title,Node container,Node target) {
-        Label label=new Label(title);
-        label.setLabelFor(target);
-        if (target.getAccessibleText()==null) target.setAccessibleText(title);
-        label.setWrapText(true);
-        HBox box=settingRow(label,container);
-        if (container instanceof Region control) {
-            control.prefWidthProperty().bind(javafx.beans.binding.Bindings.min(290,
-                    javafx.beans.binding.Bindings.max(0,box.widthProperty().subtract(2*LEADER_GAP).multiply(.47))));
-            control.setMaxWidth(Region.USE_PREF_SIZE);
-        }
-        return box;
-    }
-
-    private static HBox actionNote(Label note,Node action) {
-        note.setMinWidth(0);
-        note.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(note,Priority.ALWAYS);
-        HBox box=new HBox(12,note,action);
-        box.setAlignment(Pos.TOP_LEFT);
-        return box;
-    }
-
-    private static HBox settingRow(Label label,Node control) {
-        label.setMinWidth(0);
-        Region leader=new Region();
-        leader.getStyleClass().add("fish-setting-leader");
-        leader.setMouseTransparent(true);
-        leader.visibleProperty().bind(leader.widthProperty().greaterThanOrEqualTo(18));
-        HBox.setHgrow(leader,Priority.ALWAYS);
-        HBox box=new HBox(LEADER_GAP,label,leader,control);
-        box.setAlignment(Pos.CENTER_LEFT);
-        box.getStyleClass().add("fish-setting-row");
-        return box;
-    }
-
-    private static HBox toggleRow(CheckBox input) {
-        Label label=new Label(input.getText());
-        label.setWrapText(true);
-        label.setLabelFor(input);
-        input.setAccessibleText(input.getText());
-        input.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-        input.getStyleClass().add("fish-setting-switch");
-        label.disableProperty().bind(input.disabledProperty());
-        label.setOnMouseClicked(e -> {
-            if (e.getButton()==javafx.scene.input.MouseButton.PRIMARY && !input.isDisabled()) {
-                input.requestFocus();
-                input.fire();
-            }
-        });
-        return settingRow(label,input);
-    }
-    static Label section(String name) {
-        Label label=new Label(name);
-        label.getStyleClass().add("fish-section-title");
-        return label;
-    }
-
-    private static Label note(String value) {
-        Label lbl=new Label(value);
-        lbl.setWrapText(true);
-        Ui.role(lbl,"muted");
-        return lbl;
     }
 
     private void loadThemes() {
@@ -1077,7 +1020,7 @@ public final class Preferences {
     }
 
     private Draft draft() {
-        return new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),theme.getValue(),fontChoice(),window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
+        return new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),clickableLinks.isSelected(),theme.getValue(),fontChoice(),window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
                 new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
                         info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
                 cursorStyle.getValue(),effectivePaletteValue(),faintCursor.isSelected(),
@@ -1139,7 +1082,7 @@ public final class Preferences {
             Map<String,String> keys=saved.keys();
             try { keys=keyboard.draft(); }
             catch (IllegalArgumentException e) { validation=e.getMessage(); }
-            Draft next=new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
+            Draft next=new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),clickableLinks.isSelected(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
                     new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
                             info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
                     cursorStyle.getValue(),effectivePaletteValue(),faintCursor.isSelected(),
@@ -1162,6 +1105,7 @@ public final class Preferences {
                     workspace.clickableFunctionKeys(next.clickableFunctionKeys());
                     workspace.acsStylePaste(next.acsStylePaste());
                     workspace.terminalGestures(next.keyboardBuffering(),next.doubleClickEnter());
+                    workspace.clickableLinks(next.clickableLinks());
                     if (!next.updates().equals(workspace.updateSettings())) workspace.updateSettings(next.updates());
                 } finally { workspace.endSettings(); }
                 saved=next; baseline=currentShared(); unsaved=true; generation++;
@@ -1221,6 +1165,7 @@ public final class Preferences {
             acsStylePaste.setSelected(workspace.acsStylePaste());
             keyboardBuffering.setSelected(workspace.keyboardBuffering());
             doubleClickEnter.setSelected(workspace.doubleClickEnter());
+            clickableLinks.setSelected(workspace.clickableLinks());
             tint.setSelected(workspace.highlightActive()); reducedMotion.setSelected(a.reducedMotion()); checkUpdates.setSelected(workspace.updateSettings().startup());
             startupPatches.setSelected(workspace.updateSettings().startupPatches());
             updateChannel.setValue(workspace.updateSettings().channel());

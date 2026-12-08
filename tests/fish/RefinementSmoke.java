@@ -56,12 +56,15 @@ public final class RefinementSmoke {
         Preferences colorPrefs=w.tutorialPreferences();
         javafx.scene.Node colorRow=colorPrefs.dialog().getScene().getRoot().lookup("#prefs-primary-color-editor");
         colorPrefs.paletteCombo().setValue(Profile.THEMES.getFirst());
-        check(!colorRow.isVisible() && !colorRow.isManaged(),"Named palettes do not show or reserve space for color editing.");
+        check(colorRow.isVisible() && colorRow.isManaged()
+                        && w.appearanceSettings().terminalPalette().equals(Profile.THEMES.getFirst()),
+                "A named palette keeps its name while the color row stays available.");
         colorPrefs.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
         FxTestSupport.layout(colorPrefs.dialog());
         Slider hue=colorPrefs.primaryHue();
-        check(colorRow.isVisible() && colorRow.isManaged() && hue.isFocusTraversable(),
-                "Custom color reveals a keyboard-accessible inline spectrum.");
+        check(colorRow.isVisible() && colorRow.isManaged() && hue.isFocusTraversable()
+                        && Profile.isCustomColor(w.appearanceSettings().terminalPalette()),
+                "Custom color uses a keyboard-accessible inline spectrum.");
         hue.setValue(198);
         String oldHex=colorPrefs.primaryHex().getText();
         hue.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,"","",
@@ -138,11 +141,12 @@ public final class RefinementSmoke {
     }
 
     private static void profiles(Workspace w) throws Exception {
-        ProfilesDialog dialog=edt(() -> new ProfilesDialog(w,w.active().profile()));
+        ProfilesPage dialog=edt(() -> new ProfilesPage(w,w.active().profile()));
         UUID id=edt(() -> w.active().profile().id());
         edt(() -> {
-            check(!dialog.editor.retryButton().isVisible() && button(dialog.stage(),"Done")!=null && button(dialog.stage(),"Connect")!=null,
-                    "Safe profile edits need no Apply action; connecting remains explicit.");
+            check(!dialog.editor.retryButton().isVisible() && button(dialog.stage(),"Done")==null && button(dialog.stage(),"Connect")==null
+                            && button(dialog.stage(),"Apply")==null,
+                    "Safe profile edits need no Apply, Done or Connect action.");
             ((TextField)field(dialog,"name")).setText("Applied workstation"); return null;
         });
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
@@ -150,12 +154,12 @@ public final class RefinementSmoke {
         edt(() -> {
             check(w.profileList().stream().anyMatch(p -> p.id().equals(id) && p.name().equals("Applied workstation")),
                     "Actual asynchronous profile autosave stays open, with credentials untouched.");
-            ((TextField)field(dialog,"name")).setText("Done workstation"); button(dialog.stage(),"Done").fire(); return null;
+            ((TextField)field(dialog,"name")).setText("Done workstation"); dialog.settings.closeSettings(); return null;
         });
         deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
-        while (edt(() -> dialog.editor.saving())) { if (System.nanoTime()>deadline) throw new AssertionError("Profile Done timed out."); Thread.sleep(10); }
+        while (edt(() -> dialog.editor.saving() || !dialog.settings.ended())) { if (System.nanoTime()>deadline) throw new AssertionError("Closing Settings timed out."); Thread.sleep(10); }
         check(edt(() -> w.profileList().stream().anyMatch(p -> p.id().equals(id) && p.name().equals("Done workstation")) && w.active().connected()),
-                "Profile Done saves/closes without reconnecting an unchanged connection.");
+                "Closing Settings saves the profile without reconnecting an unchanged connection.");
     }
 
     public static void main(String[] args) throws Exception {

@@ -116,6 +116,11 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     if ($LASTEXITCODE -ne 0) { throw 'Rejected host key recovery fixture failed.' }
     & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.SettingsTerminalPreviewSmoke
     if ($LASTEXITCODE -ne 0) { throw 'Settings preview fixture failed.' }
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.TerminalLinksSmoke
+    if ($LASTEXITCODE -ne 0) { throw 'Clickable web link fixture failed.' }
+    # The profile list shows a row's delete button only under the pointer; setting a hover state offscreen needs this open.
+    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '--add-opens' 'javafx.graphics/javafx.scene=ALL-UNNAMED' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ProfilesListSmoke
+    if ($LASTEXITCODE -ne 0) { throw 'Profiles list fixture failed.' }
     if ($DedicatedTestDesktop) {
         & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '-Dfish.test.kiosk=false' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ShortcutPlacementSmoke
         if ($LASTEXITCODE -ne 0) { throw 'Native shortcut placement fixture failed.' }

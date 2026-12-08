@@ -213,7 +213,7 @@ static void position(void) {
     place(folder,26,183,system_wide_mode ? 488 : 397,24,details);
     place(change,432,181,82,28,details && !system_wide_mode);
     place(open_app,26,h-46,216,28,config);
-    BOOL action=(config || can_retry || offer_quarantine || completed) && !finishing && !reboot && !fatal;
+    BOOL action=(config || can_retry || completed) && !finishing && !reboot && !fatal;
     place(install,WIDTH-119,h-44,108,32,action);
     place(details_button,WIDTH-(action ? 207 : 115),h-44,84,32,issue && !busy);
     place(copy_button,WIDTH-(action ? 320 : 228),h-44,109,32,issue && !busy);

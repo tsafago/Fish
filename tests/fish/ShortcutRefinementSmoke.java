@@ -94,11 +94,14 @@ public final class ShortcutRefinementSmoke {
         @SuppressWarnings("unchecked") TableView<KeyboardEditor.ActionBindingRow> table=(TableView<KeyboardEditor.ActionBindingRow>)field(editor,"table");
         check(table.getSelectionModel().getSelectedItem().action.equals("Zoom in"),"Reference action navigation selects its real draft editor row");
         check(editor.draft().equals(before),"Choosing an action still never changes its binding");
-        TextArea input=(TextArea)field(editor,"keys"); input.setText("ctrl shift F9\nctrl shift F10");
-        check(editor.draft().get("Zoom in").equals(KeyChord.text(KeyChord.list(input.getText()))),"Illustrated multiline format remains editable and normalized");
+        editor.replaceKeys("ctrl shift F9\nctrl shift F10");
+        check(editor.draft().get("Zoom in").equals(KeyChord.text(KeyChord.list(editor.keysText()))),"Illustrated multiline format remains editable and normalized");
         p.dialog().setWidth(1060); p.dialog().setHeight(740); layout(p.dialog()); image(p.dialog().getScene().getRoot(),"keyboard-settings");
         p.dialog().setWidth(760); p.dialog().setHeight(560); layout(p.dialog());
-        check(table.getHeight()>=90 && input.getHeight()>=32,"Visible keyboard viewport and multiline editor remain usable at minimum Settings size");
+        var record=FxTestSupport.boundsIn(editor.recordButton(),p.dialog().getScene().getRoot());
+        check(table.getHeight()>=90 && editor.chipPane().getChildren().size()==2 && record.height>=24 && record.getMaxY()<=560
+                        && record.getMaxX()<=760,
+                "Visible keyboard viewport, both shortcut chips and Record remain usable at minimum Settings size");
         image(p.dialog().getScene().getRoot(),"keyboard-settings-minimum");
         p.closeSettings();
         UsabilityIterationSmoke.settle(p::ended,"Reference-driven key edit did not finish saving");

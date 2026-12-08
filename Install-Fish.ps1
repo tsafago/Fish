@@ -11,9 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $Destination) {
-    $Destination = if ($AllUsers) { Join-Path $env:ProgramFiles 'Fish' } else { Join-Path $env:LOCALAPPDATA 'Programs\Fish' }
-}
+$standardDestination = if ($AllUsers) { Join-Path $env:ProgramFiles 'Fish' } else { Join-Path $env:LOCALAPPDATA 'Programs\Fish' }
+if (-not $Destination) { $Destination = $standardDestination }
 
 function Assert-NoReparseParent([IO.DirectoryInfo]$Dir) {
     while ($null -ne $Dir) {
@@ -67,19 +66,47 @@ function Copy-Image([IO.DirectoryInfo]$Dir, [string]$Prefix) {
     }
 }
 
-function Visit-OldImage([IO.DirectoryInfo]$Dir, [string]$Prefix, [switch]$Remove) {
-    foreach ($entry in $Dir.EnumerateFileSystemInfos()) {
+# A folder is Fish's own when an earlier Fish is recognisably in it, or it is the standard location.
+function Test-FishFolder([string]$Dir) {
+    if ($Dir -ieq $standardDestination.TrimEnd('\')) { return $true }
+    if ([IO.File]::Exists((Join-Path $Dir $inventoryName))) { return $true }
+    if ([IO.File]::Exists((Join-Path $Dir 'Fish.exe')) -and [IO.File]::Exists((Join-Path $Dir 'app\Fish.jar'))) { return $true }
+    $cfg = Join-Path $Dir 'app\Fish.cfg'
+    return [IO.File]::Exists($cfg) -and ([IO.File]::ReadAllLines($cfg) -ccontains 'app.mainclass=fish.Main')
+}
+
+# Fish keeps its settings in workspace.xml. A folder holding that file is never deleted.
+function Test-Settings([IO.DirectoryInfo]$Dir) { [IO.File]::Exists((Join-Path $Dir.FullName 'workspace.xml')) }
+
+# Settings kept inside the previous folder go back to the same place in the new one.
+function Restore-Settings([IO.DirectoryInfo]$Dir, [string]$Prefix) {
+    foreach ($entry in $Dir.GetDirectories()) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         $rel = $Prefix + $entry.Name
-        if ($entry -is [IO.DirectoryInfo]) { $rel += '\' }
-        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $oldFiles.Contains($rel)) {
-            throw "Not replacing '$targetDir': '$rel' is not part of this script installation. Use an empty destination."
-        }
-        if ($entry -is [IO.DirectoryInfo]) { Visit-OldImage $entry $rel -Remove:$Remove }
-        if ($Remove) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReadOnly) { $entry.Attributes = $entry.Attributes -bxor [IO.FileAttributes]::ReadOnly }
-            $entry.Delete() # Nonrecursive: do not sweep up newly added files in the backup.
-        }
+        if (Test-Settings $entry) {
+            $to = Join-Path $targetDir $rel
+            if (Test-Path -LiteralPath $to) { continue }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+            [IO.Directory]::Move($entry.FullName, $to)
+        } else { Restore-Settings $entry ($rel + '\') }
     }
+}
+
+# Removes the previous folder without following links: a link is unlinked and its target is not entered.
+# Returns $false when a settings folder had to stay where it is.
+function Remove-Leftovers([IO.DirectoryInfo]$Dir) {
+    $emptied = $true
+    foreach ($entry in $Dir.GetFileSystemInfos()) {
+        $link = [bool]($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        if ($entry -is [IO.DirectoryInfo] -and -not $link) {
+            if ((Test-Settings $entry) -or -not (Remove-Leftovers $entry)) { $emptied = $false }
+            continue
+        }
+        if ($entry.Attributes -band [IO.FileAttributes]::ReadOnly) { $entry.Attributes = $entry.Attributes -bxor [IO.FileAttributes]::ReadOnly }
+        $entry.Delete()
+    }
+    if ($emptied) { $Dir.Delete() }
+    return $emptied
 }
 
 function New-FishShortcut([string]$ShortcutPath, [string]$TargetExe) {
@@ -105,9 +132,20 @@ if ($targetDir -notmatch '^[A-Za-z]:\\.+') {
     throw 'Destination must be a full local Windows path.'
 }
 Assert-NoReparseParent $targetDir
-$targetExe = Join-Path $targetDir 'Fish.exe'
 $inventoryName = '.fish-script-image'
 $scope = if ($AllUsers) { 'machine' } else { 'user' }
+# Somebody else's folder is left exactly as it is: Fish gets a folder of its own inside it.
+if (!$AllUsers -and [IO.Directory]::Exists($targetDir) -and [IO.Directory]::GetFileSystemEntries($targetDir).Length -and -not (Test-FishFolder $targetDir)) {
+    $chosen = $targetDir
+    foreach ($name in @('Fish','Fish-installed','Fish-installed-2','Fish-installed-3','Fish-installed-4')) {
+        $candidate = Join-Path $chosen $name
+        if (-not (Test-Path -LiteralPath $candidate) -or ([IO.Directory]::Exists($candidate) -and
+                (![IO.Directory]::GetFileSystemEntries($candidate).Length -or (Test-FishFolder $candidate)))) { $targetDir = $candidate; break }
+    }
+    if ($targetDir -eq $chosen) { throw "'$chosen' holds other files and has no free folder for Fish." }
+    if (-not $Quiet) { Write-Host "'$chosen' holds other files, so Fish is installed in its own folder: $targetDir" }
+}
+$targetExe = Join-Path $targetDir 'Fish.exe'
 
 if ($AllUsers) {
     $existing = [IO.FileInfo]::new((Join-Path $targetDir $inventoryName))
@@ -132,32 +170,50 @@ if ($AllUsers) {
     }
 }
 
-$running = Get-Process -Name 'Fish' -ErrorAction SilentlyContinue | Where-Object {
+# Fish saves its workspace when its windows close, so it is asked to close and only ended if it stays.
+$running = @(Get-Process -Name 'Fish' -ErrorAction SilentlyContinue | Where-Object {
     try { $_.MainModule.FileName -ieq $targetExe } catch { $false }
-}
+})
 if ($running) {
-    throw "Fish is currently running from $targetDir. Close all Fish windows before updating this installation."
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($running | Where-Object { $_.SessionId -ne $session }) {
+        throw "Fish is in use by another person signed in to this computer. It was left running; update when they have finished."
+    }
+    if (-not $Quiet) { Write-Host 'Closing Fish...' }
+    foreach ($process in $running) { try { [void]$process.CloseMainWindow() } catch { } }
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $deadline -and ($running | Where-Object { -not $_.HasExited })) { Start-Sleep -Milliseconds 200 }
+    foreach ($process in $running) {
+        if (-not $process.HasExited) { try { Stop-Process -Id $process.Id -Force; [void]$process.WaitForExit(5000) } catch { } }
+    }
+    if ($running | Where-Object { -not $_.HasExited }) { throw "Windows would not let setup close Fish. Restart Windows and run this again." }
 }
 
 $oldFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 if ([IO.Directory]::Exists($targetDir)) {
     $oldInventory = [IO.FileInfo]::new((Join-Path $targetDir $inventoryName))
     if ($oldInventory.Exists) {
-        $oldImage = Read-ImageInventory $oldInventory $targetDir
-        if ($oldImage.Scope -ne $scope) { throw 'Existing script installation has a different scope.' }
-        $oldFiles = $oldImage.Files
-        [void]$oldFiles.Add($inventoryName)
-    } elseif ([IO.Directory]::GetFileSystemEntries($targetDir).Length) {
-        throw "Not replacing '$targetDir': it has files but no script inventory. Use an empty destination."
+        # An inventory copied or moved from elsewhere says nothing about this folder; the folder is still Fish's.
+        $oldImage = try { Read-ImageInventory $oldInventory $targetDir } catch { if ($AllUsers) { throw } }
+        if ($oldImage) {
+            if ($oldImage.Scope -ne $scope) { throw 'Existing script installation has a different scope.' }
+            $oldFiles = $oldImage.Files
+            [void]$oldFiles.Add($inventoryName)
+        }
     }
+    # Whatever else an earlier Fish left in its folder is replaced along with it.
 }
 
 if ($AllUsers -and !$oldFiles.Count) { throw 'The existing all-users script inventory is no longer available.' }
 $useRegistry = -not $NoRegistry -and $env:FISH_TEST_SKIP_REGISTRY -ne '1'
 $regPath = if ($AllUsers) { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fish' }
            else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fish' }
-if ($useRegistry -and (Test-Path -LiteralPath $regPath) -and (Get-ItemProperty -LiteralPath $regPath).InstallLocation -ine $targetDir) {
-    throw 'Another Fish script installation is registered for this scope. Uninstall it first or use -NoRegistry.'
+if ($useRegistry -and (Test-Path -LiteralPath $regPath)) {
+    # Windows keeps one entry for Fish. A record of a folder that is gone is simply replaced.
+    $registered = [string](Get-ItemProperty -LiteralPath $regPath).InstallLocation
+    if ($registered -and $registered -ine $targetDir -and [IO.File]::Exists((Join-Path $registered 'Fish.exe'))) {
+        Write-Warning "An earlier Fish is still in '$registered'. Windows now lists this installation; run Uninstall-Fish.ps1 in that folder to remove the earlier one."
+    }
 }
 $staging = $null
 $tempExtract = $null
@@ -264,7 +320,6 @@ try {
     $backup = $null
     if (Test-Path -LiteralPath $targetDir) {
         Assert-NoReparseParent $targetDir
-        Visit-OldImage $targetDir ''
         $backup = Join-Path ([IO.Path]::GetDirectoryName($targetDir)) ([IO.Path]::GetRandomFileName())
         Move-Image $targetDir $backup
     }
@@ -279,9 +334,18 @@ try {
     }
     if ($backup) {
         try {
-            Visit-OldImage $backup '' -Remove
-            [IO.Directory]::Delete($backup)
-        } catch { Write-Warning "Could not finish removing old files. Review '$backup': $($_.Exception.Message)" }
+            $previous = [IO.DirectoryInfo]::new($backup)
+            if (Test-Settings $previous) {
+                # Settings stored loose in the installation folder: everything the new copy does not replace goes back.
+                foreach ($entry in $previous.GetFileSystemInfos()) {
+                    $to = Join-Path $targetDir $entry.Name
+                    if ($oldFiles.Contains($entry.Name) -or $oldFiles.Contains($entry.Name + '\') -or (Test-Path -LiteralPath $to)) { continue }
+                    if ($entry -is [IO.DirectoryInfo]) { [IO.Directory]::Move($entry.FullName, $to) } else { [IO.File]::Move($entry.FullName, $to) }
+                }
+            }
+            Restore-Settings $previous ''
+            if (-not (Remove-Leftovers $previous)) { Write-Warning "Fish settings that could not be moved back were kept in '$backup'." }
+        } catch { Write-Warning "Some earlier files could not be removed and were left in '$backup': $($_.Exception.Message)" }
     }
 
     $version = (Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion

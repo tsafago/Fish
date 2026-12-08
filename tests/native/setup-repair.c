@@ -95,15 +95,22 @@ static int modern_servicing(const WCHAR *msi,const WCHAR *image,const WCHAR *lin
     REQUIRE(file!=INVALID_HANDLE_VALUE && prepare_image(walk,&prior,FALSE)==ERROR_SHARING_VIOLATION && !wcscmp(problem_path,launcher));
     CloseHandle(file);
     REQUIRE(!prepare_image(walk,&prior,FALSE) && !*quarantine_path);
+    /* A link where Fish needs a file is still found by the check, but no longer stops setup: the
+       previous folder is set aside whole, and nothing behind the link is entered. */
     REQUIRE(DeleteFileW(extra) && MoveFileW(link,extra));
-    DWORD blocked=prepare_image(walk,&prior,FALSE);
+    wcscpy(walk,image);
+    REQUIRE(!directory_owned(walk,wcslen(walk),CURRENT,&prior) && problem_code==ERROR_REPARSE_POINT_ENCOUNTERED && !wcscmp(problem_path,extra));
+    REQUIRE(!prepare_image(walk,&prior,FALSE) && *quarantine_path && GetFileAttributesW(image)==INVALID_FILE_ATTRIBUTES);
+    REQUIRE(!restore_quarantine(image,quarantine_path) && !*quarantine_path);
     REQUIRE(MoveFileW(extra,link));
-    REQUIRE(blocked==ERROR_REPARSE_POINT_ENCOUNTERED && !wcscmp(problem_path,extra) && !*quarantine_path);
-    REQUIRE(swprintf(config,MAX_PATH,L"%ls\\app\\Fish.cfg",image)>0);
+    /* Settings Fish keeps inside the folder stay where they are; only what is in the way goes. */
+    REQUIRE(swprintf(config,MAX_PATH,L"%ls\\userdata",image)>0 && CreateDirectoryW(config,NULL));
     REQUIRE(MoveFileW(launcher,extra) && CreateDirectoryW(launcher,NULL));
     wcscpy(data_directory,config);
-    REQUIRE(prepare_image(walk,&prior,FALSE)==ERROR_DIR_NOT_EMPTY && !*quarantine_path);
+    REQUIRE(!prepare_image(walk,&prior,FALSE) && !*quarantine_path && GetFileAttributesW(config)!=INVALID_FILE_ATTRIBUTES
+        && GetFileAttributesW(launcher)==INVALID_FILE_ATTRIBUTES && GetFileAttributesW(extra)!=INVALID_FILE_ATTRIBUTES);
     *data_directory=0;
+    REQUIRE(RemoveDirectoryW(config) && CreateDirectoryW(launcher,NULL));
     REQUIRE(!prepare_image(walk,&prior,FALSE) && *quarantine_path && GetFileAttributesW(image)==INVALID_FILE_ATTRIBUTES);
     WCHAR saved[MAX_PATH]; wcscpy(saved,quarantine_path);
     REQUIRE(!restore_quarantine(image,quarantine_path));
@@ -113,10 +120,153 @@ static int modern_servicing(const WCHAR *msi,const WCHAR *image,const WCHAR *lin
     REQUIRE(!prepare_image(walk,&prior,FALSE) && GetFileAttributesW(saved)!=INVALID_FILE_ATTRIBUTES);
     REQUIRE(RemoveDirectoryW(saved));
     close_inventory(&prior);
-    wprintf(L"Fish %ls: reproduced the published non-empty guard; verified direct preflight, preservation, locks, links, and reversible path conflicts.\n",version);
+    wprintf(L"Fish %ls: reproduced the published non-empty guard; verified direct preflight, preservation, locks, automatic handling of links and path conflicts, and settings kept in place.\n",version);
+    return 0;
+}
+static BOOL put(const WCHAR *folder,const WCHAR *name,const char *text) {
+    WCHAR path[MAX_PATH];
+    if (swprintf(path,MAX_PATH,L"%ls\\%ls",folder,name)<0) return FALSE;
+    WCHAR *cut=wcsrchr(path,L'\\'); *cut=0;
+    int made=SHCreateDirectoryExW(NULL,path,NULL); *cut=L'\\';
+    if (made!=ERROR_SUCCESS && made!=ERROR_ALREADY_EXISTS && made!=ERROR_FILE_EXISTS) return FALSE;
+    HANDLE f=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    DWORD written=0;
+    BOOL ok=f!=INVALID_HANDLE_VALUE && WriteFile(f,text,(DWORD)strlen(text),&written,NULL);
+    if (f!=INVALID_HANDLE_VALUE) CloseHandle(f);
+    return ok;
+}
+static BOOL there(const WCHAR *folder,const WCHAR *name) {
+    WCHAR path[MAX_PATH]; swprintf(path,MAX_PATH,L"%ls\\%ls",folder,name);
+    return GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES;
+}
+static BOOL shortcut(const WCHAR *file,const WCHAR *target,const WCHAR *arguments) {
+    IShellLinkW *link=NULL; IPersistFile *persist=NULL;
+    BOOL ok=SUCCEEDED(CoCreateInstance(&CLSID_ShellLink,NULL,CLSCTX_INPROC_SERVER,&IID_IShellLinkW,(void **)&link))
+        && SUCCEEDED(IShellLinkW_SetPath(link,target)) && SUCCEEDED(IShellLinkW_SetArguments(link,arguments))
+        && SUCCEEDED(IShellLinkW_QueryInterface(link,&IID_IPersistFile,(void **)&persist))
+        && SUCCEEDED(IPersistFile_Save(persist,file,TRUE));
+    if (persist) IPersistFile_Release(persist);
+    if (link) IShellLinkW_Release(link);
+    return ok;
+}
+static HANDLE start_waiting(const WCHAR *program) {
+    WCHAR command[MAX_PATH+16]; swprintf(command,MAX_PATH+16,L"\"%ls\" --wait",program);
+    STARTUPINFOW si={.cb=sizeof(si)}; PROCESS_INFORMATION pi;
+    if (!CreateProcessW(program,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi)) return NULL;
+    CloseHandle(pi.hThread); return pi.hProcess;
+}
+static int attempts;
+static DWORD outcomes[4];
+static DWORD scripted(void) { return outcomes[attempts++]; }
+/* What setup now settles by itself. */
+static int automatic_repairs(const WCHAR *fixture) {
+    WCHAR root[MAX_PATH],dir[MAX_PATH],other[MAX_PATH],walk[32768],none[39]=L"",command[3*MAX_PATH];
+    PriorImage fresh={.product=none,.attempted=TRUE};
+    swprintf(root,MAX_PATH,L"%ls\\automatic",fixture);
+    REQUIRE(CreateDirectoryW(root,NULL));
+
+    /* Leftovers go, however deep, read-only or linked; a link is unlinked and never entered. */
+    swprintf(dir,MAX_PATH,L"%ls\\leftover",root);
+    REQUIRE(put(dir,L"Fish.exe","old") && put(dir,L"app\\Fish.jar","old") && put(dir,L"runtime\\a\\b\\c\\d\\deep.bin","old")
+        && put(dir,L"read-only.txt","old") && put(dir,L"portable\\workspace.xml","<workspace/>") && put(dir,L"portable\\keys\\map.txt","mine"));
+    swprintf(other,MAX_PATH,L"%ls\\read-only.txt",dir);
+    REQUIRE(SetFileAttributesW(other,FILE_ATTRIBUTE_READONLY));
+    swprintf(other,MAX_PATH,L"%ls\\runtime\\linked",dir);
+    REQUIRE(put(root,L"outside\\keep.txt","mine"));
+    swprintf(command,3*MAX_PATH,L"mklink /J \"%ls\" \"%ls\\outside\" >nul",other,root);
+    REQUIRE(!_wsystem(command) && there(dir,L"runtime\\linked\\keep.txt"));
+    REQUIRE(holds_settings(dir) && !purge_tree(dir));
+    REQUIRE(there(root,L"outside\\keep.txt") && !there(dir,L"Fish.exe") && !there(dir,L"app") && !there(dir,L"runtime")
+        && !there(dir,L"read-only.txt"));
+    /* Fish settings found inside are never part of what is cleared, whether or not setup was told about them. */
+    REQUIRE(there(dir,L"portable\\workspace.xml") && there(dir,L"portable\\keys\\map.txt"));
+    REQUIRE(purge_tree(L"C:")==ERROR_BAD_PATHNAME && purge_tree(L"relative\\folder")==ERROR_BAD_PATHNAME);
+
+    /* A folder left by an earlier Fish, with no registration: set aside, and removed once the new copy is verified. */
+    swprintf(dir,MAX_PATH,L"%ls\\earlier",root);
+    REQUIRE(put(dir,L"Fish.exe","old") && put(dir,L"app\\Fish.jar","old") && put(dir,L"notes from 2019.txt","old"));
+    wcscpy(walk,dir); *quarantine_path=0;
+    REQUIRE(!prepare_image(walk,&fresh,FALSE) && *quarantine_path && GetFileAttributesW(dir)==INVALID_FILE_ATTRIBUTES);
+    REQUIRE(!purge_tree(quarantine_path) && GetFileAttributesW(quarantine_path)==INVALID_FILE_ATTRIBUTES);
+    *quarantine_path=0;
+
+    /* The same folder with Fish settings inside: cleared where it stands, settings left alone. */
+    REQUIRE(put(dir,L"Fish.exe","old") && put(dir,L"app\\Fish.jar","old") && put(dir,L"data\\workspace.xml","<workspace/>"));
+    wcscpy(walk,dir);
+    REQUIRE(!prepare_image(walk,&fresh,FALSE) && !*quarantine_path && !there(dir,L"Fish.exe") && !there(dir,L"app")
+        && there(dir,L"data\\workspace.xml"));
+    wcscpy(walk,dir);
+    REQUIRE(directory_owned(walk,wcslen(walk),FRESH,NULL));
+
+    /* Fish's standard location is Fish's, whatever is in it. */
+    swprintf(dir,MAX_PATH,L"%ls\\standard",root);
+    REQUIRE(put(dir,L"anything.bin","x") && put(dir,L"sub\\more.bin","x"));
+    wcscpy(walk,dir);
+    REQUIRE(prepare_image(walk,&fresh,FALSE)==ERROR_DIR_NOT_EMPTY && !*quarantine_path && there(dir,L"anything.bin"));
+    wcscpy(user_default_dest,dir); wcscpy(walk,dir);
+    REQUIRE(!prepare_image(walk,&fresh,FALSE) && *quarantine_path && GetFileAttributesW(dir)==INVALID_FILE_ATTRIBUTES);
+    REQUIRE(!purge_tree(quarantine_path));
+    *quarantine_path=0; *user_default_dest=0;
+
+    /* Somebody else's folder is never cleared. Setup installs in a new folder inside it instead. */
+    swprintf(dir,MAX_PATH,L"%ls\\Documents",root);
+    REQUIRE(put(dir,L"thesis.docx","mine") && put(dir,L"photos\\one.jpg","mine"));
+    wcscpy(walk,dir);
+    REQUIRE(prepare_image(walk,&fresh,FALSE)==ERROR_DIR_NOT_EMPTY && !*quarantine_path && there(dir,L"thesis.docx") && there(dir,L"photos\\one.jpg"));
+    wcscpy(destination,dir); retry_pause=1;
+    attempts=0; outcomes[0]=ERROR_DIR_NOT_EMPTY; outcomes[1]=ERROR_SUCCESS;
+    swprintf(other,MAX_PATH,L"%ls\\Fish",dir);
+    REQUIRE(!install_resolved(scripted) && attempts==2 && !wcscmp(destination,other) && there(dir,L"thesis.docx"));
+    /* A passing failure is tried again without a word; a lasting one is reported after that. */
+    attempts=0; outcomes[0]=ERROR_INSTALL_FAILURE; outcomes[1]=ERROR_SHARING_VIOLATION; outcomes[2]=ERROR_SUCCESS;
+    REQUIRE(!install_resolved(scripted) && attempts==3);
+    attempts=0; outcomes[0]=outcomes[1]=outcomes[2]=ERROR_INSTALL_FAILURE;
+    REQUIRE(install_resolved(scripted)==ERROR_INSTALL_FAILURE && attempts==3);
+    attempts=0; outcomes[0]=ERROR_INSTALL_USEREXIT;
+    REQUIRE(install_resolved(scripted)==ERROR_INSTALL_USEREXIT && attempts==1);
+
+    /* Another installation in progress is waited out. */
+    installer_wait=1; calls=0; sequence[0]=sequence[1]=ERROR_INSTALL_ALREADY_RUNNING; sequence[2]=ERROR_SUCCESS;
+    REQUIRE(!when_free(fixture_run,L"synthetic.msi",L"") && calls==3);
+
+    /* A running Fish is closed by setup. Another program in the same folder is not. */
+    WCHAR self[MAX_PATH];
+    swprintf(dir,MAX_PATH,L"%ls\\running",root);
+    REQUIRE(CreateDirectoryW(dir,NULL) && GetModuleFileNameW(NULL,self,MAX_PATH));
+    swprintf(walk,MAX_PATH,L"%ls\\Fish.exe",dir); swprintf(other,MAX_PATH,L"%ls\\another-tool.exe",dir);
+    REQUIRE(CopyFileW(self,walk,TRUE) && CopyFileW(self,other,TRUE));
+    HANDLE fish=start_waiting(walk),tool=start_waiting(other);
+    REQUIRE(fish && tool);
+    close_grace=300; exit_grace=5000;
+    DWORD stopped=stop_running(dir);
+    BOOL fish_ended=WaitForSingleObject(fish,0)==WAIT_OBJECT_0,tool_alive=WaitForSingleObject(tool,0)==WAIT_TIMEOUT;
+    TerminateProcess(tool,0); WaitForSingleObject(tool,5000); TerminateProcess(fish,0);
+    CloseHandle(fish); CloseHandle(tool);
+    REQUIRE(!stopped && fish_ended && tool_alive);
+    REQUIRE(!stop_running(dir));
+
+    /* An existing Fish shortcut never stops setup. */
+    WCHAR lnk[MAX_PATH],aside[MAX_PATH],target[MAX_PATH],gone[MAX_PATH];
+    REQUIRE(SUCCEEDED(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)));
+    swprintf(dir,MAX_PATH,L"%ls\\shortcuts",root);
+    REQUIRE(CreateDirectoryW(dir,NULL));
+    swprintf(lnk,MAX_PATH,L"%ls\\Fish.lnk",dir); swprintf(aside,MAX_PATH,L"%ls\\Fish (before setup).lnk",dir);
+    swprintf(target,MAX_PATH,L"%ls\\running\\Fish.exe",root); swprintf(gone,MAX_PATH,L"%ls\\removed\\Fish.exe",root);
+    REQUIRE(shortcut_ready(lnk,target));
+    REQUIRE(shortcut(lnk,target,L"") && shortcut_ready(lnk,target) && there(dir,L"Fish.lnk") && !there(dir,L"Fish (before setup).lnk"));
+    REQUIRE(shortcut(lnk,gone,L"") && shortcut_ready(lnk,target) && !there(dir,L"Fish.lnk") && !there(dir,L"Fish (before setup).lnk"));
+    REQUIRE(shortcut(lnk,other,L"") && shortcut_ready(lnk,target) && !there(dir,L"Fish.lnk") && there(dir,L"Fish (before setup).lnk"));
+    REQUIRE(shortcut(lnk,target,L"--layout 1") && shortcut_ready(lnk,target) && !there(dir,L"Fish.lnk") && there(dir,L"Fish (before setup 2).lnk"));
+    CoUninitialize();
+
+    swprintf(dir,MAX_PATH,L"%ls\\no such folder",root);
+    REQUIRE(vacant(dir) && CreateDirectoryW(dir,NULL) && vacant(dir) && put(dir,L"x","x") && !vacant(dir));
+    wprintf(L"Verified automatic repairs: leftovers cleared without following links, Fish settings kept, foreign folders left alone, "
+        L"retries and waiting, closing a running Fish only, and existing shortcuts.\n");
     return 0;
 }
 int wmain(int argc,WCHAR **argv) {
+    if (argc==2 && !wcscmp(argv[1],L"--wait")) { Sleep(120000); return 0; }
     if (argc==6 && !wcscmp(argv[1],L"--inventory")) return older_inventory(argv[2],argv[3],argv[4],argv[5]);
     if (argc==5 && !wcscmp(argv[1],L"--servicing")) return modern_servicing(argv[2],argv[3],argv[4]);
     REQUIRE(argc==5);
@@ -194,5 +344,5 @@ int wmain(int argc,WCHAR **argv) {
     REQUIRE(!quarantine_folder(original,saved) && CreateDirectoryW(original,NULL) && !restore_quarantine(original,saved));
     REQUIRE(GetFileAttributesW(foreign)!=INVALID_FILE_ATTRIBUTES);
     wprintf(L"Verified MSI identities and source recovery, missing config, locked and linked folders, quarantine, rollback and preservation of foreign files.\n");
-    return 0;
+    return automatic_repairs(fixture);
 }

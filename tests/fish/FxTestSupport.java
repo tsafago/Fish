@@ -86,10 +86,7 @@ public final class FxTestSupport {
     }
 
     public static Object field(Object owner,String name) throws Exception {
-        if (owner instanceof ProfilesDialog dialog) {
-            try { return fieldDirect(dialog,name); }
-            catch (NoSuchFieldException ignored) { owner=dialog.editor; }
-        }
+        if (owner instanceof ProfilesPage page) owner=page.editor;
         return fieldDirect(owner,name);
     }
 
@@ -102,10 +99,7 @@ public final class FxTestSupport {
     }
 
     public static void setField(Object owner,String name,Object value) throws Exception {
-        if (owner instanceof ProfilesDialog dialog) {
-            try { setFieldDirect(dialog,name,value); return; }
-            catch (NoSuchFieldException ignored) { owner=dialog.editor; }
-        }
+        if (owner instanceof ProfilesPage page) owner=page.editor;
         setFieldDirect(owner,name,value);
     }
 

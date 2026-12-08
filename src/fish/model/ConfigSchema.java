@@ -44,6 +44,7 @@ public final class ConfigSchema {
         fields.put("acsStylePaste",field("boolean",false,"Overlay clipboard text onto visible input fields within each source row instead of typing it sequentially."));
         fields.put("keyboardBuffering",field("boolean",true,"Keep terminal keystrokes in memory while the host is busy and replay them when it requests input."));
         fields.put("doubleClickEnter",field("boolean",false,"Double-click a terminal cell to position the cursor and send Enter when the host is ready."));
+        fields.put("clickableLinks",field("boolean",true,"Underline http, https and www addresses in host text under the pointer and open a clicked one in the default browser."));
         fields.put("startup.layout",field("uuid-or-empty","","Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected."));
         fields.put("updates.startup",field("boolean",true,"Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent."));
         fields.put("updates.startupPatches",field("boolean",false,"Include newer releases with the same major and minor number in startup checks. When false, startup checks only find a newer minor or major version. Manual checks always include patches in the configured channel."));

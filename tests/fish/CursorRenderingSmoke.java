@@ -300,6 +300,10 @@ public final class CursorRenderingSmoke {
         UsabilityIterationSmoke.settle(() -> !fixture.app.saving(),"Profile effects did not settle");
         Workspace peer=edt(() -> { check(fixture.app.newWindow(w),"Independent peer is admitted after pending saves"); return fixture.app.windows().getLast(); });
         UsabilityIterationSmoke.settle(() -> peer.active().connected(),"Peer loopback connection did not settle");
+        // Changes made before Settings opened are written on a short delay that Settings does not report. Let them
+        // land first, so each check below is about the style it has just chosen.
+        UsabilityIterationSmoke.settle(() -> fixture.store.load().appearance().cursorStyle()==edt(() -> w.appearanceSettings().cursorStyle()),
+                "Earlier appearance changes did not reach disk");
         for (Appearance.CursorStyle style:Appearance.CursorStyle.values()) {
             edt(() -> {
                 @SuppressWarnings("unchecked") ComboBox<Appearance.CursorStyle> cs=(ComboBox<Appearance.CursorStyle>)field(preferences,"cursorStyle");

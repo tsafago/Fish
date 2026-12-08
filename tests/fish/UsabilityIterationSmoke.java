@@ -163,11 +163,11 @@ public final class UsabilityIterationSmoke {
         edt(() -> {
             ((TextField)field(editor,"search")).setText("Zoom in");
             TableView<?> table=(TableView<?>)field(editor,"table"); table.getSelectionModel().select(0);
-            ((TextArea)field(editor,"keys")).setText("ctrl shift F9\nctrl shift F10"); return null;
+            editor.replaceKeys("ctrl shift F9\nctrl shift F10"); return null;
         });
         await(() -> !p.saving() && w.shortcutOverrides().containsKey("Zoom in"),"Complete bindings did not autosave");
         Map<String,String> good=w.shortcutOverrides();
-        edt(() -> { ((TextArea)field(editor,"keys")).setText("ctrl NOT_A_KEY"); return null; });
+        edt(() -> { editor.replaceKeys("ctrl NOT_A_KEY"); return null; });
         await(() -> !p.saving() && ((Label)field(p,"error")).getText().contains("Not applied"),"Partial key entry must be visibly invalid");
         check(w.shortcutOverrides().equals(good) && f.store.load().shortcuts().equals(good),"Invalid typing does not unbind saved keys or claim success");
         edt(() -> { other.highlightActive(true); return null; });

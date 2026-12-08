@@ -303,12 +303,12 @@ public final class DialogPathsSmoke {
         modal("Send host key",() -> FxTestSupport.invoke(w,"hostKeys"),KeyCode.ESCAPE,1);
     }
     void profiles() throws Exception {
-        var d=fx(() -> new ProfilesDialog(w,w.lastProfile())); var s=d.stage(); run(s::show);
+        var d=fx(() -> new ProfilesPage(w,w.lastProfile())); var s=d.stage(); run(s::show);
         frame(s,"Profiles password"); combo(d.editor.authenticationCombo(),"Profile authentication");
         inside(s,d.editor.deviceField(),"Optional device in main form");
         run(() -> { d.editor.authenticationCombo().setValue(Profile.Authentication.KERBEROS); });
         expect(fx(d.editor::kerberos),"Kerberos form not selected");
-        minimum(s,"Profiles"); inside(s,d.editor.doneButton(),"Profile actions at minimum");
+        minimum(s,"Profiles"); inside(s,d.editor.addButton(),"Profile actions at minimum");
         dismiss(s,() -> { d.editor.nameField().setText("Renamed fixture profile"); key(s,KeyCode.ESCAPE); },"immediate Escape after rename");
         expect(store.load().profiles().getFirst().name().equals("Renamed fixture profile"),"Escape lost profile rename");
     }

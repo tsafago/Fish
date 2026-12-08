@@ -1,5 +1,6 @@
-/* Only Windows Installer removes installed components. Setup owns immutable
-   source files outside INSTALLDIR, so rollback and future maintenance can read them. */
+/* Windows Installer removes installed components; setup clears whatever else an earlier copy left in
+   Fish's own folder. Setup owns immutable source files outside INSTALLDIR, so rollback and future
+   maintenance can read them. */
 static void issue_at(const WCHAR *step,const WCHAR *path,DWORD code) {
     problem_step=step; problem_code=code;
     wcsncpy(problem_path,path ? path : L"",MAX_PATH-1); problem_path[MAX_PATH-1]=0;
@@ -163,6 +164,11 @@ static enum EntryKind image_entry(const WCHAR *relative) {
         if (!_wcsicmp(relative,image_entries[i].path)) return image_entries[i].directory ? DIRECTORY_ENTRY : FILE_ENTRY;
     return UNKNOWN_ENTRY;
 }
+/* The launcher, the bundled Java runtime and anything else that ships in the image. Another program
+   that happens to run from the same folder is not Fish's to close. */
+static BOOL fish_program(const WCHAR *relative) {
+    return !_wcsicmp(relative,L"Fish.exe") || !_wcsnicmp(relative,L"runtime\\",8) || image_entry(relative)==FILE_ENTRY;
+}
 /* Older jpackage MSIs recursively removed the install directory. Refuse an
    upgrade if it could remove files outside the packaged inventory. */
 enum ImageOwner { FRESH, LEGACY, CURRENT, QUARANTINE };
@@ -177,7 +183,118 @@ static DWORD replaceable_file(const WCHAR *path) {
     CloseHandle(f);
     return error;
 }
-static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner,PriorImage *prior) {
+/* Fish keeps its settings in workspace.xml. A folder holding that file is someone's Fish settings, whether
+   or not this run was told about it, and nothing setup clears ever includes it. */
+static BOOL settings_here(const WCHAR *path) {
+    size_t len=wcslen(path);
+    if (len+15>=32768) return FALSE;
+    WCHAR *probe=HeapAlloc(GetProcessHeap(),0,(len+15)*sizeof(WCHAR));
+    if (!probe) return TRUE;
+    swprintf(probe,len+15,L"%ls\\workspace.xml",path);
+    DWORD attr=GetFileAttributesW(probe);
+    HeapFree(GetProcessHeap(),0,probe);
+    return attr!=INVALID_FILE_ATTRIBUTES && !(attr&FILE_ATTRIBUTE_DIRECTORY);
+}
+/* The settings directory this run was told about. 2: this is it; 1: it lies somewhere inside; 0: neither. */
+static int declared_relation(const WCHAR *path) {
+    WCHAR canonical[MAX_PATH];
+    if (!*data_directory) return 0;
+    DWORD len=GetFullPathNameW(data_directory,MAX_PATH,canonical,NULL);
+    if (!len || len>=MAX_PATH) return 0;
+    size_t n=wcslen(path);
+    if (_wcsnicmp(path,canonical,n)) return 0;
+    return !canonical[n] ? 2 : canonical[n]==L'\\' ? 1 : 0;
+}
+/* 2: a settings directory; 1: the one Fish named lies somewhere inside; 0: neither. */
+static int data_relation(const WCHAR *path) {
+    return settings_here(path) ? 2 : declared_relation(path);
+}
+/* Finds a settings directory at or below `path`, never looking through a link. */
+static BOOL find_settings(WCHAR path[32768],int depth,WCHAR found[MAX_PATH]) {
+    size_t len=wcslen(path);
+    if (data_relation(path)==2) {
+        if (found) { if (len>=MAX_PATH) return TRUE; wcscpy(found,path); }
+        return TRUE;
+    }
+    if (depth>48 || len+3>=32768) return FALSE;
+    wcscpy(path+len,L"\\*");
+    WIN32_FIND_DATAW entry; HANDLE h=FindFirstFileW(path,&entry);
+    path[len]=0;
+    if (h==INVALID_HANDLE_VALUE) return FALSE;
+    BOOL any=FALSE;
+    do {
+        if (!wcscmp(entry.cFileName,L".") || !wcscmp(entry.cFileName,L"..")) continue;
+        if (!(entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) || (entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (len+wcslen(entry.cFileName)+2>=32768) continue;
+        path[len]=L'\\'; wcscpy(path+len+1,entry.cFileName);
+        any=find_settings(path,depth+1,found);
+        path[len]=0;
+    } while (!any && FindNextFileW(h,&entry));
+    FindClose(h); return any;
+}
+static BOOL holds_settings(const WCHAR *folder) {
+    WCHAR *walk=HeapAlloc(GetProcessHeap(),0,32768*sizeof(WCHAR));
+    if (!walk) return TRUE;
+    wcscpy(walk,folder);
+    BOOL any=find_settings(walk,0,NULL);
+    HeapFree(GetProcessHeap(),0,walk); return any;
+}
+/* Deletes one entry and everything under it without following links: a junction or symbolic link is
+   unlinked and its target is never entered. A settings directory, and so every folder on the way to it,
+   stays; `kept` reports that. The path carries a \\?\ prefix so deep leftovers can be reached. */
+static DWORD purge_walk(WCHAR path[32768],BOOL *kept) {
+    size_t len=wcslen(path);
+    DWORD attr=GetFileAttributesW(path);
+    if (attr==INVALID_FILE_ATTRIBUTES) {
+        DWORD e=GetLastError();
+        return e==ERROR_FILE_NOT_FOUND || e==ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : e;
+    }
+    BOOL directory=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0,link=(attr&FILE_ATTRIBUTE_REPARSE_POINT)!=0;
+    /* Removing a link only unlinks it, so a link is kept just when it is the very path Fish opens its settings from. */
+    if (directory && (link ? declared_relation(path+4) : data_relation(path+4))==2) { *kept=TRUE; return ERROR_SUCCESS; }
+    if (attr&FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path,attr&~(DWORD)FILE_ATTRIBUTE_READONLY);
+    if (!directory) return DeleteFileW(path) ? ERROR_SUCCESS : GetLastError();
+    if (!link) {
+        if (len+3>=32768) return ERROR_FILENAME_EXCED_RANGE;
+        wcscpy(path+len,L"\\*");
+        WIN32_FIND_DATAW entry; HANDLE h=FindFirstFileW(path,&entry);
+        path[len]=0;
+        if (h==INVALID_HANDLE_VALUE) return GetLastError();
+        DWORD err=ERROR_SUCCESS; BOOL inner=FALSE;
+        do {
+            if (!wcscmp(entry.cFileName,L".") || !wcscmp(entry.cFileName,L"..")) continue;
+            if (len+wcslen(entry.cFileName)+2>=32768) { err=ERROR_FILENAME_EXCED_RANGE; break; }
+            path[len]=L'\\'; wcscpy(path+len+1,entry.cFileName);
+            err=purge_walk(path,&inner);
+            path[len]=0;
+        } while (!err && FindNextFileW(h,&entry));
+        if (!err && GetLastError()!=ERROR_NO_MORE_FILES) err=GetLastError();
+        FindClose(h);
+        if (err) return err;
+        if (inner) { *kept=TRUE; return ERROR_SUCCESS; }
+    }
+    return RemoveDirectoryW(path) ? ERROR_SUCCESS : GetLastError();
+}
+static DWORD purge_tree(const WCHAR *target) {
+    if (wcslen(target)<4 || wcslen(target)>=MAX_PATH || target[1]!=L':' || target[2]!=L'\\') return ERROR_BAD_PATHNAME;
+    WCHAR *walk=HeapAlloc(GetProcessHeap(),0,32768*sizeof(WCHAR));
+    if (!walk) return ERROR_OUTOFMEMORY;
+    DWORD err=ERROR_SUCCESS;
+    /* A scanner can hold a just-closed file for a moment. */
+    for (int attempt=0;attempt<4;attempt++) {
+        BOOL kept=FALSE;
+        swprintf(walk,32768,L"\\\\?\\%ls",target);
+        err=purge_walk(walk,&kept);
+        if (err!=ERROR_SHARING_VIOLATION && err!=ERROR_ACCESS_DENIED && err!=ERROR_DIR_NOT_EMPTY && err!=ERROR_LOCK_VIOLATION) break;
+        Sleep(250*(attempt+1));
+    }
+    HeapFree(GetProcessHeap(),0,walk);
+    return err;
+}
+static BOOL cleanable(DWORD code) {
+    return code==ERROR_DIR_NOT_EMPTY || code==ERROR_DIRECTORY || code==ERROR_REPARSE_POINT_ENCOUNTERED || code==ERROR_TOO_MANY_LINKS;
+}
+static BOOL walk_folder(WCHAR path[32768],size_t base,enum ImageOwner owner,PriorImage *prior,BOOL clear) {
     size_t len=wcslen(path);
     if (len>=MAX_PATH-4) { issue_at(L"Read installation folder",path,ERROR_FILENAME_EXCED_RANGE); return FALSE; }
     wcscat(path,L"\\*");
@@ -192,23 +309,41 @@ static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner,
     do {
         if (!wcscmp(entry.cFileName,L".") || !wcscmp(entry.cFileName,L"..")) continue;
         swprintf(path+len,32768-len,L"\\%ls",entry.cFileName);
-        enum EntryKind kind=image_entry(path+base+1);
         BOOL directory=(entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
+        BOOL plain=directory && !(entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
+        int keep=!directory ? 0 : declared_relation(path)==2 ? 2 : !plain ? 0 : settings_here(path) ? 2
+            : declared_relation(path) || holds_settings(path) ? 1 : 0;
+        if (keep==2) { path[len]=0; continue; }
+        enum EntryKind kind=image_entry(path+base+1);
+        if (keep) {
+            ok=walk_folder(path,base,owner,prior,clear);
+            path[len]=0;
+            continue;
+        }
         if (!kind && owner==LEGACY && prior && !(entry.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))
                 && retired_file(prior,path,base)) kind=FILE_ENTRY;
         DWORD conflict=entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT ? ERROR_REPARSE_POINT_ENCOUNTERED
             : owner==QUARANTINE ? 0 : owner==FRESH || (!kind && owner==LEGACY) ? ERROR_DIR_NOT_EMPTY
             : kind && (kind==DIRECTORY_ENTRY)!=directory ? ERROR_DIRECTORY : 0;
         if (!conflict && kind==FILE_ENTRY && owner!=QUARANTINE) conflict=replaceable_file(path);
+        if (conflict && clear && cleanable(conflict)) {
+            /* Whatever stands in Fish's way inside its own folder is removed, not reported. */
+            issue_at(L"Remove a leftover file",path,0);
+            conflict=purge_tree(path);
+            if (!conflict) { path[len]=0; continue; }
+        }
         ok=!conflict;
         if (conflict) issue_at(L"Check folder contents",path,conflict);
-        if (ok && directory) ok=directory_owned(path,base,owner,prior);
+        if (ok && directory) ok=walk_folder(path,base,owner,prior,clear);
         path[len]=0;
     } while (ok && FindNextFileW(h,&entry));
     if (ok && GetLastError()!=ERROR_NO_MORE_FILES) {
         issue_at(L"List installation folder",path,GetLastError()); ok=FALSE;
     }
     FindClose(h); return ok;
+}
+static BOOL directory_owned(WCHAR path[32768],size_t base,enum ImageOwner owner,PriorImage *prior) {
+    return walk_folder(path,base,owner,prior,FALSE);
 }
 static BOOL fish_config(const WCHAR *root) {
     WCHAR path[MAX_PATH];
@@ -257,12 +392,18 @@ static DWORD restore_quarantine(const WCHAR *root,WCHAR backup[MAX_PATH]) {
     if (!MoveFileExW(backup,root,MOVEFILE_WRITE_THROUGH)) return GetLastError();
     *backup=0; return ERROR_SUCCESS;
 }
-static BOOL contains_data(const WCHAR *root) {
-    WCHAR canonical[MAX_PATH]; size_t n=wcslen(root);
-    if (!*data_directory) return FALSE;
-    DWORD len=GetFullPathNameW(data_directory,MAX_PATH,canonical,NULL);
-    if (!len || len>=MAX_PATH || !safe_local_path(canonical)) return TRUE;
-    return !_wcsnicmp(root,canonical,n) && (!canonical[n] || canonical[n]==L'\\');
+static BOOL present(const WCHAR *folder,const WCHAR *relative) {
+    WCHAR path[MAX_PATH];
+    if (wcslen(folder)+wcslen(relative)+2>=MAX_PATH) return FALSE;
+    swprintf(path,MAX_PATH,L"%ls\\%ls",folder,relative);
+    return GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES;
+}
+/* Setup only ever clears a folder that is recognisably Fish's own: its standard or registered location, or
+   one that holds a Fish image. Any other folder with files in it is left exactly as it is. */
+static BOOL fish_folder(const WCHAR *path,BOOL registered) {
+    if (registered || (*user_default_dest && !_wcsicmp(path,user_default_dest))) return TRUE;
+    return fish_config(path) || partial_fish(path) || (present(path,L"Fish.exe") && present(path,L"app\\Fish.jar"))
+        || present(path,L".fish-script-image");
 }
 static DWORD prepare_image(WCHAR path[32768],PriorImage *prior,BOOL same) {
     size_t base=wcslen(path);
@@ -272,18 +413,59 @@ static DWORD prepare_image(WCHAR path[32768],PriorImage *prior,BOOL same) {
     enum ImageOwner owner=!registered ? FRESH : same || (verified && !prior->recursive) ? CURRENT : LEGACY;
     if (directory_owned(path,base,owner,prior)) return ERROR_SUCCESS;
     DWORD conflict=problem_code;
-    if (conflict!=ERROR_DIR_NOT_EMPTY && conflict!=ERROR_DIRECTORY) return conflict;
-    BOOL recover_registered=verified && fish_config(path);
-    BOOL recover_partial=!registered && !system_wide_mode && !_wcsicmp(path,user_default_dest) && partial_fish(path);
-    if ((!recover_registered && !recover_partial) || *quarantine_path) return conflict;
-    if (contains_data(path)) {
-        issue_at(L"Keep the active Fish data directory in place",path,ERROR_DIR_NOT_EMPTY);
-        return ERROR_DIR_NOT_EMPTY;
+    if (!cleanable(conflict)) return conflict;
+    /* Settings stored directly in this folder are indistinguishable from leftovers, so nothing here is cleared. */
+    if (!fish_folder(path,registered) || data_relation(path)==2) return ERROR_DIR_NOT_EMPTY;
+    /* Set the whole folder aside rather than deleting first: a failed install can then put it back,
+       and it is deleted once the new copy has been verified. */
+    if (!holds_settings(path) && !*quarantine_path) {
+        issue_at(L"Set the previous Fish files aside",path,0);
+        if (!quarantine_folder(path,quarantine_path)) return ERROR_SUCCESS;
     }
-    if (!directory_owned(path,base,QUARANTINE,NULL)) return problem_code;
-    if (recover_partial && !allow_quarantine) return FISH_PARTIAL_FOLDER;
-    issue_at(L"Keep a backup of the original Fish folder",path,0);
-    return quarantine_folder(path,quarantine_path);
+    /* The folder is in use or holds Fish settings: remove only what is in the way, in place. */
+    issue_at(L"Remove leftover files",path,0);
+    if (walk_folder(path,base,owner,prior,TRUE) && directory_owned(path,base,owner,prior)) return ERROR_SUCCESS;
+    return problem_code ? problem_code : ERROR_DIR_NOT_EMPTY;
+}
+/* An older Fish MSI deletes its whole folder when it is replaced. Settings kept inside that folder are
+   moved beside it for the duration and returned afterwards. */
+static struct { WCHAR from[MAX_PATH],to[MAX_PATH]; } sheltered[4];
+static int shelters;
+static DWORD shelter_data(const WCHAR *folder) {
+    WCHAR *walk=HeapAlloc(GetProcessHeap(),0,32768*sizeof(WCHAR));
+    if (!walk) return ERROR_OUTOFMEMORY;
+    DWORD result=ERROR_SUCCESS;
+    for (;;) {
+        WCHAR found[MAX_PATH]=L"";
+        wcscpy(walk,folder);
+        if (!find_settings(walk,0,found)) break;
+        /* Settings stored loose in the installation folder itself, or more places than can be tracked. */
+        if (!*found || !_wcsicmp(found,folder) || shelters>=4) { result=ERROR_DIR_NOT_EMPTY; break; }
+        if (!safe_local_path(found) || !unique_child(folder,L".settings-",sheltered[shelters].to)) { result=ERROR_BAD_PATHNAME; break; }
+        issue_at(L"Keep your Fish settings safe during the update",found,0);
+        if (!MoveFileExW(found,sheltered[shelters].to,MOVEFILE_WRITE_THROUGH)) { result=GetLastError(); break; }
+        wcscpy(sheltered[shelters++].from,found);
+    }
+    HeapFree(GetProcessHeap(),0,walk); return result;
+}
+static void return_data(void) {
+    WCHAR canonical[MAX_PATH]=L"",parent[MAX_PATH];
+    if (*data_directory) {
+        DWORD len=GetFullPathNameW(data_directory,MAX_PATH,canonical,NULL);
+        if (!len || len>=MAX_PATH) *canonical=0;
+    }
+    while (shelters>0) {
+        shelters--;
+        const WCHAR *from=sheltered[shelters].from,*to=sheltered[shelters].to;
+        wcscpy(parent,from);
+        WCHAR *cut=wcsrchr(parent,L'\\');
+        if (cut) { *cut=0; SHCreateDirectoryExW(NULL,parent,NULL); }
+        if (MoveFileExW(to,from,MOVEFILE_WRITE_THROUGH)) continue;
+        /* Never lose track of the settings: they stay where they were put, Details names the place,
+           and Fish is opened from there when they are the ones it was using. */
+        issue_at(L"Return your Fish settings",to,GetLastError());
+        if (*canonical && !_wcsicmp(canonical,from)) wcscpy(data_directory,to);
+    }
 }
 static DWORD package_product(const WCHAR *msi,WCHAR code[39]) {
     MSIHANDLE db=0,view=0,rec=0; DWORD size=39;
@@ -297,6 +479,20 @@ static DWORD package_product(const WCHAR *msi,WCHAR code[39]) {
     if (view) MsiCloseHandle(view);
     if (db) MsiCloseHandle(db);
     return err;
+}
+/* Absent, or an empty directory. */
+static BOOL vacant(const WCHAR *folder) {
+    WCHAR search[MAX_PATH+2];
+    if (wcslen(folder)<4 || wcslen(folder)>=MAX_PATH-2) return FALSE;
+    DWORD attr=GetFileAttributesW(folder);
+    if (attr==INVALID_FILE_ATTRIBUTES) return GetLastError()==ERROR_FILE_NOT_FOUND || GetLastError()==ERROR_PATH_NOT_FOUND;
+    if (!(attr&FILE_ATTRIBUTE_DIRECTORY) || (attr&FILE_ATTRIBUTE_REPARSE_POINT)) return FALSE;
+    swprintf(search,MAX_PATH+2,L"%ls\\*",folder);
+    WIN32_FIND_DATAW entry; HANDLE h=FindFirstFileW(search,&entry);
+    if (h==INVALID_HANDLE_VALUE) return FALSE;
+    BOOL empty=TRUE;
+    do { if (wcscmp(entry.cFileName,L".") && wcscmp(entry.cFileName,L"..")) empty=FALSE; } while (empty && FindNextFileW(h,&entry));
+    FindClose(h); return empty;
 }
 static DWORD check_registered(const WCHAR *dest,const WCHAR *current,WCHAR previous[39]) {
     WCHAR product[39],loc[MAX_PATH],assignment[4];
@@ -312,15 +508,28 @@ static DWORD check_registered(const WCHAR *dest,const WCHAR *current,WCHAR previ
             if (!_wcsicmp(loc,dest)) return ERROR_BAD_CONFIGURATION;
             continue;
         }
-        if (*previous || _wcsicmp(loc,dest)) return ERROR_BAD_CONFIGURATION;
+        if (_wcsicmp(loc,dest)) {
+            /* A record of Fish in a folder that is gone has nothing left on disk to act on. Windows
+               Installer drops it while installing; it is no reason to stop. */
+            if (vacant(loc)) { issue_at(L"Ignore a record of Fish in a folder that no longer exists",loc,0); continue; }
+            return ERROR_BAD_CONFIGURATION;
+        }
+        if (*previous) return ERROR_BAD_CONFIGURATION;
         wcscpy(previous,product);
     }
-    /* A half-removed registration may no longer be enumerated as an upgrade. */
-    if (!*previous && ((current && MsiQueryProductStateW(current)==INSTALLSTATE_DEFAULT) ||
-            MsiQueryProductStateW(RELEASED_PRODUCT)==INSTALLSTATE_DEFAULT)) return ERROR_BAD_CONFIGURATION;
+    /* A half-removed registration may no longer be enumerated as an upgrade. One for this very
+       package in this very folder is simply repaired in place. */
+    if (!*previous && current && MsiQueryProductStateW(current)==INSTALLSTATE_DEFAULT) {
+        DWORD l=MAX_PATH;
+        if (MsiGetProductInfoW(current,INSTALLPROPERTY_INSTALLLOCATION,loc,&l) || !l) return ERROR_BAD_CONFIGURATION;
+        trim_trailing_slash(loc);
+        if (_wcsicmp(loc,dest)) return ERROR_BAD_CONFIGURATION;
+        wcscpy(previous,current);
+    }
+    if (!*previous && MsiQueryProductStateW(RELEASED_PRODUCT)==INSTALLSTATE_DEFAULT) return ERROR_BAD_CONFIGURATION;
     return ERROR_SUCCESS;
 }
-static DWORD run_package(const WCHAR *path,const WCHAR *options) {
+static DWORD launch_package(const WCHAR *path,const WCHAR *options) {
     issue_at(*options ? L"Repair Windows Installer files from the verified MSI" : L"Install the verified MSI",path,0);
     WCHAR program[MAX_PATH],command[2048]=L"";
     UINT len=GetSystemDirectoryW(program,MAX_PATH);
@@ -341,7 +550,18 @@ static DWORD run_package(const WCHAR *path,const WCHAR *options) {
     if (wait==WAIT_FAILED) result=GetLastError();
     CloseHandle(pi.hProcess); return result;
 }
+static DWORD installer_wait=5000;
+/* Another installation holds Windows Installer for a while. Wait for it; do not hand that back to the user. */
 typedef DWORD (*PackageRunner)(const WCHAR *,const WCHAR *);
+static DWORD when_free(PackageRunner run,const WCHAR *path,const WCHAR *options) {
+    for (int attempt=0;;attempt++) {
+        DWORD result=run(path,options);
+        if (result!=ERROR_INSTALL_ALREADY_RUNNING || attempt>=60) return result;
+        if (window) PostMessageW(window,PHASE,3,0);
+        Sleep(installer_wait);
+    }
+}
+static DWORD run_package(const WCHAR *path,const WCHAR *options) { return when_free(launch_package,path,options); }
 static DWORD transact(PackageRunner run,const WCHAR *source,BOOL same,const WCHAR *legacy,BOOL recache_first) {
     /* 'a' also replaces a corrupt launcher configuration with the same version
        or a newer timestamp; 'v' recaches from this verified MSI, not old TEMP. */
@@ -364,32 +584,52 @@ static void released_inventory(PriorImage *prior,const WCHAR *source) {
             && !MsiGetProductInfoW(prior->product,INSTALLPROPERTY_VERSIONSTRING,version,&v) && !wcscmp(version,L"0.10.4"))
         open_inventory(prior,source,package,version);
 }
-static BOOL shortcut_available(const GUID *folder_id,const WCHAR *relative,const WCHAR *target) {
-    PWSTR folder=NULL; WCHAR file[MAX_PATH],value[MAX_PATH];
-    if (FAILED(SHGetKnownFolderPath(folder_id,0,NULL,&folder))) return FALSE;
-    BOOL valid=wcslen(folder)+wcslen(relative)<MAX_PATH;
-    if (valid) swprintf(file,MAX_PATH,L"%ls%ls",folder,relative);
-    CoTaskMemFree(folder);
-    if (!valid) return FALSE;
+/* An existing Fish.lnk never stops setup. A shortcut left by an earlier Fish whose program is gone is
+   replaced; anything else with that name is kept under another name, never deleted. */
+static BOOL shortcut_ready(const WCHAR *file,const WCHAR *target) {
+    WCHAR value[MAX_PATH]=L"",arguments[MAX_PATH]=L"",aside[MAX_PATH];
     DWORD attr=GetFileAttributesW(file);
     if (attr==INVALID_FILE_ATTRIBUTES) {
         DWORD err=GetLastError();
         if (err==ERROR_FILE_NOT_FOUND || err==ERROR_PATH_NOT_FOUND) return TRUE;
         issue_at(L"Read existing shortcut",file,err); return FALSE;
     }
-    if (attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) {
-        issue_at(L"Check existing shortcut",file,ERROR_ALREADY_EXISTS); return FALSE;
+    if (!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) {
+        IShellLinkW *link=NULL; IPersistFile *persist=NULL;
+        BOOL loaded=SUCCEEDED(CoCreateInstance(&CLSID_ShellLink,NULL,CLSCTX_INPROC_SERVER,&IID_IShellLinkW,(void **)&link))
+            && SUCCEEDED(IShellLinkW_QueryInterface(link,&IID_IPersistFile,(void **)&persist))
+            && SUCCEEDED(IPersistFile_Load(persist,file,STGM_READ))
+            && IShellLinkW_GetPath(link,value,MAX_PATH,NULL,SLGP_RAWPATH)==S_OK
+            && SUCCEEDED(IShellLinkW_GetArguments(link,arguments,MAX_PATH));
+        if (persist) IPersistFile_Release(persist);
+        if (link) IShellLinkW_Release(link);
+        if (loaded && !_wcsicmp(value,target) && !*arguments) return TRUE;
+        const WCHAR *name=loaded ? wcsrchr(value,L'\\') : NULL;
+        if (name && !_wcsicmp(name+1,L"Fish.exe") && GetFileAttributesW(value)==INVALID_FILE_ATTRIBUTES) {
+            issue_at(L"Replace a shortcut to a Fish that is no longer there",file,0);
+            if (DeleteFileW(file)) return TRUE;
+        }
     }
-    IShellLinkW *link=NULL; IPersistFile *persist=NULL;
-    valid=SUCCEEDED(CoCreateInstance(&CLSID_ShellLink,NULL,CLSCTX_INPROC_SERVER,&IID_IShellLinkW,(void **)&link))
-        && SUCCEEDED(IShellLinkW_QueryInterface(link,&IID_IPersistFile,(void **)&persist))
-        && SUCCEEDED(IPersistFile_Load(persist,file,STGM_READ))
-        && IShellLinkW_GetPath(link,value,MAX_PATH,NULL,SLGP_RAWPATH)==S_OK && !_wcsicmp(value,target)
-        && SUCCEEDED(IShellLinkW_GetArguments(link,value,MAX_PATH)) && !*value;
-    if (persist) IPersistFile_Release(persist);
-    if (link) IShellLinkW_Release(link);
-    if (!valid) issue_at(L"Check existing shortcut",file,ERROR_ALREADY_EXISTS);
-    return valid;
+    size_t stem=wcslen(file);
+    if (stem<5 || stem+24>=MAX_PATH) { issue_at(L"Check existing shortcut",file,ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    stem-=4;
+    for (int n=1;n<100;n++) {
+        if (n==1) swprintf(aside,MAX_PATH,L"%.*ls (before setup).lnk",(int)stem,file);
+        else swprintf(aside,MAX_PATH,L"%.*ls (before setup %d).lnk",(int)stem,file,n);
+        issue_at(L"Keep an existing shortcut under another name",aside,0);
+        if (MoveFileExW(file,aside,0)) return TRUE;
+        DWORD err=GetLastError();
+        if (err!=ERROR_ALREADY_EXISTS && err!=ERROR_FILE_EXISTS) { issue_at(L"Keep an existing shortcut under another name",file,err); return FALSE; }
+    }
+    issue_at(L"Keep an existing shortcut under another name",file,ERROR_ALREADY_EXISTS); return FALSE;
+}
+static BOOL shortcut_available(const GUID *folder_id,const WCHAR *relative,const WCHAR *target) {
+    PWSTR folder=NULL; WCHAR file[MAX_PATH];
+    if (FAILED(SHGetKnownFolderPath(folder_id,0,NULL,&folder))) return FALSE;
+    BOOL valid=wcslen(folder)+wcslen(relative)<MAX_PATH;
+    if (valid) swprintf(file,MAX_PATH,L"%ls%ls",folder,relative);
+    CoTaskMemFree(folder);
+    return valid && shortcut_ready(file,target);
 }
 static DWORD run_msi(void) {
     WCHAR self[MAX_PATH],cache[MAX_PATH],source[MAX_PATH],legacy[MAX_PATH]=L"",cur[39],prev[39]=L"",target[MAX_PATH];
@@ -398,7 +638,7 @@ static DWORD run_msi(void) {
     HANDLE input=INVALID_HANDLE_VALUE,hold=INVALID_HANDLE_VALUE,old=INVALID_HANDLE_VALUE,guard=INVALID_HANDLE_VALUE;
     PriorImage prior={.product=prev,.attempted=TRUE,.same_version=TRUE};
     PWSTR base=NULL; DWORD result=ERROR_BAD_PATHNAME;
-    BOOL recache_first=FALSE,quarantined=FALSE;
+    BOOL recache_first=FALSE,quarantined=FALSE,recursive=FALSE;
     issue_at(L"Validate install destination",destination,0);
     if ((result=local_path_error(destination))) goto done;
     result=ERROR_BAD_PATHNAME;
@@ -414,7 +654,9 @@ static DWORD run_msi(void) {
         result=ERROR_BAD_PATHNAME;
     }
     swprintf(target,MAX_PATH,L"%ls\\Fish.exe",destination);
-    if (running_target(target)) { result=ERROR_SHARING_VIOLATION; issue_at(L"Check running Fish",target,0); goto done; }
+    issue_at(L"Close Fish",target,0);
+    if ((result=stop_running(destination))) goto done;
+    result=ERROR_BAD_PATHNAME;
     HRESULT com=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
     BOOL links=shortcut_available(system_wide_mode ? &FOLDERID_PublicDesktop : &FOLDERID_Desktop,L"\\Fish.lnk",target)
         && shortcut_available(system_wide_mode ? &FOLDERID_CommonPrograms : &FOLDERID_Programs,L"\\Fish\\Fish.lnk",target);
@@ -461,9 +703,11 @@ static DWORD run_msi(void) {
     wcscpy(walk,destination);
     BOOL already_quarantined=*quarantine_path!=0;
     result=prepare_image(walk,&prior,!_wcsicmp(prev,cur));
+    recursive=*prev && _wcsicmp(prev,cur) && (!prior.db || prior.recursive);
     close_inventory(&prior);
     if (result) goto done;
     quarantined=!already_quarantined && *quarantine_path;
+    if (recursive && (result=shelter_data(destination))) goto done;
     if (*legacy) {
         WCHAR dir[MAX_PATH]; wcscpy(dir,legacy); *wcsrchr(dir,L'\\')=0;
         result=MsiSourceListAddSourceExW(prev,NULL,system_wide_mode ? MSIINSTALLCONTEXT_MACHINE : MSIINSTALLCONTEXT_USERUNMANAGED,
@@ -480,6 +724,14 @@ static DWORD run_msi(void) {
         }
     }
 done:
+    return_data();
+    if (*quarantine_path && (result==ERROR_SUCCESS || result==ERROR_SUCCESS_REBOOT_REQUIRED)) {
+        /* The new copy is verified, so the previous files are no longer needed. What cannot be
+           deleted right now is simply left behind; it is not the user's problem to solve. */
+        issue_at(L"Remove the previous Fish files",quarantine_path,0);
+        purge_tree(quarantine_path);
+        *quarantine_path=0;
+    }
     if (quarantined && result && result!=ERROR_TIMEOUT && result!=ERROR_SUCCESS_REBOOT_REQUIRED
             && result!=ERROR_PRODUCT_VERSION && MsiQueryProductStateW(cur)!=INSTALLSTATE_DEFAULT) {
         DWORD restore=restore_quarantine(destination,quarantine_path);

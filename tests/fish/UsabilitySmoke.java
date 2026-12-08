@@ -204,7 +204,7 @@ public final class UsabilitySmoke {
         TextField edit=new TextField();
         check(!dispatch(keys,edit,KeyCode.C,true,KeyEvent.KEY_LOCATION_STANDARD)
                 && !dispatch(keys,edit,KeyCode.V,true,KeyEvent.KEY_LOCATION_STANDARD),"Native text editing retains Ctrl+C/V.");
-        ProfilesDialog profile=new ProfilesDialog(w,pane.profile());
+        ProfilesPage profile=new ProfilesPage(w,pane.profile());
         check(!dispatch(keys,(TextField)field(profile,"name"),KeyCode.ESCAPE,false,KeyEvent.KEY_LOCATION_STANDARD),"Dialog Escape never sends host Attention.");
         profile.dispose();
         pane.disconnect(); bytes.reset();
@@ -303,9 +303,9 @@ public final class UsabilitySmoke {
                     edt(() -> { dispatching(w); return null; });
                     Profile login=new Profile(UUID.randomUUID(),"Shared login","",23,"","FIXTURE",true,true,"37","Phosphor","None",1,Map.of(),"");
                     Profile child=Profile.create("Target");
-                    ProfilesDialog d=edt(() -> {
+                    ProfilesPage d=edt(() -> {
                         w.putProfile(login); w.putProfile(child);
-                        ProfilesDialog result=new ProfilesDialog(w,child); image(result.stage(),"profile-editor-150",1.5);
+                        ProfilesPage result=new ProfilesPage(w,child); image(result.stage(),"profile-editor-150",1.5);
                         @SuppressWarnings("unchecked") ComboBox<Object> source=(ComboBox<Object>)field(result,"loginFrom");
                         source.setValue(login);
                         check(((TextField)field(result,"username")).isDisabled() && ((TextField)field(result,"username")).getText().equals("FIXTURE"),
@@ -341,21 +341,21 @@ public final class UsabilitySmoke {
                                 "Independent login re-enables username field.");
                         d.dispose();
                         Profile fresh=Profile.create("Recommended"); w.putProfile(fresh);
-                        ProfilesDialog recommendation=new ProfilesDialog(w,fresh);
+                        ProfilesPage recommendation=new ProfilesPage(w,fresh);
                         check(((CheckBox)field(recommendation,"automatic")).isSelected() && ((CheckBox)field(recommendation,"remember")).isSelected(),
                                 "New-profile recommendation checkboxes start enabled, as explicitly requested.");
                         check(((TextField)field(recommendation,"host")).getText().equals("10.1.2.3"),"Real profile form starts at the user-directed IP.");
                         recommendation.dispose();
                         Profile manual=new Profile(UUID.randomUUID(),"Existing manual","",23,"","",false,false,"37","Phosphor","None",1,Map.of(),"");
-                        w.putProfile(manual); ProfilesDialog existing=new ProfilesDialog(w,manual);
+                        w.putProfile(manual); ProfilesPage existing=new ProfilesPage(w,manual);
                         check(!((CheckBox)field(existing,"automatic")).isSelected() && !((CheckBox)field(existing,"remember")).isSelected()
                                 && ((TextField)field(existing,"host")).getText().isEmpty(),"Existing explicit off/blank choices are never overwritten by new defaults.");
                         existing.dispose();
                         return null;
                     });
-                    ProfilesDialog unfinished=edt(() -> {
+                    ProfilesPage unfinished=edt(() -> {
                         Profile fresh=Profile.create("Unfinished"); w.putProfile(fresh);
-                        ProfilesDialog form=new ProfilesDialog(w,fresh);
+                        ProfilesPage form=new ProfilesPage(w,fresh);
                         ((TextField)field(form,"name")).setText("Unfinished saved");
                         return form;
                     });
@@ -366,9 +366,8 @@ public final class UsabilitySmoke {
                                 && (status.isBlank() || status.equals("Saved"))
                                 && ((Profile)field(unfinished,"selected")).automaticSignOn(),
                                 "Autosave retains an unfinished recommended login without touching credentials.");
-                        button(unfinished.stage(),"Connect").fire();
-                        check(((Label)field(unfinished,"error")).getText().contains("Enter a username")
-                                && !w.active().busy(),"Connect requires username before any credential/network attempt.");
+                        check(button(unfinished.stage(),"Connect")==null && !w.active().busy(),
+                                "Editing a profile in Settings never starts a credential or network attempt.");
                         unfinished.dispose(); return null;
                     });
                     check(errors.isEmpty(),"No asynchronous UI/configuration failures: "+errors);

@@ -704,6 +704,24 @@ public final class Ui {
                 -fx-background-color: transparent;
                 -fx-background-radius: 3;
             }
+            .fish-field-box {
+                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-insets: 0, __PX__;
+                -fx-background-radius: 4, 3;
+                -fx-padding: 0 3 0 8;
+            }
+            .fish-field-box:focus-within {
+                -fx-background-color: -fish-focus, -fish-field-face;
+            }
+            .fish-field-box:disabled {
+                -fx-opacity: 0.6;
+            }
+            .fish-field-box .text-field, .fish-field-box .password-field,
+            .fish-field-box .text-field:focused, .fish-field-box .password-field:focused {
+                -fx-background-color: transparent;
+                -fx-background-insets: 0;
+                -fx-padding: 4 2 4 0;
+            }
             .fish-tutorial-guide {
                 -fx-background-color: -fish-focus, -fish-dialog;
                 -fx-background-insets: 0, 1;
@@ -1036,13 +1054,10 @@ public final class Ui {
                 -fx-text-fill: -fish-text;
             }
             .fish-settings .fish-settings-current, .fish-settings .fish-topic-title,
-            .fish-settings .fish-setting-label, .fish-settings .fish-shortcut-section,
+            .fish-settings .fish-setting-label,
             .fish-settings .fish-settings-keys .column-header .label {
                 -fx-font-family: "Segoe UI Semibold";
                 -fx-font-weight: normal;
-            }
-            .fish-settings .fish-shortcut-section {
-                -fx-font-size: 15px;
             }
             .fish-settings .fish-topic-summary, .fish-settings .fish-profile-address, .fish-settings .fish-shortcut-sign-in {
                 -fx-font-size: 11px;
@@ -1078,8 +1093,34 @@ public final class Ui {
                 -fx-border-color: -fish-focus;
             }
             .fish-settings .fish-setting-row {
-                -fx-min-height: 44;
-                -fx-padding: 7 0;
+                -fx-min-height: 40;
+                -fx-padding: 5 0;
+            }
+            .fish-settings .fish-setting-dependents {
+                -fx-border-color: transparent transparent transparent -fish-divider;
+                -fx-border-width: 0 0 0 __PX__;
+                -fx-border-insets: 0 0 6 9;
+                -fx-padding: 0 0 0 16;
+            }
+            .fish-settings .fish-setting-dependents .fish-setting-row {
+                -fx-min-height: 32;
+                -fx-padding: 2 0;
+            }
+            .fish-settings .fish-setting-section {
+                -fx-font-family: "Segoe UI Semibold";
+                -fx-font-size: 13px;
+                -fx-text-fill: -fish-text;
+                -fx-padding: 2 0 2 0;
+            }
+            .fish-settings .fish-setting-note {
+                -fx-font-size: 11px;
+            }
+            .fish-settings .fish-setting-sample {
+                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-insets: 0, __PX__;
+                -fx-background-radius: 6, 5;
+                -fx-padding: 0 10;
+                -fx-min-height: 30;
             }
             .fish-settings .fish-setting-leader {
                 -fx-min-width: 0;
@@ -1092,12 +1133,18 @@ public final class Ui {
             }
             .fish-settings .fish-settings-body .combo-box-base,
             .fish-settings .fish-settings-body .text-field,
-            .fish-settings .fish-settings-body .button.fish-shortcut-create {
+            .fish-settings .fish-settings-body .fish-field-box,
+            .fish-settings .fish-settings-body .button {
                 -fx-min-height: 30;
                 -fx-background-radius: 6, 5;
             }
+            .fish-settings .fish-settings-body .fish-icon-button {
+                -fx-min-height: 24;
+                -fx-background-radius: 4;
+            }
             .fish-settings .fish-setting-switch {
                 -fx-padding: 0;
+                -fx-label-padding: 0;
             }
             .fish-settings .fish-setting-switch > .box {
                 -fx-background-color: -fish-muted, -fish-field-face;
@@ -1128,23 +1175,27 @@ public final class Ui {
             .fish-settings .fish-setting-switch:disabled > .box {
                 -fx-opacity: 0.6;
             }
-            .fish-settings .fish-profile-picker {
-                -fx-border-color: transparent -fish-divider transparent transparent;
-                -fx-border-width: 0 __PX__ 0 0;
-                -fx-padding: 0 12 0 0;
+            .fish-settings .fish-profile-list.list-view, .fish-settings .fish-shortcut-list.list-view {
+                -fx-background-radius: 6, 5;
+                -fx-padding: 3;
             }
-            .fish-settings .fish-profile-list.list-view {
-                -fx-background-color: transparent;
+            .fish-settings .fish-profile-list .list-cell:filled, .fish-settings .fish-shortcut-list .list-cell:filled {
+                -fx-background-radius: 4;
             }
-            .fish-settings .fish-profile-list .list-cell:filled {
-                -fx-background-radius: 5;
-                -fx-background-insets: 2 0;
+            .fish-settings .fish-profile-list .list-cell:drop-above {
+                -fx-border-color: -fish-focus transparent transparent transparent;
+                -fx-border-width: 2 0 0 0;
             }
-            .fish-settings .fish-profile-list:focused .list-cell:filled:selected {
-                -fx-border-color: -fish-focus;
-                -fx-border-width: __PX__;
-                -fx-border-insets: 2 0;
-                -fx-border-radius: 5;
+            .fish-settings .fish-profile-list .list-cell:drop-below {
+                -fx-border-color: transparent transparent -fish-focus transparent;
+                -fx-border-width: 0 0 2 0;
+            }
+            .fish-settings .fish-profile-form {
+                -fx-padding: 0 0 8 0;
+            }
+            .fish-settings .fish-profile-status {
+                -fx-min-height: 40;
+                -fx-padding: 8 24 0 0;
             }
             .fish-settings .fish-settings-keys .table-cell {
                 -fx-padding: 4 10;
@@ -1155,6 +1206,25 @@ public final class Ui {
                 -fx-background-color: -fish-panel;
                 -fx-background-radius: 4;
                 -fx-padding: 1 4;
+            }
+            .fish-settings .fish-key-chip-editable {
+                -fx-background-color: -fish-divider, -fish-panel;
+                -fx-background-insets: 0, __PX__;
+                -fx-background-radius: 12, 11;
+                -fx-padding: 2 3 2 9;
+                -fx-min-height: 24;
+            }
+            .fish-settings .fish-settings-body .fish-chip-remove {
+                -fx-min-height: 18;
+                -fx-padding: 0;
+                -fx-background-radius: 9;
+            }
+            .fish-settings .fish-key-chips.invalid-field {
+                -fx-background-color: transparent !important;
+                -fx-border-color: -fish-error;
+                -fx-border-width: __PX__;
+                -fx-border-radius: 6;
+                -fx-border-insets: -4;
             }
             .fish-settings .button.fish-primary-action {
                 -fx-background-color: -fish-focus, -fish-selection;
@@ -1172,44 +1242,42 @@ public final class Ui {
                 -fx-text-fill: -fish-disabled;
             }
             .fish-settings .combo-box-base, .fish-spectrum-field {
-                -fx-min-height: 28;
+                -fx-min-height: 30;
                 -fx-background-radius: 6, 5;
             }
             .fish-spectrum-field {
-                -fx-padding: 0 7;
+                -fx-padding: 5;
                 -fx-background-color: -fish-divider, -fish-field-face;
                 -fx-background-insets: 0, __PX__;
             }
-            .fish-fields-disclosure > .title, .fish-fields-disclosure > .content {
-                -fx-background-color: transparent;
-                -fx-border-width: 0;
-                -fx-padding: 4 0;
-            }
-            .fish-fields-disclosure:focused > .title {
-                -fx-background-color: -fish-selection;
+            .fish-spectrum-field:focus-within {
+                -fx-background-color: -fish-focus, -fish-field-face;
             }
             .fish-spectrum {
                 -fish-primary-ink: -fish-focus;
-                -fx-padding: 4 0;
+                -fx-padding: 0;
                 -fx-cursor: hand;
+                /* The gradient belongs to the whole strip, so it fills its box edge to edge. Red at both ends
+                   covers the half handle width by which SliderSkin insets the 0-360 range. */
+                -fx-background-color: linear-gradient(to right, #ed4242 0%%, #ed4242 1.5%%, #eded42 17.7%%, #42ed42 33.8%%, #42eded 50%%, #4242ed 66.2%%, #ed42ed 82.3%%, #ed4242 98.5%%, #ed4242 100%%);
+                -fx-background-radius: 3;
             }
             .fish-spectrum .track {
-                -fx-padding: 7 0;
-                /* SliderSkin extends its hit track by the first fill's radius. Keep the rounded ink within the actual 0-360 range. */
-                -fx-background-color: transparent, linear-gradient(to right, #ed4242, #eded42, #42ed42, #42eded, #4242ed, #ed42ed, #ed4242);
-                -fx-background-insets: 0, 0;
-                -fx-background-radius: 0, 7;
+                -fx-padding: 10 0;
+                -fx-background-color: transparent;
+                -fx-background-insets: 0;
+                -fx-background-radius: 0;
             }
             .fish-spectrum .thumb {
-                -fx-padding: 10;
-                -fx-background-radius: 12;
+                -fx-padding: 10 4;
+                -fx-background-radius: 4;
                 -fx-background-color: #29343a, white, -fish-primary-ink;
-                -fx-background-insets: 0, 1, 3;
+                -fx-background-insets: 0, 1, 2;
                 -fx-effect: null;
             }
             .fish-spectrum:focused .thumb {
-                -fx-background-color: -fish-focus, -fish-dialog, #29343a, white, -fish-primary-ink;
-                -fx-background-insets: -3, -1, 0, 1, 3;
+                -fx-background-color: -fish-focus, #29343a, white, -fish-primary-ink;
+                -fx-background-insets: -2, 0, 1, 2;
             }
             .fish-color-hex {
                 -fx-font-family: Consolas;
@@ -1446,6 +1514,12 @@ public final class Ui {
             case "right" -> "M 4 2 L 8 6 L 4 10";
             case "back" -> "M 1 6 H 11 M 5 2 L 1 6 L 5 10";
             case "down" -> "M 2 4 L 6 8 L 10 4";
+            case "up" -> "M 2 8 L 6 4 L 10 8";
+            case "copy" -> "M 4.5 4.5 H 11 V 11 H 4.5 Z M 7.5 4.5 V 1 H 1 V 7.5 H 4.5";
+            case "trash" -> "M 1.5 3.5 H 10.5 M 4.5 3.5 V 1.5 H 7.5 V 3.5 M 2.8 3.5 L 3.4 11 H 8.6 L 9.2 3.5";
+            case "record" -> "M 10 6 A 4 4 0 1 1 2 6 A 4 4 0 1 1 10 6 M 7.4 6 A 1.4 1.4 0 1 1 4.6 6 A 1.4 1.4 0 1 1 7.4 6";
+            case "undo" -> "M 4.5 2 L 1.5 5 L 4.5 8 M 1.5 5 H 7.5 A 3 3 0 0 1 7.5 11 H 5";
+            case "pencil" -> "M 1.5 10.5 L 2.2 7.8 L 8.6 1.4 L 10.6 3.4 L 4.2 9.8 Z M 7.3 2.7 L 9.3 4.7";
             case "minimize" -> "M 1 6 L 10 6";
             case "maximize" -> "M 1.5 1.5 H 10.5 V 10.5 H 1.5 Z";
             case "restore" -> "M 3.5 1.5 H 10.5 V 8.5 H 8.5 M 1.5 3.5 H 8.5 V 10.5 H 1.5 Z";
@@ -1543,6 +1617,9 @@ public final class Ui {
         clear.managedProperty().bind(clear.visibleProperty());
         HBox wrapper = new HBox(6, glass, field, clear);
         wrapper.setAlignment(Pos.CENTER_LEFT);
+        wrapper.getStyleClass().addAll("fish-field-box", "fish-search-box");
+        wrapper.setOnMouseClicked(e -> field.requestFocus());
+        field.setMinWidth(0);
         HBox.setHgrow(field, Priority.ALWAYS);
         return wrapper;
     }
@@ -1572,8 +1649,10 @@ public final class Ui {
             if (show) { plain.requestFocus(); plain.positionCaret(plain.getText().length()); }
             else { passwordField.requestFocus(); passwordField.positionCaret(passwordField.getText().length()); }
         });
-        HBox box = new HBox(4, stack, toggle);
+        HBox box = new HBox(2, stack, toggle);
         box.setAlignment(Pos.CENTER_LEFT);
+        box.getStyleClass().add("fish-field-box");
+        for (TextField input : List.of(passwordField, plain)) input.setMinWidth(0);
         return box;
     }
 

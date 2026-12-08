@@ -241,7 +241,6 @@ public final class Workspace {
     private CompletableFuture<Void> shortcutWrite;
     private ApplicationWindows application;
     private Preferences preferences;
-    private ProfilesEditor profileEditor;
     private final MenuBar menuBar;
     private ContextMenu openPopup;
     private final HBox toolsBox;
@@ -252,7 +251,7 @@ public final class Workspace {
     private StateStore.Tutorial tutorialStatus;
     private TutorialDialog tutorial;
     private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste;
-    private boolean keyboardBuffering,doubleClickEnter;
+    private boolean keyboardBuffering,doubleClickEnter,clickableLinks;
     private boolean menuDismissalPress,popupAutoHiding;
     private UUID startupLayout;
     private UpdateSettings updateSettings;
@@ -294,6 +293,7 @@ public final class Workspace {
         acsStylePaste=state.acsStylePaste();
         keyboardBuffering=state.keyboardBuffering();
         doubleClickEnter=state.doubleClickEnter();
+        clickableLinks=state.clickableLinks();
         updateSettings=state.updates();
         keyboardRecovery=state.keyboardRecovery();
         addProfile=state.addProfile();
@@ -697,11 +697,8 @@ public final class Workspace {
     void tutorialChanged() { if (tutorial!=null) tutorial.refreshTarget(); }
     public void tutorialAction(String action) { if (tutorial!=null && !tutorial.ended()) tutorial.action(action); }
 
-    void profileEditorOpened(ProfilesEditor editor) { profileEditor=editor; tutorialChanged(); }
-    void profileEditorClosed(ProfilesEditor editor) { if (profileEditor==editor) profileEditor=null; tutorialChanged(); }
     public ProfilesEditor tutorialProfileEditor() {
-        return profileEditor!=null ? profileEditor : preferences!=null && !preferences.ended() && "Profiles".equals(preferences.category())
-                ? preferences.profiles : null;
+        return preferences!=null && !preferences.ended() && "Profiles".equals(preferences.category()) ? preferences.profiles : null;
     }
     public Preferences tutorialPreferences() { return preferences!=null && !preferences.ended() ? preferences : null; }
     Node tutorialAddTarget() { return addPane; }
@@ -724,7 +721,7 @@ public final class Workspace {
     public void rememberProfile(Profile profile) { lastProfile=profile.id(); changed(); }
     public boolean hasPane(UUID id) { return panes.containsKey(id); }
     public boolean hasMultiplePanes() { return layout instanceof Layout.Split; }
-    boolean hasOpenEditor() { return tutorialPreferences()!=null || profileEditor!=null; }
+    boolean hasOpenEditor() { return tutorialPreferences()!=null; }
     boolean canDragPane() { return hasMultiplePanes() || application!=null; }
     long paneWindowHandle() {
         if (paneWindowHandle==0) paneWindowHandle=PaneWindowHit.handle(stage);
@@ -817,7 +814,7 @@ public final class Workspace {
 
     void preferencesClosed(Preferences value) { if (preferences==value) preferences=null; tutorialChanged(); }
     public UpdateController updateController() { return updates; }
-    boolean localSettingsSaving() { return exportingShortcut() || preferences!=null && preferences.saving() || profileEditor!=null && profileEditor.saving(); }
+    boolean localSettingsSaving() { return exportingShortcut() || preferences!=null && preferences.saving(); }
     boolean settingsSaving() { return localSettingsSaving() || application!=null && application.saving(); }
     void refreshActions() { if (application==null) refreshCommands(); else application.refreshActions(); }
     public Map<String,String> keyboardRecovery() { return keyboardRecovery; }
@@ -839,6 +836,16 @@ public final class Workspace {
         if (doubleClickEnter!=doubleClick) panes.values().forEach(p -> p.view().cancelDoubleClick());
         keyboardBuffering=buffering;
         doubleClickEnter=doubleClick;
+    }
+    boolean clickableLinks() { return clickableLinks; }
+    void clickableLinks(boolean value) {
+        if (applyClickableLinks(value)) changed();
+    }
+    private boolean applyClickableLinks(boolean value) {
+        if (clickableLinks==value) return false;
+        clickableLinks=value;
+        panes.values().forEach(p -> p.view().linksSettingChanged());
+        return true;
     }
     void acsStylePaste(boolean value) {
         if (acsStylePaste==value) return;
@@ -1233,7 +1240,7 @@ public final class Workspace {
         stateBuildCount++;
         return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
-                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter);
+                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
     }
 
     private Map<UUID,SavedLayout.Display> displayState() {
@@ -1672,9 +1679,13 @@ public final class Workspace {
         return -1;
     }
 
+    /** Session > Profiles opens Settings > Profiles on the active pane's profile. */
     public void profiles() {
         if (kioskActive()) return;
-        new ProfilesDialog(this,active==null ? profileList().getFirst() : active.profile()).setVisible(true);
+        preferences("Profiles");
+        Workspace owner=application==null ? this : application.settingsOwner(this);
+        Preferences settings=owner.tutorialPreferences();
+        if (settings!=null && active!=null) settings.profiles.show(active.profile());
     }
 
     public void moveProfile(UUID id,int direction) {
@@ -1874,8 +1885,6 @@ public final class Workspace {
             saveTimer.stop();
             if (tutorial!=null) tutorial.dispose();
             if (preferences!=null && !preferences.ended()) preferences.forceDispose();
-            if (profileEditor!=null && profileEditor.getScene()!=null
-                    && profileEditor.getScene().getWindow() instanceof Stage editorStage) editorStage.close();
             editMenu.getItems().setAll(kioskEditItems);
             exitKioskItem.setText(managed ? "Disable Kiosk Mode..." : "Exit Personal Kiosk Mode");
             menuBar.getMenus().setAll(editMenu,insertsMenu);
@@ -2224,10 +2233,6 @@ public final class Workspace {
 
     void pauseSaving() { saveTimer.stop(); }
     boolean closeSettings() {
-        if (profileEditor!=null) {
-            profileEditor.dismiss();
-            if (profileEditor!=null) return false;
-        }
         if (preferences==null) return true;
         Preferences current=preferences;
         current.closeSettings();
@@ -2256,6 +2261,7 @@ public final class Workspace {
         applyClickableFunctionKeys(value.clickableFunctionKeys());
         acsStylePaste=value.acsStylePaste();
         applyTerminalGestures(value.keyboardBuffering(),value.doubleClickEnter());
+        applyClickableLinks(value.clickableLinks());
         shortcuts.apply(value.shortcuts(),profileList());
         if (!previous.font().equals(appearance.font())) resolveFont();
         for (SessionPane pane:panes.values()) {

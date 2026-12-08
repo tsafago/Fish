@@ -20,6 +20,8 @@ public final class DemoScreens {
             String[] items = {"Customer File Maintenance","Order Entry","Inventory Inquiry","Accounts Receivable",
                     "Accounts Payable","General Ledger","System Utilities","Sign Off"};
             for (int i = 0; i < items.length; i++) at(out,7 + i,9,0x20,(i + 1) + "   " + items[i]);
+            // Something to click when "Open web links with a click" is on.
+            at(out,16,9,0x20,"Web help:  https://github.com/tsafago/Fish");
             at(out,18,2,0x22,"Selection  ===>");
             field(out,18,18,10,0x40,0x24);
         } else if (kind == 2) {

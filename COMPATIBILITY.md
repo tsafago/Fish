@@ -718,6 +718,11 @@ GUI commands. A standard 5250 input reply carries the cursor address, but the
 display does not identify which ordinary rows the host program treats as
 cursor-plus-Enter actions. Fish does not infer clickable rows or send Enter for them.
 
+Clickable web links are likewise read from protected display text and are a local
+convenience only: opening one sends nothing to the host. Only `http` and `https`
+addresses (and `www.` names, opened over `http`) on a single row are recognised; an
+address the host wraps onto the next row is opened only up to the end of its row.
+
 Host STRPCCMD and browser/external-program execution are disabled. A host cannot
 use this client to launch local commands. Password data may exist in the JVM,
 helper process and host screen memory; no secure-memory-erasure guarantee is made.

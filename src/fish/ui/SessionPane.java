@@ -1233,6 +1233,12 @@ public final class SessionPane extends BorderPane {
         return workspace.clickableFunctionKeys() && !kioskActive() && mouseInputReady();
     }
 
+    /** Following a link doesn't send anything to the host, so it stays available while the host is busy. */
+    boolean linkClickReady() {
+        return workspace.clickableLinks() && !kioskActive() && !disposed && connected()
+                && workspace.active()==this && !workspace.menuShowing();
+    }
+
     boolean mouseInputReady() {
         if (disposed || pasting || processingHostRecord || !hostTransportReady || !connected()
                 || workspace.active()!=this || workspace.menuShowing()

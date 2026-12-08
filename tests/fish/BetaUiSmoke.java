@@ -104,8 +104,8 @@ public final class BetaUiSmoke {
             Node root=dialog.dialog().getScene().getRoot();
             Rectangle box=FxTestSupport.boundsIn(name,root);
             Rectangle primary=FxTestSupport.boundsIn(create,root);
-            check(Math.abs(primary.x-box.x)<=2 && primary.y>box.y && primary.width<=box.width,
-                    "Shortcut action and name field align in Shortcuts");
+            check(Math.abs((primary.x+primary.width)-(box.x+box.width))<=2 && primary.y>box.y+box.height && primary.width<=box.width,
+                    "Shortcut action sits below the name field on the same right edge in Shortcuts");
             name.setText("Synthetic shortcut \u5317");
             snapshot(root,"shortcuts-"+theme);
             check(w.savedLayouts().isEmpty(),"Editing the name does not save anything");

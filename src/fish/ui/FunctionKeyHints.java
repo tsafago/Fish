@@ -56,8 +56,8 @@ final class FunctionKeyHints {
                 int targetFlags=0;
                 for (int pos=token.start;pos<end;pos++) targetFlags|=flags[pos];
                 targets.set(i,new Target(token.start,end-token.start,token.key,(targetFlags&EXTENDED_5250_BLINK)!=0,
-                        token.start>row && blank(text,excluded,token.start-1),
-                        end<limit && blank(text,excluded,end)));
+                        token.start>row && open(text,excluded,attributes,token.start-1),
+                        end<limit && open(text,excluded,attributes,end)));
             }
         }
         return List.copyOf(targets);
@@ -78,6 +78,11 @@ final class FunctionKeyHints {
             end++;
         }
         return end;
+    }
+
+    /** Empty on screen: a blank, or the attribute position that precedes a field and always displays as one. */
+    private static boolean open(char[] text,boolean[] excluded,char[] attributes,int pos) {
+        return attributes[pos]!=0 || blank(text,excluded,pos);
     }
 
     private static boolean blank(char[] text,boolean[] excluded,int pos) {

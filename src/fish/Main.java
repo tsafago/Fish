@@ -116,6 +116,7 @@ public final class Main {
                     ? demoState(Objects.requireNonNull(host).port()).withTerminalInput(
                             savedDemo!=null && savedDemo.clickableFunctionKeys(),savedDemo!=null && savedDemo.acsStylePaste(),
                             savedDemo==null || savedDemo.keyboardBuffering(),savedDemo!=null && savedDemo.doubleClickEnter())
+                            .withClickableLinks(savedDemo==null || savedDemo.clickableLinks())
                     : WorkspaceRecovery.load(store);
             if (state==null) { claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return; }
             UUID launchLayout=defaultShortcut && !KioskMode.isEnabled()
@@ -126,6 +127,10 @@ public final class Main {
                     java.awt.Font resolved=TerminalFonts.resolve(state.appearance().font());
                     TerminalFonts.validate(resolved,state.profiles());
                 } catch (Exception ignored) {}
+            });
+            // Settings lists every fixed-width font on the computer. Finding them takes a moment, so it is done ahead of time.
+            fontWarmup.thenRunAsync(() -> {
+                try { TerminalFonts.installed(); } catch (Throwable ignored) {}
             });
             Ui.install(state.appTheme(),state.appearance().custom().orElse(null));
             if (demonstration || state.connectOnStartup() || requestedLayout!=null) {
@@ -239,6 +244,16 @@ public final class Main {
                         tut.card().applyCss();
                         tut.card().layout();
                         tut.dispose();
+                        // Settings is opened by nearly everyone; having its classes in the cache is most of its first-open time.
+                        try {
+                            javafx.stage.Stage settings=ws.preferencesDialog("Appearance");
+                            Preferences preferences=ws.tutorialPreferences();
+                            settings.getScene().getRoot().applyCss();
+                            preferences.warm();
+                            preferences.forceDispose();
+                        } catch (RuntimeException e) {
+                            System.err.println("AOT warmup note: Settings: "+e.getMessage());
+                        }
                     } finally {
                         ws.close(true);
                     }

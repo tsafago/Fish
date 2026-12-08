@@ -149,8 +149,8 @@ Font bytes are never embedded or exported.
 The comma-separated `profiles` UUID list is the persistent selector order. Reorder
 IDs without renaming them; do not remove a referenced ID without repairing current/
 saved layouts, lastProfile and loginSource dependents. At least one profile remains.
-The in-app Up/Down/Delete controls perform those repairs and block login-source
-deletion. Deletion never deletes a source's OS credential.
+Reordering by drag (or Ctrl+Up/Ctrl+Down) and deleting in Settings > Profiles perform those
+repairs and block login-source deletion. Deletion never deletes a source's OS credential.
 
 `updates.startup` is a boolean, default true. `updates.startupPatches` defaults to false;
 startup checks only offer newer minor or major release lines unless it is true. Manual

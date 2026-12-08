@@ -196,7 +196,7 @@ public final class KerberosSmoke {
             StateStore store=new StateStore(root.resolve("ui"));
             AtomicInteger calls=new AtomicInteger();
             AtomicReference<String> principal=new AtomicReference<>();
-            AtomicReference<ProfilesDialog> conversionEditor=new AtomicReference<>();
+            AtomicReference<ProfilesPage> conversionEditor=new AtomicReference<>();
             byte[] token=hex("00010203ff04");
             Workspace w=edt(() -> {
                 Workspace window=new Workspace(store,state,root.resolve("absent-helper-no-password-access"),false);
@@ -208,11 +208,11 @@ public final class KerberosSmoke {
                 });
                 window.startup();
                 check(calls.get()==0 && !window.active().busy(),"Default startup-off state acquires no credentials and opens no socket.");
-                ProfilesDialog editor=new ProfilesDialog(window,p);
+                ProfilesPage editor=new ProfilesPage(window,p);
                 check(!((CheckBox)field(editor,"remember")).isVisible() && !((Node)field(editor,"passwordWrapper")).isVisible()
                         && editor.editor.deviceField().isVisible(),"Kerberos editor shows optional device without password controls.");
-                check(editor.tutorialSignInText().contains("Windows sign-in") && editor.tutorialTarget(2)==field(editor,"authentication"),
-                        "Tutorial explains/anchors the actual Kerberos controls.");
+                check(editor.editor.tutorialTarget("authentication")==field(editor,"authentication"),
+                        "Tutorial anchors the actual Kerberos control.");
                 image(editor.stage(),"profile-100",1); image(editor.stage(),"profile-150",1.5);
                 @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(editor,"authentication");
                 auth.setValue(Profile.Authentication.PASSWORD);
@@ -220,7 +220,7 @@ public final class KerberosSmoke {
                         "Password/manual UI stays available without an implicit connection.");
                 auth.setValue(Profile.Authentication.KERBEROS);
                 editor.dispose();
-                ProfilesDialog conversion=new ProfilesDialog(window,passwordProfile);
+                ProfilesPage conversion=new ProfilesPage(window,passwordProfile);
                 @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> convAuth=(ComboBox<Profile.Authentication>)field(conversion,"authentication");
                 convAuth.setValue(Profile.Authentication.KERBEROS);
                 conversionEditor.set(conversion);

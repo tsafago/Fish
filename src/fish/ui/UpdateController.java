@@ -175,12 +175,13 @@ public final class UpdateController implements AutoCloseable {
         });
         close.setVisible(false); close.managedProperty().bind(close.visibleProperty());
 
-        HBox operations=new HBox(8,retry,update,close); operations.setAlignment(Pos.CENTER_LEFT);
-        VBox top=new VBox(10,status,operations,progress);
+        HBox operations=new HBox(8,retry,update,close); operations.setAlignment(Pos.CENTER_RIGHT);
+        operations.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+        VBox top=new VBox(SettingRows.row(status,operations),progress);
 
         BorderPane body=new BorderPane();
         body.setTop(top);
-        BorderPane.setMargin(top,new javafx.geometry.Insets(0,0,16,0));
+        BorderPane.setMargin(top,new javafx.geometry.Insets(0,0,12,0));
         body.setCenter(notes);
 
         Runnable check=() -> {

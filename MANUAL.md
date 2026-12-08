@@ -4,7 +4,7 @@
 
 Ask your administrator for your IBM i address and sign-in method. Use Fish on your organization's trusted network or VPN.
 
-1. Open **Edit > Settings > Profiles**. Choose a profile or click **New profile**.
+1. Open **Edit > Settings > Profiles** (or **Session > Profiles...**). Choose a profile or click **New profile**. Drag a profile to reorder the list; point at one and click the bin to delete it.
 2. Fill in **Profile name** and **IBM i address**. Leave **Device name** blank unless you were given one.
 3. Use Windows sign-in if your administrator set it up. For a password login, choose **Password / manual**.
 4. Choose the profile next to **+** in the main window, then click **+** to connect.
@@ -24,6 +24,8 @@ Under **Edit > Settings > General > Terminal input**, turn on **Automatically re
 **Use ACS-style paste** (off by default) overlays clipboard text instead of typing it in sequence. Each clipboard line starts at the original cursor column on the next screen row; CRLF, CR and LF are line breaks. Spaces advance through protected gaps or overwrite a visible input cell, and Tab skips to the next eligible field on that row. Other characters skip protected gaps to the next visible input cell, but never wrap into another screen row. If there is no room, or a field rejects a character, Fish stops and leaves earlier edits in place. Non-display, bypass, selection, continued, signed-numeric and Auto Enter fields are skipped. This is a local overlay, not a full reproduction of IBM ACS paste options; Fish never submits the pasted record for you.
 
 In the same section, **Clickable function-key labels (experimental)** is off by default. When enabled, click an inline button such as `F18 = Review` or a bare `F22` in the active terminal to send that host key without moving the cursor. Fish includes short, clearly separated captions and uses nearby blank space for padding. Editable fields and hidden text are excluded. Drag to select text as usual. Ordinary menu rows do not become buttons.
+
+**Open web links with a click** is on by default. An `http`, `https` or `www` address in host text is underlined while the pointer is over it; click it once to open it in your default browser. Nothing is sent to the host. Addresses you type into an input field, hidden text and anything that is not a web address are left alone, and dragging across an address still selects text. The click that brings an inactive pane forward does not also open a link.
 
 If Fish leaves that notice on screen, launch with `--diagnose-startup-notice`. Select the affected pane and open **Host > Startup notice diagnostic...** before pressing Enter. The dialog is safe to copy: it contains the reason, display dimensions, field count and input state, not the terminal text or connection identifiers.
 

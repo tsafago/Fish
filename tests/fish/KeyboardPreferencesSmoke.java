@@ -162,12 +162,11 @@ public final class KeyboardPreferencesSmoke {
                 "Keyboard bindings open separately from desktop shortcuts");
         KeyboardEditor editor=(KeyboardEditor)field(preferences,"keyboard");
         @SuppressWarnings("unchecked") TableView<KeyboardEditor.ActionBindingRow> actions=(TableView<KeyboardEditor.ActionBindingRow>)field(editor,"table");
-        TextArea keys=(TextArea)field(editor,"keys");
         int selected=-1;
         for (int n=0;n<actions.getItems().size();n++) if (actions.getItems().get(n).action.equals("Host F13")) selected=n;
         actions.getSelectionModel().select(selected);
-        check(keys.getText().contains("ENTER@numpad"),"Actual editor displays exact typed syntax");
-        keys.setText("ENTER@numpad\nctrl F4");
+        check(editor.keysText().contains("ENTER@numpad"),"Actual editor keeps exact typed syntax");
+        editor.replaceKeys("ENTER@numpad\nctrl F4");
         CheckBox window=(CheckBox)field(preferences,"window"); boolean before=workspace.appearanceSettings().windowOutline();
         window.setSelected(!before);
         navigation.getSelectionModel().select("Appearance");
@@ -202,7 +201,7 @@ public final class KeyboardPreferencesSmoke {
                         && workspace.updateSettings().channel()==UpdateSettings.Channel.STABLE,
                 "Release channel and startup changes save together without discarding the hidden version.");
 
-        ProfilesDialog profiles=new ProfilesDialog(workspace,workspace.profileList().getFirst());
+        ProfilesPage profiles=new ProfilesPage(workspace,workspace.profileList().getFirst());
         check(profiles.editor.deviceField().isVisible(),"Optional device is beside the connection settings");
         check(((ComboBox<?>)field(profiles,"authentication")).isVisible() && !((TextField)field(profiles,"username")).isVisible(),
                 "Kerberos essentials, not password clutter");

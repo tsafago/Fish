@@ -7,6 +7,7 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -14,134 +15,149 @@ import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.*;
+import fish.model.ColorRole;
 import fish.model.Profile;
 
+/** Settings > Profiles: the saved profiles on the left, the selected profile's rows on the right. Edits save as you make them. */
 public final class ProfilesEditor extends BorderPane {
     private final ComboBox<String> terminalColors=new ComboBox<>(Preferences.paletteOptions(true));
     private final ComboBox<String> terminalEffect=new ComboBox<>(FXCollections.observableArrayList(Profile.EFFECTS));
     private final PrimaryColorBar terminalHue=new PrimaryColorBar(this::terminalColorChanged);
     private String customTerminalColor;
     private final Workspace workspace;
-    private final Runnable close;
     private final ObservableList<Profile> items=FXCollections.observableArrayList();
+    /** The right margin of a Settings page ({@code .fish-settings-body}). */
+    private static final double PAGE_MARGIN=24;
     private final ListView<Profile> list=new ListView<>(items);
     private final TextField name=new TextField(),host=new TextField();
     private final TextField device=new TextField(),username=new TextField();
     private final PasswordField password=new PasswordField();
     private final HBox passwordWrapper;
     private final ComboBox<Profile.Authentication> authentication=new ComboBox<>(FXCollections.observableArrayList(Profile.Authentication.values()));
-    private final Label usernameLabel,passwordLabel,loginLabel;
-    private final CheckBox automatic=new CheckBox("Automatic sign-in");
+    private final CheckBox automatic=new CheckBox("Sign in automatically");
     private final CheckBox remember=new CheckBox("Save password");
     private final ComboBox<Object> loginFrom=new ComboBox<>();
-    private final GridPane connection=new GridPane();
+    private final VBox form=new VBox();
+    private final HBox loginRow,usernameRow,passwordRow,automaticRow,rememberRow;
     private final Label error=new Label(" ");
-    private final Label transport=new Label();
-    private final Button retry,done,use,discard,add;
+    private final Button retry,discard,add;
+    private static final PseudoClass DROP_ABOVE=PseudoClass.getPseudoClass("drop-above"),DROP_BELOW=PseudoClass.getPseudoClass("drop-below");
+    private Profile dragged;
     private final Set<UUID> seedColors=new HashSet<>();
     private Profile selected,credentialOrigin;
     private boolean loading,dirty,loginChanges,saving,credentialSaving,credentialFailure,passwordModeInitialized;
     private long generation;
-    private boolean diskUnsaved,closing;
-    private Profile connectAfterSave;
+    private boolean diskUnsaved;
     private String saveFailure="",draftError="";
     private Runnable onDraftChanged=() -> {};
 
-    public ProfilesEditor(Workspace workspace,Profile initial,boolean embedded,Runnable close) {
+    public ProfilesEditor(Workspace workspace,Profile initial) {
         this.workspace=workspace;
-        this.close=close;
         items.setAll(workspace.profileList());
+        getStyleClass().add("fish-profiles");
 
         list.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
         list.setAccessibleText("Saved workstation profiles");
-        list.setFixedCellSize(embedded ? 42 : 28);
+        list.getStyleClass().add("fish-profile-list");
+        list.setFixedCellSize(46);
+        list.setMinHeight(96);
         list.setCellFactory(ignored -> new ListCell<>() {
             private final Label label=new Label();
             private final Label address=new Label();
-            private final Button remove=Ui.button("×",() -> { if (getItem()!=null) delete(getItem()); });
-            private final Region identity=embedded ? new VBox(1,label,address) : label;
-            private final HBox row=new HBox(5,identity,remove);
+            private final VBox identity=new VBox(1,label,address);
+            private final Button remove=Ui.iconButton("Delete profile","trash",ColorRole.MUTED,() -> { if (getItem()!=null) delete(getItem()); });
+            private final HBox row=new HBox(6,identity,remove);
             {
                 row.setAlignment(Pos.CENTER_LEFT);
+                identity.setAlignment(Pos.CENTER_LEFT);
                 identity.setMinWidth(0);
                 identity.setMaxWidth(Double.MAX_VALUE);
                 HBox.setHgrow(identity,Priority.ALWAYS);
-                if (embedded) label.getStyleClass().add("fish-setting-label");
+                label.getStyleClass().add("fish-setting-label");
                 address.getStyleClass().add("fish-profile-address");
-                remove.getStyleClass().add("fish-icon-button");
-                remove.setMinSize(23,22);
-                remove.setTooltip(new Tooltip("Delete profile"));
+                remove.getStyleClass().add("fish-profile-delete");
+                // Shown for the row under the pointer, and for the keyboard-focused row.
                 remove.visibleProperty().bind(Bindings.createBooleanBinding(() ->
-                        !isEmpty() && (isHover() || remove.isFocused()
+                        !isEmpty() && dragged==null && (isHover() || remove.isFocused()
                         || (list.isFocused() && getIndex()==list.getFocusModel().getFocusedIndex())),
                         emptyProperty(),hoverProperty(),remove.focusedProperty(),list.focusedProperty(),
                         indexProperty(),list.getFocusModel().focusedIndexProperty()));
+                setOnDragDetected(e -> {
+                    if (isEmpty() || getItem()==null || credentialSaving || items.size()<2) return;
+                    dragged=getItem();
+                    startFullDrag();
+                    e.consume();
+                });
+                setOnMouseDragOver(e -> dropCue(this,e.getY()));
+                setOnMouseDragExited(e -> dropCue(this,-1));
+                setOnMouseDragReleased(e -> {
+                    Profile moving=dragged;
+                    boolean below=isEmpty() || e.getY()>getHeight()/2;
+                    int target=isEmpty() ? items.size()-1 : getIndex();
+                    dropCue(this,-1);
+                    dragged=null;
+                    if (moving!=null) moveTo(moving,target,below);
+                    e.consume();
+                });
             }
             @Override protected void updateItem(Profile value,boolean empty) {
                 super.updateItem(value,empty);
                 setGraphic(empty || value==null ? null : row);
                 if (!empty && value!=null) {
                     label.setText(value.name());
-                    if (embedded) address.setText(value.host().isBlank() ? "No address set" : value.host());
+                    address.setText(value.host().isBlank() ? "No address set" : value.host());
                     remove.setAccessibleText("Delete "+value.name());
+                    setAccessibleText(value.name()+", "+address.getText());
                 }
             }
         });
-
-        add=Ui.button(embedded ? "New profile" : "New",() -> addProfile(false));
-        add.setMaxWidth(Double.MAX_VALUE);
-        add.setAlignment(Pos.CENTER);
-
+        list.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED,e -> Ui.runLater(() -> dragged=null));
+        list.setTooltip(new Tooltip("Drag a profile to reorder it."));
         list.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
             if (e.isControlDown() && e.getCode()==KeyCode.UP) { move(-1); e.consume(); }
             else if (e.isControlDown() && e.getCode()==KeyCode.DOWN) { move(1); e.consume(); }
             else if (e.getCode()==KeyCode.DELETE) { delete(); e.consume(); }
         });
 
-        BorderPane sidebar=new BorderPane();
-        if (embedded) {
-            sidebar.prefWidthProperty().bind(Bindings.min(235,Bindings.max(135,Bindings.createDoubleBinding(
-                    () -> (getWidth()-getInsets().getLeft()-getInsets().getRight())*.30,
-                    widthProperty(),insetsProperty()))));
-            list.getStyleClass().add("fish-profile-list");
-            list.prefHeightProperty().bind(Bindings.min(8,Bindings.max(1,Bindings.size(items))).multiply(list.getFixedCellSize()).add(4));
-            list.setMinHeight(0);
-            VBox picker=new VBox(8,list,add);
-            picker.getStyleClass().add("fish-profile-picker");
-            sidebar.setTop(picker);
-        } else {
-            sidebar.setPrefWidth(190);
-            sidebar.setCenter(list);
-            sidebar.setBottom(add);
-            BorderPane.setMargin(add,new Insets(8,0,0,0));
-        }
+        add=Ui.button("New profile",() -> addProfile(false));
+        add.setMaxWidth(Double.MAX_VALUE);
+        VBox sidebar=new VBox(8,list,add);
+        sidebar.getStyleClass().add("fish-profile-picker");
+        sidebar.setMinWidth(210);
+        sidebar.setPrefWidth(236);
+        sidebar.setMaxWidth(236);
+        VBox.setVgrow(list,Priority.ALWAYS);
 
-        connection.setHgap(12); connection.setVgap(embedded ? 0 : 10);
-        connection.setPadding(embedded ? new Insets(0,12,12,4) : new Insets(8));
-        if (embedded) connection.getStyleClass().add("fish-profile-grid");
-        ColumnConstraints col0=new ColumnConstraints(125);
-        if (embedded) col0.setPercentWidth(40);
-        ColumnConstraints col1=new ColumnConstraints(); col1.setHgrow(Priority.ALWAYS);
-        connection.getColumnConstraints().addAll(col0,col1);
-
-        authentication.setMaxWidth(Double.MAX_VALUE);
-        loginFrom.setMaxWidth(Double.MAX_VALUE);
-
-        int row=0;
-        field(connection,row++,"Profile name",name);
-        field(connection,row++,"IBM i address",host);
-        field(connection,row++,"Device name",device);
+        for (ComboBox<?> choice:List.of(authentication,loginFrom,terminalColors,terminalEffect)) choice.setMaxWidth(Double.MAX_VALUE);
+        device.setPromptText("Assigned by IBM i");
         device.setTooltip(new Tooltip("Optional. Leave blank to let IBM i assign a device name."));
-        terminalColors.setMaxWidth(Double.MAX_VALUE);
-        terminalColors.setCellFactory(list -> Preferences.newPaletteCell());
+        terminalColors.setCellFactory(cells -> Preferences.newPaletteCell());
         terminalColors.setButtonCell(Preferences.newPaletteCell());
         terminalColors.setTooltip(new Tooltip("Use default follows the Default terminal color in Appearance. Some custom app themes supply their own terminal colors."));
-        setPaletteAvailability(Ui.customTheme());
         terminalHue.hue.setAccessibleText("Custom terminal hue");
-        if (!embedded) {
-            field(connection,row++,"Terminal color",terminalColors);
-            fieldNode(connection,row++,"Custom hue",terminalHue,terminalHue.hue);
-        }
+        setPaletteAvailability(Ui.customTheme());
+        password.setTooltip(new Tooltip("Leave blank to keep a saved password. Automatic sign-in supports 1-128 printable ASCII characters."));
+        passwordWrapper=Ui.revealablePassword(password);
+
+        loginRow=SettingRows.row("Use login from",loginFrom);
+        usernameRow=SettingRows.row("Username",username);
+        passwordRow=SettingRows.row("Password",passwordWrapper,password);
+        automaticRow=SettingRows.toggle(automatic);
+        rememberRow=SettingRows.toggle(remember);
+        form.getChildren().addAll(
+                SettingRows.section("Connection"),
+                SettingRows.row("Profile name",name),
+                SettingRows.row("IBM i address",host),
+                SettingRows.row("Device name",device),
+                SettingRows.nextSection("Sign-in"),
+                SettingRows.row("Sign in with",authentication),
+                loginRow,usernameRow,passwordRow,automaticRow,rememberRow,
+                SettingRows.nextSection("Terminal"),
+                SettingRows.row("Terminal color",terminalColors),
+                SettingRows.row("Custom color",terminalHue,terminalHue.hue),
+                SettingRows.row("Terminal effect",terminalEffect));
+        form.getStyleClass().add("fish-profile-form");
+
         terminalColors.valueProperty().addListener((o,old,value) -> {
             if (loading || value==null) return;
             seedColors.remove(selected.id());
@@ -152,62 +168,41 @@ public final class ProfilesEditor extends BorderPane {
             syncTerminalHue();
             autoSave();
         });
-        terminalHue.hue.pressedProperty().addListener((o,was,pressed) -> {
-            if (!pressed && Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) autoSave();
-        });
-        terminalEffect.setMaxWidth(Double.MAX_VALUE);
-        if (!embedded) field(connection,row++,"Terminal effect",terminalEffect);
         terminalEffect.valueProperty().addListener((o,old,value) -> { if (value!=null) autoSave(); });
-        field(connection,row++,"Sign in with",authentication);
-        transport.setWrapText(true);
-        transport.setMaxWidth(Double.MAX_VALUE);
-        Ui.role(transport,"muted");
-        wide(connection,row++,transport);
-        loginLabel=field(connection,row++,"Use login from",loginFrom);
-        usernameLabel=field(connection,row++,"Username",username);
-        wide(connection,row++,automatic);
-        wide(connection,row++,remember);
-        password.setTooltip(new Tooltip("Leave blank to keep a saved password. Automatic sign-in supports 1-128 printable ASCII characters."));
-        passwordWrapper=Ui.revealablePassword(password);
-        passwordLabel=fieldNode(connection,row++,"Password",passwordWrapper,password);
-        if (embedded) {
-            field(connection,row++,"Terminal color",terminalColors);
-            fieldNode(connection,row++,"Custom hue",terminalHue,terminalHue.hue);
-            field(connection,row,"Terminal effect",terminalEffect);
-        }
 
-        ScrollPane connectionScroll=new ScrollPane(connection);
-        connectionScroll.setFitToWidth(true);
-        connectionScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-
-        BorderPane body=new BorderPane();
-        if (!embedded) body.setPadding(new Insets(8));
-        body.setLeft(sidebar);
-        BorderPane.setMargin(sidebar,new Insets(0,embedded ? 16 : 12,0,0));
-        body.setCenter(connectionScroll);
+        // The form scrolls in the page's own right margin, as every other page does, and its controls end on
+        // the same edge as theirs whether or not the scroll bar is showing.
+        StackPane formHolder=new StackPane(form);
+        ScrollPane formScroll=new ScrollPane(formHolder);
+        formScroll.setFitToWidth(true);
+        formScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        javafx.beans.InvalidationListener gutter=o -> formHolder.setPadding(new Insets(0,
+                Math.max(0,formScroll.getViewportBounds().getWidth()-(formScroll.getWidth()-PAGE_MARGIN)),0,0));
+        formScroll.viewportBoundsProperty().addListener(gutter);
+        formScroll.widthProperty().addListener(gutter);
 
         Ui.role(error,"error");
+        error.setWrapText(true);
+        error.setMinWidth(0);
+        error.setMaxWidth(Double.MAX_VALUE);
+        error.setAccessibleText("Profile save status");
+        HBox.setHgrow(error,Priority.ALWAYS);
         retry=Ui.button("Retry",() -> {
             if (failedSave()) { saveFailure=""; persist(); }
             else { credentialFailure=false; commitLogin(); }
         });
         discard=Ui.button("Discard edits",() -> { if (discardChanges()) refreshList(currentOrFirst()); });
-        done=Ui.button("Done",this::dismiss);
-        done.setDefaultButton(!embedded);
-        use=Ui.button("Connect",this::connect);
+        for (Button action:List.of(discard,retry)) action.setMinWidth(Region.USE_PREF_SIZE);
+        HBox status=new HBox(8,error,discard,retry);
+        status.setAlignment(Pos.CENTER_LEFT);
+        status.getStyleClass().add("fish-profile-status");
 
-        BorderPane bottom=new BorderPane();
-        bottom.setPadding(embedded ? new Insets(8,0,0,0) : new Insets(4,8,8,8));
-        bottom.setCenter(error);
-        BorderPane.setAlignment(error,Pos.CENTER_LEFT);
-        HBox buttons=new HBox(6,discard,retry);
-        if (!embedded) buttons.getChildren().addAll(done,use);
-        buttons.setAlignment(Pos.CENTER_RIGHT);
-        bottom.setRight(buttons);
-        error.setWrapText(true);
-
-        setCenter(body);
-        setBottom(bottom);
+        BorderPane detail=new BorderPane(formScroll);
+        detail.setBottom(status);
+        setLeft(sidebar);
+        setCenter(detail);
+        BorderPane.setMargin(sidebar,new Insets(0,20,0,0));
+        BorderPane.setMargin(detail,new Insets(0,-PAGE_MARGIN,0,0));
 
         for (TextField tf:List.of(name,host,device,username)) {
             tf.textProperty().addListener((o,a,b) -> {
@@ -284,8 +279,15 @@ public final class ProfilesEditor extends BorderPane {
         load(initial);
     }
 
+    /** Shows a saved profile, unless a pending login or unsaved edit keeps the current one open. */
+    public void show(Profile profile) {
+        Profile current=workspace.profileList().stream().filter(p -> p.id().equals(profile.id())).findFirst().orElse(null);
+        if (current==null) return;
+        list.getSelectionModel().select(current);
+        list.scrollTo(current);
+    }
+
     public void setOnDraftChanged(Runnable listener) { this.onDraftChanged=Objects.requireNonNull(listener); }
-    public Button doneButton() { return done; }
     public Button retryButton() { return retry; }
     public Button addButton() { return add; }
     public ListView<Profile> profileListView() { return list; }
@@ -317,8 +319,9 @@ public final class ProfilesEditor extends BorderPane {
     }
 
     void setPaletteAvailability(boolean customTheme) {
-        for (Node node:List.of(terminalColors,terminalHue))
-            node.setDisable(credentialSaving || customTheme);
+        boolean locked=credentialSaving || customTheme;
+        terminalColors.setDisable(locked);
+        terminalHue.setAvailable(!locked);
     }
 
     private void terminalColorChanged(String hex) {
@@ -330,7 +333,8 @@ public final class ProfilesEditor extends BorderPane {
             try { terminalColors.setValue(Preferences.CUSTOM_COLOR); }
             finally { loading=false; }
         }
-        if (!terminalHue.hue.isPressed()) autoSave();
+        // Applies on every step of a drag, not only when the pointer is released.
+        autoSave();
     }
 
     private void loadTerminalColor(String value) {
@@ -361,23 +365,7 @@ public final class ProfilesEditor extends BorderPane {
         };
     }
 
-    public Node tutorialTarget(int step) {
-        if (step==0) return list;
-        if (step>=3) return done;
-        return step==1 ? host : kerberos() ? authentication : automatic;
-    }
-
-    public String tutorialSignInText() {
-        if (kerberos()) return "Kerberos uses your Windows sign-in. No password to type or save. Connect requests a ticket for this IBM i. Terminal traffic is still unencrypted.";
-        if (loginSource()!=null) return "This profile uses the selected login. Its username and saved password come from there; no need to enter them again.";
-        return "For automatic sign-in, enable both options and enter your password. It saves when you leave the password field. Plain TCP is unencrypted.";
-    }
-
     public boolean kerberos() { return authentication.getValue()==Profile.Authentication.KERBEROS; }
-
-    public String tutorialConnectionText() {
-        return "Check the host address and give the profile a name you'll recognize. Device is optional.";
-    }
 
     private void load(Profile profile) {
         selected=profile;
@@ -397,9 +385,6 @@ public final class ProfilesEditor extends BorderPane {
         loginFrom.setItems(FXCollections.observableArrayList(sources));
         Profile login=workspace.loginProfile(profile);
         loginFrom.setValue(profile.loginSource()!=null ? login : "Independent login");
-        boolean showLoginFrom=sources.size()>1;
-        loginFrom.setVisible(showLoginFrom); loginFrom.setManaged(showLoginFrom);
-        loginLabel.setVisible(showLoginFrom); loginLabel.setManaged(showLoginFrom);
         username.setText(login.username());
         automatic.setSelected(login.automaticSignOn());
         remember.setSelected(login.rememberPassword());
@@ -413,25 +398,52 @@ public final class ProfilesEditor extends BorderPane {
         refreshStatus();
     }
 
+    private void dropCue(ListCell<Profile> cell,double y) {
+        boolean active=dragged!=null && y>=0 && !cell.isEmpty() && cell.getItem()!=dragged;
+        cell.pseudoClassStateChanged(DROP_ABOVE,active && y<=cell.getHeight()/2);
+        cell.pseudoClassStateChanged(DROP_BELOW,active && y>cell.getHeight()/2);
+    }
+
+    /** Drops a dragged profile just above or below the row at {@code target}. */
+    void moveTo(Profile moving,int target,boolean below) {
+        int from=items.indexOf(moving);
+        if (from<0 || target<0 || credentialSaving) return;
+        int to=target+(below ? 1 : 0);
+        if (to>from) to--;
+        to=Math.max(0,Math.min(items.size()-1,to));
+        if (to==from) return;
+        boolean moved=false;
+        loading=true;
+        try {
+            for (int step=from;step!=to;step+=to>from ? 1 : -1) {
+                workspace.moveProfile(moving.id(),to>from ? 1 : -1);
+                moved=true;
+            }
+        } catch (IllegalArgumentException e) {
+            error.setText(e.getMessage());
+            error.setTooltip(new Tooltip(e.getMessage()));
+        } finally {
+            items.setAll(workspace.profileList());
+            list.getSelectionModel().select(selected);
+            loading=false;
+        }
+        if (moved) changed();
+    }
+
     private UUID loginSource() { return !kerberos() && loginFrom.getValue() instanceof Profile source ? source.id() : null; }
 
     private void updateLoginControls() {
         boolean independent=loginSource()==null;
         boolean windows=kerberos();
-        transport.setText("This connection is not encrypted. Passwords and terminal traffic can be read in transit.");
-        transport.setVisible(!windows);
-        transport.setManaged(!windows);
         for (Node input:List.of(username,passwordWrapper,automatic,remember)) {
             input.setDisable(windows || credentialSaving || !independent);
-            input.setVisible(!windows);
-            input.setManaged(!windows);
+            SettingRows.shown(input,!windows);
         }
         password.setDisable(windows || credentialSaving || !independent);
-        usernameLabel.setVisible(!windows); usernameLabel.setManaged(!windows);
-        passwordLabel.setVisible(!windows); passwordLabel.setManaged(!windows);
+        for (Node row:List.of(usernameRow,passwordRow,automaticRow,rememberRow)) SettingRows.shown(row,!windows);
         boolean showLogin=!windows && loginFrom.getItems().size()>1;
-        loginFrom.setVisible(showLogin); loginFrom.setManaged(showLogin);
-        loginLabel.setVisible(showLogin); loginLabel.setManaged(showLogin);
+        SettingRows.shown(loginFrom,showLogin);
+        SettingRows.shown(loginRow,showLogin);
     }
 
     private boolean discardPassword() {
@@ -449,9 +461,10 @@ public final class ProfilesEditor extends BorderPane {
                 : loginChanges ? "Password saves when you leave this field." : dirty ? "Profile changes not saved."
                 : diskUnsaved ? "Saving..." : generation>0 ? "Saved" : "";
         error.setText(text); Ui.role(error,failed || !draftError.isEmpty() ? "error" : "muted");
-        retry.setVisible(failed || credentialFailure); retry.setManaged(retry.isVisible());
+        error.setTooltip(text.isEmpty() ? null : new Tooltip(text));
+        SettingRows.shown(retry,failed || credentialFailure);
         retry.setDisable(credentialSaving);
-        discard.setVisible(dirty); discard.setManaged(dirty);
+        SettingRows.shown(discard,dirty);
         discard.setDisable(credentialSaving);
         onDraftChanged.run();
     }
@@ -459,16 +472,6 @@ public final class ProfilesEditor extends BorderPane {
     private boolean discardChanges() {
         return !dirty || Ui.confirm(getScene()==null ? workspace.stage() : getScene().getWindow(),
                 "Discard only unsaved profile edits? Already saved changes stay applied.","Unsaved edits");
-    }
-
-    public void dismiss() {
-        connectAfterSave=null;
-        if (!credentialFailure) commitLogin();
-        if (saving()) { closing=true; return; }
-        closing=false;
-        if (failedSave() && !Ui.confirm(getScene().getWindow(),
-                "The profile could not be saved to disk. Close without saving?","Profile not saved")) return;
-        if (discardChanges()) close.run();
     }
 
     public void addProfile(boolean copy) {
@@ -497,6 +500,7 @@ public final class ProfilesEditor extends BorderPane {
             workspace.moveProfile(selected.id(),direction);
             loading=true; items.setAll(workspace.profileList());
             list.getSelectionModel().select(selected); loading=false; changed();
+            list.scrollTo(selected);
             list.requestFocus();
         } catch (IllegalArgumentException e) {
             error.setText(e.getMessage());
@@ -617,35 +621,11 @@ public final class ProfilesEditor extends BorderPane {
             diskUnsaved=written!=generation;
             if (diskUnsaved) { persist(); return; }
             refreshStatus();
-            finishIfReady();
         },message -> {
-            saving=false; closing=false; connectAfterSave=null;
+            saving=false;
             saveFailure=Objects.toString(message,"Could not write profiles.");
             refreshStatus();
         });
-    }
-
-    private void finishIfReady() {
-        if (saving() || failedSave()) return;
-        if (closing) dismiss();
-        else if (connectAfterSave!=null) {
-            Profile requested=connectAfterSave;
-            connectAfterSave=null;
-            if (requested.equals(selected)) connect();
-        }
-    }
-
-    private void connect() {
-        if (!credentialFailure && commitLogin()) { connectAfterSave=selected; return; }
-        if (dirty || failedSave()) { refreshStatus(); return; }
-        Profile login=workspace.loginProfile(selected);
-        if (login.automaticSignOn() && login.username().isEmpty()) {
-            draftError="Enter a username for automatic sign-in, or turn it off.";
-            refreshStatus(); return;
-        }
-        if (saving()) { connectAfterSave=selected; return; }
-        close.run();
-        workspace.useProfile(selected);
     }
 
     private boolean inPasswordEditor(Node node) {
@@ -681,11 +661,9 @@ public final class ProfilesEditor extends BorderPane {
                         throw new IllegalArgumentException("Login not saved: "+err.getCause().getMessage());
                     }
                     if (!previous.equals(currentProfile())) throw new IllegalArgumentException("Profile changed during login save. Review your edits.");
-                    if (connectAfterSave!=null && connectAfterSave.equals(previous)) connectAfterSave=p;
                     applyProfile(p);
                     refreshList(p); // Only clear the password after success.
-                    finishIfReady();
-                } catch (IllegalArgumentException ex) { closing=false; connectAfterSave=null; problem(ex); }
+                } catch (IllegalArgumentException ex) { problem(ex); }
             }));
             return true;
         } catch (IllegalArgumentException ex) { problem(ex); return false; }
@@ -693,7 +671,7 @@ public final class ProfilesEditor extends BorderPane {
 
     private void setCredentialSaving(boolean value) {
         credentialSaving=value;
-        for (Node n:List.of(name,host,device,loginFrom,authentication,list,add,done,use)) n.setDisable(value);
+        for (Node n:List.of(name,host,device,loginFrom,authentication,list,add)) n.setDisable(value);
         setPaletteAvailability(workspace.appearanceSettings().custom().isPresent());
         terminalEffect.setDisable(value);
         updateLoginControls();
@@ -708,28 +686,5 @@ public final class ProfilesEditor extends BorderPane {
         else if (draftError.startsWith("Profile name")) Ui.markInvalid(name,true);
         else if (draftError.contains("hostname")) Ui.markInvalid(host,true);
         refreshStatus();
-    }
-
-    private static Label field(GridPane grid,int row,String text,Control control) {
-        return fieldNode(grid,row,text,control,control);
-    }
-
-    private static Label fieldNode(GridPane grid,int row,String text,Node container,Control target) {
-        Label label=new Label(text);
-        label.setLabelFor(target);
-        if (grid.getStyleClass().contains("fish-profile-grid")) {
-            label.setWrapText(true);
-            GridPane.setMargin(label,new Insets(0,0,8,0));
-            GridPane.setMargin(container,new Insets(0,0,8,0));
-        }
-        grid.add(label,0,row);
-        grid.add(container,1,row);
-        return label;
-    }
-
-    private static void wide(GridPane grid,int row,Node node) {
-        if (grid.getStyleClass().contains("fish-profile-grid") && GridPane.getMargin(node)==null)
-            GridPane.setMargin(node,new Insets(0,0,8,0));
-        grid.add(node,0,row,2,1);
     }
 }

@@ -7,10 +7,11 @@ import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 
-/** Inline spectrum for quick hue changes; the adjacent field also accepts exact neutral or tinted RGB. */
+/** Inline spectrum for quick hue changes. Appearance pairs it with a field for exact neutral or tinted RGB. */
 final class PrimaryColorBar extends HBox {
     final Slider hue=new Slider(0,360,0);
     final TextField hex=new TextField();
+    private final HBox editor;
     private String selected;
     private boolean syncing;
 
@@ -29,6 +30,11 @@ final class PrimaryColorBar extends HBox {
         hex.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().matches("#?[0-9a-fA-F]{0,6}") ? c : null));
         getStyleClass().add("fish-spectrum-field");
         getChildren().add(hue);
+        setMinWidth(0);
+        setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(this,Priority.ALWAYS);
+        editor=new HBox(8,this,hex);
+        editor.setAlignment(Pos.CENTER_LEFT);
         hue.valueProperty().addListener((o,old,v) -> {
             if (syncing) return;
             String next=Profile.formatCustomColor(Color.HSBtoRGB(Math.round(v.doubleValue())/360f,.72f,.93f));
@@ -59,6 +65,14 @@ final class PrimaryColorBar extends HBox {
     }
 
     void setColor(String color) { update(color,true,true); }
+
+    /** The hue strip and its exact hex value, as one row control. */
+    HBox editor() { return editor; }
+
+    void setAvailable(boolean available) {
+        setDisable(!available);
+        hex.setDisable(!available);
+    }
 
     private void update(String color,boolean setHue,boolean setHex) {
         syncing=true;

@@ -122,6 +122,8 @@ public class TerminalView extends Region {
     private boolean dragging;
     private boolean functionKeyGesture,functionKeysReady;
     private FunctionKeyHints.Target hoveredFunctionKey,pressedFunctionKey;
+    private boolean linkGesture;
+    private TerminalLinks.Link hoveredLink,pressedLink;
     private boolean fit=true;
     private Double savedZoom;
     private Color backgroundColor=Ui.BACKGROUND;
@@ -141,6 +143,11 @@ public class TerminalView extends Region {
 
     private static final float[] FLUX_STOPS={0,.2f,.4f,.6f,.8f,1};
     private static final float FUNCTION_KEY_TINT=.14f;
+    /** A key's label is drawn a little smaller than the grid, which is what leaves room for padding all around it. */
+    static final double FUNCTION_KEY_LABEL_SCALE=.86;
+    /** Each character of a label stays in its own cell, set in from the cell's left edge by {@code inset}. */
+    private record LabelInk(Font font,int inset,int baseline) {}
+    private LabelInk[] sharedLabels;
     private static final double FUNCTION_KEY_CLICK_SLOP=6;
     private static final Set<TerminalView> ALL_VIEWS=Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<TerminalView> ANIMATED=new HashSet<>();
@@ -185,7 +192,7 @@ public class TerminalView extends Region {
 
         focusedProperty().addListener((obs,was,focused) -> {
             if (focused) { pane.activate(); restartCursor(); }
-            else { cancelDoubleClick(); repaintCursor(); updateAnimation(); }
+            else { cancelDoubleClick(); repaintCursor(); updateAnimation(); hoverLink(null); }
             functionKeyAvailabilityChanged();
         });
         visibleProperty().addListener((o,a,b) -> { updateAnimation(); functionKeyAvailabilityChanged(); });
@@ -251,7 +258,9 @@ public class TerminalView extends Region {
             if (event.getButton()!=MouseButton.PRIMARY) { cancelDoubleClick(); return; }
             boolean readyBeforePress=functionKeyClickReady() && !pane.workspace().dismissedMenuOnPress();
             boolean menuDismissed=pane.workspace().dismissedMenuOnPress();
-            functionKeyGesture=false;
+            boolean linksBeforePress=linkClickReady() && !menuDismissed;
+            functionKeyGesture=linkGesture=false;
+            pressedLink=null;
             cancelFunctionKeyPress();
             pane.activate();
             requestFocus();
@@ -268,8 +277,11 @@ public class TerminalView extends Region {
             pressCell=position(event.getX(),event.getY());
             dragging=false;
             var hint=plainClick(event) ? functionKeyAt(event.getX(),event.getY()) : null;
+            // Only a window that already had the terminal focused follows a link; the first click just focuses it.
+            var link=hint==null && linksBeforePress && plainClick(event) ? linkAt(event.getX(),event.getY()) : null;
+            if (link!=null) { linkGesture=true; pressedLink=link; }
             doubleClickPressCell=!menuDismissed && plainClick(event)
-                    && event.getClickCount()<=2 && hint==null && pane.doubleClickReady()
+                    && event.getClickCount()<=2 && hint==null && link==null && pane.doubleClickReady()
                     ? cellInsideGrid(event.getX(),event.getY()) : -1;
             if (event.getClickCount()!=2 || doubleClickPressCell!=firstClickCell) firstClickCell=-1;
             if (hint!=null) {
@@ -283,7 +295,7 @@ public class TerminalView extends Region {
                 anchor=end=-1;
                 requestRender();
             }
-            if (!functionKeyGesture && pane.connected() && pane.screen()!=null) {
+            if (!functionKeyGesture && !linkGesture && pane.connected() && pane.screen()!=null) {
                 Screen5250 screen=pane.screen();
                 char[] guiPlane=plane(screen,PLANE_EXTENDED_GRAPHIC);
                 int gui=pressCell>=0 && pressCell<guiPlane.length ? guiPlane[pressCell] : 0;
@@ -308,11 +320,13 @@ public class TerminalView extends Region {
             int pos=position(event.getX(),event.getY());
             if (!dragging) {
                 double travel=Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1]);
-                if (functionKeyGesture ? travel<FUNCTION_KEY_CLICK_SLOP : pos==pressCell && travel<4.0) return;
+                if (functionKeyGesture || linkGesture ? travel<FUNCTION_KEY_CLICK_SLOP : pos==pressCell && travel<4.0) return;
                 dragging=true;
                 cancelDoubleClick();
                 cancelFunctionKeyPress();
                 hoverFunctionKey(null);
+                pressedLink=null;
+                hoverLink(null);
                 anchor=pressCell>=0 ? pressCell : pos;
                 end=pos;
                 requestRender();
@@ -327,6 +341,7 @@ public class TerminalView extends Region {
                 cancelDoubleClick();
                 cancelFunctionKeyPress();
                 hoverFunctionKey(null);
+                hoverLink(null);
                 pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
                 event.consume();
                 return;
@@ -346,6 +361,13 @@ public class TerminalView extends Region {
                         && (!pane.workspace().doubleClickEnter() || event.getClickCount()==1)
                         && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<FUNCTION_KEY_CLICK_SLOP
                         && pressed==functionKeyAt(event.getX(),event.getY())) pane.send(pressed.key());
+            } else if (linkGesture) {
+                var pressed=pressedLink;
+                pressedLink=null;
+                if (!dragging && pressed!=null && plainClick(event) && event.getClickCount()==1 && linkClickReady()
+                        && Math.hypot(event.getX()-pressPt[0],event.getY()-pressPt[1])<FUNCTION_KEY_CLICK_SLOP
+                        && pressed.equals(linkAt(event.getX(),event.getY())))
+                    TerminalLinks.open(pressed,message -> Ui.runLater(() -> pane.problem(message)));
             } else if (!dragging && pane.screen()!=null && pane.connected()) {
                 Screen5250 screen=pane.screen();
                 int target=pressCell>=0 ? pressCell : position(event.getX(),event.getY());
@@ -373,14 +395,18 @@ public class TerminalView extends Region {
             firstClickCell=nextFirstClick;
             pressCell=-1;
             dragging=false;
-            functionKeyGesture=false;
+            functionKeyGesture=linkGesture=false;
         });
-        setOnMouseMoved(event -> hoverFunctionKey(functionKeysReady ? functionKeyAt(event.getX(),event.getY()) : null));
-        setOnMouseExited(event -> { hoverFunctionKey(null); cancelFunctionKeyPress(); cancelDoubleClick(); });
+        setOnMouseMoved(event -> {
+            hoverFunctionKey(functionKeysReady ? functionKeyAt(event.getX(),event.getY()) : null);
+            hoverLink(hoveredFunctionKey==null && plainClick(event) && linkClickReady() ? linkAt(event.getX(),event.getY()) : null);
+        });
+        setOnMouseExited(event -> { hoverFunctionKey(null); hoverLink(null); cancelFunctionKeyPress(); cancelDoubleClick(); });
         setOnContextMenuRequested(event -> {
             cancelFunctionKeyPress();
             cancelDoubleClick();
             hoverFunctionKey(null);
+            hoverLink(null);
             pane.showClipboardMenu(event.getScreenX(),event.getScreenY());
             event.consume();
         });
@@ -516,9 +542,50 @@ public class TerminalView extends Region {
         if (hoveredFunctionKey==target) return;
         var old=hoveredFunctionKey;
         hoveredFunctionKey=target;
-        setCursor(target==null ? null : javafx.scene.Cursor.HAND);
+        syncPointer();
         repaintFunctionKey(old);
         repaintFunctionKey(target);
+    }
+
+    private void syncPointer() {
+        setCursor(hoveredFunctionKey==null && hoveredLink==null ? null : javafx.scene.Cursor.HAND);
+    }
+
+    private boolean linkClickReady() {
+        return !disposed && !isDisabled() && isVisible() && hasTerminalFocus() && pane.linkClickReady();
+    }
+
+    void linksSettingChanged() {
+        pressedLink=null;
+        hoverLink(null);
+        rendered=null;
+        requestRender();
+    }
+
+    private void hoverLink(TerminalLinks.Link target) {
+        if (java.util.Objects.equals(hoveredLink,target)) return;
+        var old=hoveredLink;
+        hoveredLink=target;
+        syncPointer();
+        repaintLink(old);
+        repaintLink(target);
+    }
+
+    private TerminalLinks.Link linkAt(double x,double y) {
+        if (rendered==null || renderedScreen!=pane.screen() || rendered.links.isEmpty()) return null;
+        int cell=cellInsideGrid(x,y);
+        if (cell<0) return null;
+        for (var link:rendered.links) if (link.contains(cell)) return link;
+        return null;
+    }
+
+    private void repaintLink(TerminalLinks.Link link) {
+        if (link==null || renderedScreen==null || renderedScreen!=pane.screen()) return;
+        int cols=renderedScreen.getColumns(),row=link.start()/cols,col=link.start()%cols;
+        double x=originX+colX(col)/geometryDpiX,y=originY+rowY(row)/geometryDpiY;
+        int w=(int)Math.ceil((colX(col+link.length())-colX(col))/geometryDpiX);
+        int h=(int)Math.ceil((rowY(row+1)-rowY(row))/geometryDpiY);
+        requestDirtyRender(new Rectangle((int)Math.floor(x)-1,(int)Math.floor(y)-1,w+3,h+3));
     }
 
     private boolean selected(FunctionKeyHints.Target target) {
@@ -544,7 +611,8 @@ public class TerminalView extends Region {
         for (var hint:rendered.hints) {
             if (hint.start()/cols!=row || (!phase && hint.blinking())) continue;
             Rectangle cap=functionKeyCap(hint,cols);
-            if (dx>=cap.x && dx<cap.x+cap.width) return hint;
+            int col=hint.start()%cols;
+            if (dx>=Math.min(cap.x,colX(col)) && dx<Math.max(cap.x+cap.width,colX(col+hint.length()))) return hint;
         }
         return null;
     }
@@ -653,6 +721,8 @@ public class TerminalView extends Region {
     public void screenChanged() {
         cancelFunctionKeyPress();
         hoverFunctionKey(null);
+        pressedLink=null;
+        hoverLink(null);
         rendered=null; sharedFrame=null; geometryWidth=-1;
         fluxPaints=null; updateAnimation(); requestLayout(); requestRender();
         revealCursor();
@@ -1119,6 +1189,7 @@ public class TerminalView extends Region {
                 if (effect.equals(Profile.FLUX)) prepareFlux(palette,cols);
                 paintSharedInk(cells,palette,effect,rows,cols,phase,dpiX,dpiY,viewX,viewY,viewW,viewH);
                 if (!rendered.hints.isEmpty()) paintFunctionKeys(cells,cols);
+                if (hoveredLink!=null && rendered.links.contains(hoveredLink)) paintLinkUnderline(cells,cols,palette);
                 if (hasTerminalFocus() && pane.connected() && screen.isCursorActive() && (cursorPhase || pane.faintCursor()))
                     paintCursor(cells,screen,rows,cols,!cursorPhase);
             } finally { cells.dispose(); }
@@ -1150,23 +1221,70 @@ public class TerminalView extends Region {
         }
     }
 
+    /** The hovered address is underlined in its own ink; host underline attributes are never altered. */
+    private void paintLinkUnderline(Graphics2D cells,int cols,Color[] palette) {
+        int row=hoveredLink.start()/cols,col=hoveredLink.start()%cols;
+        int x=colX(col),width=colX(col+hoveredLink.length())-x;
+        int thickness=Math.max(1,(int)Math.round(baseHeight/18.0));
+        int y=Math.min(rowY(row+1)-thickness,baselineY(row)+thickness+1);
+        cells.setColor(palette[hoveredLink.foreground()]);
+        cells.fillRect(x,y,width,thickness);
+    }
+
     private Rectangle functionKeyCap(FunctionKeyHints.Target hint,int cols) {
         int row=hint.start()/cols;
-        int y=rowY(row);
+        int y=rowY(row),height=rowY(row+1)-y;
         Rectangle cap=functionKeyCap(hint,cols,baseWidth);
-        cap.y=y;
-        cap.height=rowY(row+1)-y-1;
+        // The same gap above and below, so stacked rows of keys never touch and the label sits in the middle.
+        int gap=functionKeyGap(height);
+        cap.y=y+gap;
+        cap.height=height-2*gap;
         return cap;
     }
+
+    static int functionKeyGap(int rowHeight) { return Math.max(1,(int)Math.round(rowHeight*.07)); }
+    static int functionKeyPadding(double cellWidth) { return Math.max(3,(int)Math.round(cellWidth*.32)); }
 
     static Rectangle functionKeyCap(FunctionKeyHints.Target hint,int cols,double cellWidth) {
         int col=hint.start()%cols,end=col+hint.length();
         int x=colX(col,cellWidth),right=colX(end,cellWidth);
-        // Use only as much space as both sides can spare, leaving a pixel
-        // between neighbors that share a blank cell. The ink stays on-grid.
-        int pad=hint.padLeft() && hint.padRight()
-                ? Math.max(0,(Math.min(x-colX(col-1,cellWidth),colX(end+1,cellWidth)-right)-1)/2) : 0;
+        // The label keeps its own cells, so keys stay exactly as far apart as the host placed them and line up
+        // with the text around them. The cap reaches the same distance into the blank cell on each side: every
+        // key has the same padding, and two keys sharing one blank cell still leave a gap between them.
+        int pad=hint.padLeft() && hint.padRight() ? functionKeyPadding(cellWidth) : 0;
         return new Rectangle(x-pad,0,right-x+2*pad,0);
+    }
+
+    /** How each visible key's label is drawn: a little smaller, each character centered in its own cell, and the line centered in the cap's height. */
+    private LabelInk[] labelInks(int cols,boolean visiblePhase) {
+        if (rendered.hints.isEmpty()) return null;
+        InkMetrics small=metrics(Math.max(3*FONT_SUBSTEPS,(int)Math.round(fontPixels*FUNCTION_KEY_LABEL_SCALE)));
+        // A mask carries a two-pixel margin above the ink, so this is the height of a capital letter.
+        int capital=Math.max(1,-(charMask(small.step,small.font,'H').top+2));
+        LabelInk[] labels=new LabelInk[rendered.hints.size()];
+        for (int i=0;i<labels.length;i++) {
+            var hint=rendered.hints.get(i);
+            if (selected(hint) || (!visiblePhase && hint.blinking())) continue;
+            Rectangle cap=functionKeyCap(hint,cols);
+            if (cap.width<4 || cap.height<4) continue;
+            int baseline=(int)Math.rint(cap.y+(cap.height-1)/2.0+capital/2.0+.5);
+            labels[i]=new LabelInk(small.font,(int)Math.rint((baseWidth-small.width)/2),baseline);
+        }
+        return labels;
+    }
+
+    private LabelInk labelAt(LabelInk[] labels,int cell) {
+        if (labels==null || rendered.hintAt==null || cell<0 || cell>=rendered.hintAt.length) return null;
+        int hint=rendered.hintAt[cell];
+        return hint<0 ? null : labels[hint];
+    }
+
+    /** The painted cap of the key that covers this cell, in view coordinates; null when the cell has none. */
+    java.awt.geom.Rectangle2D functionKeyBounds(int cell) {
+        if (rendered==null || rendered.hintAt==null || cell<0 || cell>=rendered.hintAt.length || rendered.hintAt[cell]<0) return null;
+        Rectangle cap=functionKeyCap(rendered.hints.get(rendered.hintAt[cell]),renderedScreen.getColumns());
+        return new java.awt.geom.Rectangle2D.Double(originX+cap.x/geometryDpiX,originY+cap.y/geometryDpiY,
+                cap.width/geometryDpiX,cap.height/geometryDpiY);
     }
 
     private Color functionKeyEdge(Color accent) {
@@ -1215,8 +1333,10 @@ public class TerminalView extends Region {
             if (run.text!=null && col>=run.inkStart && col<run.inkStart+run.text.length()) {
                 char ch=run.text.charAt(col-run.inkStart);
                 if (ch>' ') {
-                    GlyphMask mask=charMask(fontPixels,inkFace,ch);
-                    int left=mask.left,top=(int)ascent+mask.top;
+                    LabelInk label=labelAt(sharedLabels,pos);
+                    GlyphMask mask=label==null ? charMask(fontPixels,inkFace,ch) : charMask(0,label.font,ch);
+                    int left=(label==null ? 0 : label.inset)+mask.left;
+                    int top=(label==null ? (int)ascent : label.baseline-y)+mask.top;
                     for (int n=0;n<mask.positions.length;n++) {
                         int pixel=mask.positions[n],px=left+pixel%mask.width,py=top+pixel/mask.width;
                         if (px>=0 && px<width && py>=0 && py<height)
@@ -1411,6 +1531,8 @@ public class TerminalView extends Region {
                 ink.setColor(backgroundColor); ink.fillRect(0,0,bw,bh);
                 ink.translate(-bounds.x,-bounds.y); paintBackgrounds(ink,palette,cols,bounds);
                 if (!rendered.hints.isEmpty()) paintFunctionKeyFills(ink,cols,visiblePhase,bounds);
+                LabelInk[] labels=labelInks(cols,visiblePhase);
+                sharedLabels=labels;
                 int[] output=((DataBufferInt)sharedInk.getRaster().getDataBuffer()).getData();
                 double prismSpan=Math.max(1,colX(cols));
                 for (RenderRun run:rendered.runs) {
@@ -1437,8 +1559,10 @@ public class TerminalView extends Region {
                                 if (ch<=' ') continue;
                                 int col=run.inkStart+i;
                                 if (colX(col+1)<bounds.x-16 || colX(col)>bounds.x+bw+16) continue;
-                                GlyphMask mask=charMask(fontPixels,inkFace,ch);
-                                int baseX=colX(col)+mask.left-bounds.x,baseY=baseRowY+mask.top-bounds.y;
+                                LabelInk label=labelAt(labels,run.row*cols+col);
+                                GlyphMask mask=label==null ? charMask(fontPixels,inkFace,ch) : charMask(0,label.font,ch);
+                                int baseX=colX(col)+(label==null ? 0 : label.inset)+mask.left-bounds.x;
+                                int baseY=(label==null ? baseRowY : label.baseline)+mask.top-bounds.y;
                                 for (int n=0;n<mask.positions.length;n++) {
                                     int pixel=mask.positions[n],cov=mask.coverage[n];
                                     int px=baseX+pixel%mask.width,py=baseY+pixel/mask.width;
@@ -1467,8 +1591,10 @@ public class TerminalView extends Region {
                             if (ch<=' ') continue;
                             int col=run.inkStart+i;
                             if (colX(col+1)<bounds.x-16 || colX(col)>bounds.x+bw+16) continue;
-                            GlyphMask mask=charMask(fontPixels,inkFace,ch);
-                            int left=colX(col)+mask.left,top=baseRowY+mask.top;
+                            LabelInk label=labelAt(labels,run.row*cols+col);
+                            GlyphMask mask=label==null ? charMask(fontPixels,inkFace,ch) : charMask(0,label.font,ch);
+                            int left=colX(col)+(label==null ? 0 : label.inset)+mask.left;
+                            int top=(label==null ? baseRowY : label.baseline)+mask.top;
                             int charFg=prism
                                     ? ColorTheme.mix(prismStartRgb,prismEndRgb,Math.max(0.0,Math.min(1.0,(colX(col)+colX(col+1))*0.5/prismSpan)))
                                     : foreground;
@@ -1655,10 +1781,20 @@ public class TerminalView extends Region {
         }
         List<FunctionKeyHints.Target> hints=pane.workspace().clickableFunctionKeys() && !pane.kioskActive()
                 ? FunctionKeyHints.find(screen,text,flags,attributes) : List.of();
-        return new RenderFrame(runs,blinking,hints);
+        List<TerminalLinks.Link> links=pane.workspace().clickableLinks() && !pane.kioskActive()
+                ? TerminalLinks.find(screen,text,flags,attributes,colors) : List.of();
+        int[] hintAt=null;
+        if (!hints.isEmpty()) {
+            hintAt=new int[screen.getScreenLength()];
+            Arrays.fill(hintAt,-1);
+            for (int i=0;i<hints.size();i++)
+                Arrays.fill(hintAt,hints.get(i).start(),Math.min(hintAt.length,hints.get(i).start()+hints.get(i).length()),i);
+        }
+        return new RenderFrame(runs,blinking,hints,links,hintAt);
     }
 
-    private record RenderFrame(List<RenderRun> runs,boolean blinking,List<FunctionKeyHints.Target> hints) {}
+    private record RenderFrame(List<RenderRun> runs,boolean blinking,List<FunctionKeyHints.Target> hints,
+                               List<TerminalLinks.Link> links,int[] hintAt) {}
     private final class RenderRun {
         final int row,start,end,foreground,background,flags,inkStart;
         final boolean hidden;

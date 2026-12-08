@@ -140,30 +140,25 @@ public final class SettingsTerminalPreviewSmoke {
                     colors.fire();
                     layout(stage);
                     var editor=root.lookup("#prefs-primary-color-editor");
-                    var disclosure=(ToggleButton)root.lookup("#prefs-edit-terminal-color");
-                    check(editor!=null && !editor.isVisible() && !editor.isManaged()
-                                    && disclosure.isVisible() && disclosure.isFocusTraversable() && !settings.paletteCombo().isDisabled(),
-                            "Presets and an accessible disclosure should be available while the editor takes no space");
-                    editorSnapshot(settings,disclosure,"appearance-color-collapsed");
+                    check(editor!=null && shown(editor) && root.lookup("#prefs-edit-terminal-color")==null
+                                    && settings.primaryHue().isFocusTraversable() && !settings.paletteCombo().isDisabled(),
+                            "Presets and the custom color row should both be available, with no separate disclosure");
+                    editorSnapshot(settings,settings.primaryHue(),"appearance-color");
                     String inherited=w.appearanceSettings().terminalPalette();
                     settings.gradientCheck().fire();
                     Ui.setScaleOverride(1.5);
                     settings.themeCombo().setValue(AppTheme.Charcoal);
                     check(!settings.gradientCheck().isSelected() && w.appearanceSettings().terminalPalette().equals(inherited),
                             "Theme change re-enabled gradients or overwrote untouched terminal ink");
-                    disclosure.fire();
-                    check(editor.isVisible() && editor.isManaged() && w.appearanceSettings().terminalPalette().equals(inherited),
-                            "Revealing the color picker should not change the palette");
-                    editorSnapshot(settings,settings.primaryHex(),"appearance-color-expanded");
+                    check(w.appearanceSettings().terminalPalette().equals(inherited),
+                            "Showing the color picker should not change the palette");
                     settings.primaryHex().setText("#548DC4");
                     check(settings.paletteCombo().getValue().equals(Preferences.CUSTOM_COLOR)
                             && w.appearanceSettings().terminalPalette().equals("#548DC4"),"Explicit color edit did not select and persist Custom");
-                    disclosure.fire();
-                    check(!editor.isVisible() && !editor.isManaged() && w.appearanceSettings().terminalPalette().equals("#548DC4"),
-                            "Collapsing the editor changed the custom palette or left a gap");
                     settings.paletteCombo().setValue("Ice");
+                    check(w.appearanceSettings().terminalPalette().equals("Ice"),"A preset did not replace the custom color");
                     settings.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
-                    check(editor.isVisible() && editor.isManaged(),"Choosing Custom color did not reveal its controls");
+                    check(w.appearanceSettings().terminalPalette().equals("#548DC4"),"Choosing Custom color did not restore the last custom color");
                     settings.primaryHex().setText("#548DC4");
                     settings.openTopic("Appearance","Window appearance");
                     editorSnapshot(settings,settings.themeCombo(),"settings-window-appearance-dark");
@@ -182,24 +177,21 @@ public final class SettingsTerminalPreviewSmoke {
                         layout(settings.dialog());
                         var add=editor.addButton();
                         var list=editor.profileListView();
-                        var picker=(javafx.scene.layout.Region)add.getParent();
-                        var stroke=picker.getBorder().getStrokes().getFirst();
-                        check(stroke.getWidths().getRight()>0 && stroke.getWidths().getLeft()==0
-                                        && stroke.getWidths().getTop()==0 && stroke.getWidths().getBottom()==0
-                                        && picker.getPadding().getRight()==12,
-                                "Profile picker needs just one divider and breathing room to its right");
+                        var picker=(javafx.scene.layout.Pane)add.getParent();
+                        check(picker.getChildren().equals(List.of(list,add)),
+                                "Profile picker should hold only the list and New profile");
                         check(add.getText().equals("New profile") && add.getAlignment()==javafx.geometry.Pos.CENTER
                                         && Math.abs(add.getWidth()-list.getWidth())<=.5 && add.getLayoutX()==list.getLayoutX(),
                                 "New profile should fill the picker and have a centered label");
                     }
                     editor.addButton().fire();
-                    var transport=(Label)field(editor,"transport");
                     var signIn=(javafx.scene.control.ComboBox<?>)field(editor,"authentication");
-                    check(editor.kerberos() && !transport.isVisible() && !transport.isManaged(),
+                    check(editor.kerberos() && editor.lookupAll(".fish-setting-note").stream().noneMatch(SettingsTerminalPreviewSmoke::shown),
                             "Kerberos mode should not show or reserve space for helper text");
                     signIn.getSelectionModel().select(Profile.Authentication.PASSWORD.ordinal());
-                    check(transport.isVisible() && transport.isManaged() && transport.getText().contains("read in transit"),
-                            "Password mode must retain its unencrypted transport warning");
+                    layout(settings.dialog());
+                    check(shown(editor.rememberCheck()) && editor.lookupAll(".fish-setting-note").stream().noneMatch(SettingsTerminalPreviewSmoke::shown),
+                            "Password mode shows its sign-in rows without helper text under Save password");
                     signIn.getSelectionModel().select(Profile.Authentication.KERBEROS.ordinal());
                     for (var item:List.of("red","green screen","orange pane","the IndiGo one","Redwood","screening")) {
                         editor.nameField().setText(item);
@@ -212,14 +204,18 @@ public final class SettingsTerminalPreviewSmoke {
                     editor.nameField().setText("green screen");
                     check(w.profileList().getLast().theme().equals("Ice"),"A name replaced the explicit color");
                     var hue=editor.terminalColorHue();
-                    var grid=(javafx.scene.layout.GridPane)editor.terminalColorCombo().getParent();
-                    check(grid.getChildren().stream().noneMatch(javafx.scene.control.Separator.class::isInstance),
-                            "Profile form rows should have no separator lines");
-                    check(grid.getChildren().stream().anyMatch(n -> n instanceof Label label && label.getText().equals("Custom hue")
-                            && label.getLabelFor()==hue && javafx.scene.layout.GridPane.getColumnIndex(label)==0)
-                            && javafx.scene.layout.GridPane.getColumnIndex(hue.getParent())==1
-                            && hue.isFocusTraversable() && hue.getParent().lookup(".fish-color-hex")==null,
-                            "Profile hue must use the form columns, have an accessible label, and omit hex entry");
+                    var hueRow=(javafx.scene.layout.HBox)hue.getParent().getParent();
+                    check(editor.lookupAll(".separator").isEmpty(),"Profile form rows should have no separator lines");
+                    check(hueRow.getStyleClass().contains("fish-setting-row") && hueRow.lookup(".fish-setting-leader")!=null
+                            && hueRow.getChildren().getFirst() instanceof Label label && label.getText().equals("Custom color")
+                            && label.getLabelFor()==hue && hue.isFocusTraversable() && hueRow.lookup(".fish-color-hex")==null,
+                            "Profile color must use the shared setting row, have an accessible label, and omit hex entry");
+                    layout(settings.dialog());
+                    var strip=(javafx.scene.layout.Region)hue.getParent();
+                    var inner=hue.getBoundsInParent();
+                    double padLeft=inner.getMinX(),padRight=strip.getWidth()-inner.getMaxX(),padTop=inner.getMinY(),padBottom=strip.getHeight()-inner.getMaxY();
+                    check(Math.abs(padLeft-padRight)<=.5 && Math.abs(padTop-padBottom)<=.5 && Math.abs(padLeft-padTop)<=.5 && padLeft>=3,
+                            "The color strip needs the same padding on all four sides of its box: "+padLeft+"/"+padRight+"/"+padTop+"/"+padBottom);
                     hue.setValue(282);
                     check(editor.terminalColorCombo().getValue().equals(Preferences.CUSTOM_COLOR)
                             && Profile.isCustomColor(w.profileList().getLast().theme()),"Adjusting the profile hue did not save a custom color");

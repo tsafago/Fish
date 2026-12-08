@@ -312,7 +312,7 @@ public final class SettingsTutorialSmoke {
         @SuppressWarnings("unchecked") TableView<KeyboardEditor.ActionBindingRow> table=(TableView<KeyboardEditor.ActionBindingRow>)field(keyboard,"table");
         table.getSelectionModel().clearSelection(); table.getSelectionModel().select(0);
         check(step(w)==3,"Actual row selection progresses");
-        ((TextArea)field(keyboard,"keys")).setText("ctrl shift F9\nctrl shift F10"); check(step(w)==4,"Actual valid multiline edit progresses");
+        keyboard.replaceKeys("ctrl shift F9\nctrl shift F10"); check(step(w)==4,"Actual valid multiline edit progresses");
         check(table.getItems().getFirst().effective.get().startsWith(KeyChord.parse("ctrl shift F9").label()),"Effective table retains the primary/chord-list order");
         p.dialog().setWidth(760); p.dialog().setHeight(560); layout(p.dialog()); snapshot(p.dialog(),"keyboard");
         Preferences keysEditor=p;
@@ -397,7 +397,7 @@ public final class SettingsTutorialSmoke {
                     Profile off=new Profile(before.id(),before.name(),before.host(),before.port(),"","",false,false,"37","Phosphor","None",1,Map.of(),"");
                     fixture.workspace.putProfile(off);
                     check(!off.duplicate().automaticSignOn() && !off.duplicate().rememberPassword(),"Duplicate retains existing explicit password OFF preferences");
-                    ProfilesDialog editor=new ProfilesDialog(fixture.workspace,off);
+                    ProfilesPage editor=new ProfilesPage(fixture.workspace,off);
                     @SuppressWarnings("unchecked") ComboBox<Profile.Authentication> auth=(ComboBox<Profile.Authentication>)field(editor.editor,"authentication");
                     auth.setValue(Profile.Authentication.KERBEROS);
                     auth.setValue(Profile.Authentication.PASSWORD);

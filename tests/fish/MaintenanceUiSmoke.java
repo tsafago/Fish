@@ -132,16 +132,26 @@ public final class MaintenanceUiSmoke {
             edt(() -> {
                 Workspace w=fixture.workspace; Profile first=w.profileList().getFirst(),second=first.duplicate(),third=first.duplicate();
                 w.putProfile(second); w.putProfile(third);
-                ProfilesDialog editor=new ProfilesDialog(w,second);
+                ProfilesPage editor=new ProfilesPage(w,second);
                 ((TextField)field(editor,"name")).setText("Moved name fixture");
-                button(editor.stage(),"Up").fire();
-                check(w.profileList().getFirst().id().equals(second.id()),"Real Up control persists stable-ID ordering");
+                ListView<?> order=(ListView<?>)field(editor,"list");
+                order.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.UP,false,true,false,false));
+                check(w.profileList().getFirst().id().equals(second.id()),"Scoped Ctrl+Up handler persists stable-ID ordering");
+                editor.editor.moveTo(w.profileList().getFirst(),2,true);
+                check(w.profileList().getLast().id().equals(second.id()),"Dropping a dragged profile below the last row moves it there");
+                editor.editor.moveTo(w.profileList().getLast(),0,false);
+                check(w.profileList().getFirst().id().equals(second.id())
+                        && w.profileList().stream().map(Profile::id).distinct().count()==3,"Dropping above the first row moves it back without losing a profile");
                 check(((TextField)field(editor,"name")).getText().equals("Moved name fixture")
                         && w.profileList().getFirst().name().equals("Moved name fixture"),"Reordering preserves autosaved fields");
                 ListView<?> list=(ListView<?>)field(editor,"list");
                 list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.DOWN,false,true,false,false));
                 check(w.profileList().get(1).id().equals(second.id()),"Scoped Ctrl+Down handler moves selected profile");
-                check(!button(editor.stage(),"Delete").isDisabled(),"Delete is wired to saved profiles");
+                FxTestSupport.layout(editor.stage());
+                check(list.lookupAll(".fish-profile-delete").stream().anyMatch(n -> !n.isDisabled()),"Each saved profile row carries its own Delete");
+                check(FxTestSupport.children(editor.stage()).stream().noneMatch(n -> n instanceof ButtonBase b && b.getAccessibleText()!=null
+                        && (b.getAccessibleText().startsWith("Move") || b.getAccessibleText().startsWith("Duplicate"))),
+                        "Profiles has no separate move or duplicate buttons");
                 editor.dispose();
                 FxTestSupport.settle(() -> !editor.editor.saving(),"Profile move did not persist");
                 w.commands().stream().filter(c -> c.title.equals("Add pane")).findFirst().orElseThrow().execute();

@@ -212,6 +212,7 @@ public final class Updates implements AutoCloseable {
     }
     public Download download(Release release,Cancel cancel,LongConsumer progress) throws IOException {
         validate(release);
+        fish.Log.info(Updates.class,"Downloading Fish "+release.version()+": "+release.installer.name+", "+release.installer.size+" bytes");
         byte[] manifest=read(release.checksums.url,32768,cancel);
         if (manifest.length!=release.checksums.size || !hash(manifest).equals(release.checksums.hash))
             throw new IOException("Release checksum file failed its published size/SHA-256 check.");
@@ -237,6 +238,7 @@ public final class Updates implements AutoCloseable {
             verify(partial,release.installer);
             Files.move(partial,download.installer,StandardCopyOption.ATOMIC_MOVE);
             platform.inspectAndMark(download.installer);
+            fish.Log.info(Updates.class,"Update "+release.installer.name+" matches its published SHA-256 and passed inspection");
             cancel.check(); success=true; return download;
         } finally { if (!success) download.close(); }
     }
@@ -247,6 +249,7 @@ public final class Updates implements AutoCloseable {
                 || Files.isSymbolicLink(download.directory))
             throw new IOException("Invalid update staging directory.");
         verify(download.installer,download.release.installer);
+        fish.Log.info(Updates.class,"Starting setup for Fish "+download.release.version());
         platform.launch(download.installer,download.release.installer.hash,pid,dataDirectory);
     }
     private static void validate(Release release) throws IOException {

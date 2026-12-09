@@ -76,6 +76,7 @@ static int paint_width=0,paint_height=0;
 static ULONGLONG waiting_since;
 static unsigned pulse=0;
 static int px(int value) { return MulDiv(value,(int)dpi,96); }
+#include "fish-setup-log.h"
 
 static void reset_art(void);
 static void colors(BOOL force_contrast) {
@@ -137,17 +138,43 @@ static void label(HDC dc,const WCHAR *value,int x,int y,int width,int height,COL
     SelectObject(dc,font); coast_text(dc,value,rect,flags,color);
 }
 #include "fish-setup-ui.h"
+/* The MSI and its footer are appended to setup. Signing the finished file adds a certificate table after
+   them, padded to eight bytes, so the footer is looked for where the signed content ends. */
+static BOOL payload_end(HANDLE input,ULONGLONG *end) {
+    LARGE_INTEGER size,at={0}; IMAGE_DOS_HEADER dos; IMAGE_NT_HEADERS64 nt; DWORD got;
+    if (!GetFileSizeEx(input,&size)) return FALSE;
+    *end=(ULONGLONG)size.QuadPart;
+    if (!SetFilePointerEx(input,at,NULL,FILE_BEGIN) || !ReadFile(input,&dos,sizeof(dos),&got,NULL) || got!=sizeof(dos)
+            || dos.e_magic!=IMAGE_DOS_SIGNATURE || dos.e_lfanew<=0) return TRUE;
+    at.QuadPart=dos.e_lfanew;
+    if (!SetFilePointerEx(input,at,NULL,FILE_BEGIN) || !ReadFile(input,&nt,sizeof(nt),&got,NULL) || got!=sizeof(nt)
+            || nt.Signature!=IMAGE_NT_SIGNATURE || nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC
+            || nt.OptionalHeader.NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_SECURITY) return TRUE;
+    IMAGE_DATA_DIRECTORY table=nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY];
+    if (!table.VirtualAddress && !table.Size) return TRUE;
+    /* The certificate table is addressed by file offset and is the last thing in the file. */
+    if ((ULONGLONG)table.VirtualAddress+table.Size!=(ULONGLONG)size.QuadPart) return FALSE;
+    *end=table.VirtualAddress; return TRUE;
+}
+/* Where the footer says the MSI is, without yet checking the MSI against it. */
+static BOOL payload_footer(HANDLE input,Footer *footer,ULONGLONG *offset) {
+    ULONGLONG end; LARGE_INTEGER position; DWORD got;
+    if (!payload_end(input,&end)) return FALSE;
+    for (ULONGLONG padding=0;padding<8;padding++) {
+        if (end<sizeof(*footer)+padding) return FALSE;
+        position.QuadPart=(LONGLONG)(end-padding-sizeof(*footer));
+        if (!SetFilePointerEx(input,position,NULL,FILE_BEGIN) || !ReadFile(input,footer,sizeof(*footer),&got,NULL)
+                || got!=sizeof(*footer)) return FALSE;
+        if (memcmp(footer->magic,"FishMsiPayload1",16)) continue;
+        if (footer->length<1024 || footer->length>128ULL*1024*1024 || footer->length>(ULONGLONG)position.QuadPart) return FALSE;
+        *offset=(ULONGLONG)position.QuadPart-footer->length;
+        return TRUE;
+    }
+    return FALSE;
+}
 static BOOL payload(HANDLE input,Footer *footer,ULONGLONG *offset) {
-    LARGE_INTEGER size,position; DWORD got;
-    if (!GetFileSizeEx(input,&size) || size.QuadPart<(LONGLONG)sizeof(*footer)) return FALSE;
-    position.QuadPart=size.QuadPart-sizeof(*footer);
-    if (!SetFilePointerEx(input,position,NULL,FILE_BEGIN) || !ReadFile(input,footer,sizeof(*footer),&got,NULL)
-            || got!=sizeof(*footer) || memcmp(footer->magic,"FishMsiPayload1",16)
-            || footer->length<1024 || footer->length>128ULL*1024*1024
-            || footer->length>(ULONGLONG)(size.QuadPart-sizeof(*footer))) return FALSE;
-    *offset=(ULONGLONG)size.QuadPart-sizeof(*footer)-footer->length;
     BYTE actual[32];
-    return fish_hash(input,*offset,footer->length,actual) && !memcmp(actual,footer->hash,32);
+    return payload_footer(input,footer,offset) && fish_hash(input,*offset,footer->length,actual) && !memcmp(actual,footer->hash,32);
 }
 static DWORD close_grace=8000,exit_grace=5000;
 static BOOL CALLBACK ask_to_close(HWND hwnd,LPARAM pid) {
@@ -161,10 +188,21 @@ static BOOL inside_folder(const WCHAR *path,const WCHAR *folder) {
     size_t n=wcslen(folder);
     return !_wcsnicmp(path,folder,n) && path[n]==L'\\' && fish_program(path+n+1);
 }
-/* Fish programs of this Windows sign-in that were started from the folder. Other people's sessions, and
-   other programs in the same folder, are never touched.
-   A Fish.exe that cannot be inspected or ended is reported through `opaque`. */
+/* An administrator may end another account's programs only after enabling the right to. */
+static void reach_other_accounts(void) {
+    HANDLE token; TOKEN_PRIVILEGES rights={.PrivilegeCount=1};
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_ADJUST_PRIVILEGES,&token)) return;
+    rights.Privileges[0].Attributes=SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(NULL,L"SeDebugPrivilege",&rights.Privileges[0].Luid)) AdjustTokenPrivileges(token,FALSE,&rights,0,NULL,NULL);
+    CloseHandle(token);
+}
+/* Fish programs that were started from the folder. Without administrator rights these are the ones of this
+   Windows sign-in only; with them, Fish left open in the folder by another signed-in account counts too,
+   because it holds the same files. Other programs in the folder are never touched.
+   A Fish.exe of this sign-in that cannot be inspected or ended is reported through `opaque`. */
 static int running_from(const WCHAR *folder,HANDLE found[],int capacity,BOOL *opaque) {
+    BOOL everyone=IsUserAnAdmin();
+    if (everyone) reach_other_accounts();
     HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
     *opaque=snapshot==INVALID_HANDLE_VALUE;
     if (*opaque) return 0;
@@ -175,10 +213,13 @@ static int running_from(const WCHAR *folder,HANDLE found[],int capacity,BOOL *op
     int count=0;
     if (Process32FirstW(snapshot,&entry)) do {
         DWORD other=session,size=32768;
-        if (entry.th32ProcessID==self || !ProcessIdToSessionId(entry.th32ProcessID,&other) || other!=session) continue;
+        if (entry.th32ProcessID==self) continue;
+        BOOL theirs=!ProcessIdToSessionId(entry.th32ProcessID,&other) || other!=session;
+        if (theirs && !everyone) continue;
         HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE|SYNCHRONIZE,FALSE,entry.th32ProcessID);
         if (!process) {
-            if (_wcsicmp(entry.szExeFile,L"Fish.exe")) continue;
+            /* Another account's Fish that cannot even be looked at is most likely its own copy, elsewhere. */
+            if (theirs || _wcsicmp(entry.szExeFile,L"Fish.exe")) continue;
             HANDLE limited=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ProcessID);
             if (!limited || !QueryFullProcessImageNameW(limited,0,path,&size) || inside_folder(path,folder)) *opaque=TRUE;
             if (limited) CloseHandle(limited);
@@ -186,6 +227,7 @@ static int running_from(const WCHAR *folder,HANDLE found[],int capacity,BOOL *op
         }
         if (QueryFullProcessImageNameW(process,0,path,&size) && inside_folder(path,folder)
                 && WaitForSingleObject(process,0)==WAIT_TIMEOUT) {
+            if (theirs) setup_log(L"Fish is also open in this folder under another Windows sign-in (session %lu); it is closed too",(unsigned long)other);
             if (count<capacity) { found[count++]=process; continue; }
             *opaque=TRUE;
         }
@@ -200,9 +242,11 @@ static DWORD stop_running(const WCHAR *folder) {
     HANDLE found[MAXIMUM_WAIT_OBJECTS]; BOOL opaque=FALSE;
     int count=running_from(folder,found,MAXIMUM_WAIT_OBJECTS,&opaque);
     if (count) {
+        setup_log(L"Closing %d Fish program(s) running from %ls",count,folder);
         if (window) PostMessageW(window,PHASE,5,0);
         for (int i=0;i<count;i++) EnumWindows(ask_to_close,(LPARAM)GetProcessId(found[i]));
         if (WaitForMultipleObjects((DWORD)count,found,TRUE,close_grace)!=WAIT_OBJECT_0) {
+            setup_log(L"Fish did not close when asked; it is ended");
             for (int i=0;i<count;i++) if (WaitForSingleObject(found[i],0)==WAIT_TIMEOUT) TerminateProcess(found[i],1);
             WaitForMultipleObjects((DWORD)count,found,TRUE,exit_grace);
         }
@@ -284,8 +328,14 @@ static BOOL passing_failure(DWORD code) {
 }
 static DWORD retry_pause=2000;
 /* Everything setup can settle on its own is settled here, before anything is shown as a problem. */
-static DWORD install_resolved(DWORD (*attempt)(void)) {
+/* An attempt that found Fish already installed elsewhere has moved to that folder and asks to be run again. */
+static DWORD followed(DWORD (*attempt)(void)) {
     DWORD result=attempt();
+    for (int again=0;result==ERROR_RETRY && again<3;again++) result=attempt();
+    return result==ERROR_RETRY ? ERROR_BAD_CONFIGURATION : result;
+}
+static DWORD install_resolved(DWORD (*attempt)(void)) {
+    DWORD result=followed(attempt);
     if (unsuitable_folder(result) && !system_wide_mode && !registered_installation && !*quarantine_path) {
         /* The chosen folder belongs to something else, or cannot hold an installation. Leave it exactly
            as it is and install in a new folder inside it, or in the standard place. */
@@ -299,16 +349,18 @@ static DWORD install_resolved(DWORD (*attempt)(void)) {
             if (local) CoTaskMemFree(local);
             if (moved) {
                 normalize_destination();
+                setup_log(L"%ls cannot hold an installation (code %lu); Fish goes to %ls instead",chosen,(unsigned long)result,destination);
                 if (window) PostMessageW(window,RELOCATED,0,0);
-                result=attempt();
+                result=followed(attempt);
             } else wcscpy(destination,chosen);
             HeapFree(GetProcessHeap(),0,chosen);
         }
     }
     for (int again=0;again<2 && passing_failure(result);again++) {
+        setup_log(L"The attempt ended with code %lu; trying again",(unsigned long)result);
         if (window) PostMessageW(window,PHASE,4,0);
         Sleep(retry_pause);
-        result=attempt();
+        result=followed(attempt);
     }
     return result;
 }
@@ -357,6 +409,7 @@ static void start_install(void) {
     if (demo) return;
     if (system_wide_mode && !IsUserAnAdmin()) {
         issue_at(L"Request administrator permission",destination,0);
+        setup_log(L"This Fish is installed for all users. The part that needs an administrator keeps its own log under the Windows folder, in Logs\\Fish");
         DWORD error=elevate_for_all_users();
         if (error) PostMessageW(window,RESULT,error,0);
         else { wcscpy(status,L"Servicing the existing installation\u2026"); SetWindowTextW(description,status); }
@@ -495,15 +548,27 @@ static void installed_location(void) {
         normalize_destination();
         return;
     }
-    WCHAR product[39]; DWORD index=0;
-    while (MsiEnumRelatedProductsW(L"{55B0674D-E226-46CB-852F-6BEDDD35A74B}",0,index++,product)==ERROR_SUCCESS) {
+    /* With more than one Fish on record, an update belongs to the one that started it; otherwise this
+       account's own installation comes before one for all users. */
+    WCHAR product[39],running[MAX_PATH]=L""; DWORD index=0; int best=0;
+    if (parent_pid) {
+        HANDLE parent=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,parent_pid); DWORD size=MAX_PATH;
+        if (parent) {
+            WCHAR *name;
+            if (QueryFullProcessImageNameW(parent,0,running,&size) && (name=wcsrchr(running,L'\\'))) *name=0; else *running=0;
+            CloseHandle(parent);
+        }
+    }
+    while (MsiEnumRelatedProductsW(FISH_UPGRADE,0,index++,product)==ERROR_SUCCESS) {
         DWORD length=32767; WCHAR location[32768];
         if (MsiGetProductInfoW(product,INSTALLPROPERTY_INSTALLLOCATION,location,&length)==ERROR_SUCCESS && *location) {
-            wcscpy(destination,location); registered_installation=TRUE;
             WCHAR per_machine[16]=L""; DWORD pm_len=15;
-            if (MsiGetProductInfoW(product,INSTALLPROPERTY_ASSIGNMENTTYPE,per_machine,&pm_len)==ERROR_SUCCESS && per_machine[0]==L'1')
-                system_wide_mode=TRUE;
-            break;
+            BOOL machine=MsiGetProductInfoW(product,INSTALLPROPERTY_ASSIGNMENTTYPE,per_machine,&pm_len)==ERROR_SUCCESS && per_machine[0]==L'1';
+            trim_trailing_slash(location);
+            int rank=*running && !_wcsicmp(location,running) ? 3 : machine ? 1 : 2;
+            if (rank<=best) continue;
+            best=rank;
+            wcscpy(destination,location); registered_installation=TRUE; system_wide_mode=machine;
         }
     }
     if (updating && !registered_installation) {
@@ -540,10 +605,11 @@ static void details_text(WCHAR message[2000]) {
     else wcscpy(explanation,L"Windows did not provide an additional description.");
     if (problem_code && setup_result && problem_code!=setup_result)
         swprintf(transaction,80,L"\nOriginal setup result: %lu (0x%08lX)",(unsigned long)setup_result,(unsigned long)setup_result);
-    swprintf(message,2000,L"%ls\n\nStep: %ls\nPath: %.259ls\nWindows code: %lu (0x%08lX)\n%ls%ls%ls%ls",
+    swprintf(message,2000,L"%ls\n\nStep: %ls\nPath: %.259ls\nWindows code: %lu (0x%08lX)\n%ls%ls%ls%ls%ls%ls",
         status,problem_step ? problem_step : L"Run Windows Installer",
         *problem_path ? problem_path : setup_path,(unsigned long)code,(unsigned long)code,explanation,transaction,
-        *quarantine_path ? L"\n\nOriginal files kept at:\n" : L"",quarantine_path);
+        *quarantine_path ? L"\n\nOriginal files kept at:\n" : L"",quarantine_path,
+        *log_path ? L"\n\nSetup log:\n" : L"",log_path);
 }
 static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
     switch (message) {
@@ -696,25 +762,28 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             if (!busy || finishing || completed) return 0;
             setup_result=(DWORD)wp;
             if (wp==ERROR_SUCCESS || wp==ERROR_SUCCESS_REBOOT_REQUIRED) {
+                setup_log(L"Installation finished with code %lu in %ls",(unsigned long)wp,destination);
                 begin_wash(SendMessageW(open_app,BM_GETCHECK,0,0)==BST_CHECKED);
                 return 0;
             } else {
                 busy=FALSE; stop_frames();
                 /* Setup has already closed Fish, cleared its folder, waited for Windows Installer and retried. */
+                setup_log(L"Setup stopped with code %lu at: %ls; path %ls",(unsigned long)wp,problem_step ? problem_step : L"(no step)",problem_path);
                 can_retry=wp==ERROR_CANCELLED || wp==ERROR_ACCESS_DENIED || wp==ERROR_SHARING_VIOLATION || wp==ERROR_LOCK_VIOLATION ||
+                    wp==ERROR_INSTALL_SOURCE_ABSENT || wp==ERROR_CRC ||
                     wp==ERROR_INSTALL_ALREADY_RUNNING || wp==ERROR_INSTALL_FAILURE || wp==ERROR_PRODUCT_VERSION ||
                     wp==ERROR_ALREADY_EXISTS || wp==ERROR_TIMEOUT;
                 if (wp==ERROR_CANCELLED) wcscpy(status,L"Installation was cancelled. Nothing was changed.");
                 else if (wp==ERROR_ACCESS_DENIED) wcscpy(status,L"Windows denied access to a Fish file, and trying again did not help. Details shows which one.");
                 else if (wp==ERROR_SHARING_VIOLATION || wp==ERROR_LOCK_VIOLATION) wcscpy(status,L"Another program is holding a Fish file open and would not let go. Details shows which one.");
                 else if (wp==ERROR_INSTALL_ALREADY_RUNNING) wcscpy(status,L"Another installation kept Windows Installer busy for five minutes. Retry when it has finished.");
-                else if (wp==ERROR_INSTALL_SOURCE_ABSENT) wcscpy(status,L"Windows cannot remove the older Fish because its original installer is missing (1612).");
-                else if (wp==ERROR_FAIL_REBOOT_REQUIRED) wcscpy(status,L"Windows needs a restart to finish replacing Fish. Setup continues when you run it again afterwards.");
+                else if (wp==ERROR_INSTALL_SOURCE_ABSENT) wcscpy(status,L"Windows has lost the installer of the older Fish, and setup could not download it (1612). Check the connection and retry.");
+                else if (wp==ERROR_ELEVATION_REQUIRED) wcscpy(status,L"This Fish is installed for all users; updating it needs an administrator.");
                 else if (wp==ERROR_BAD_CONFIGURATION) wcscpy(status,L"Windows has conflicting records of where Fish is installed. Details shows what setup found.");
                 else if (unsuitable_folder((DWORD)wp)) wcscpy(status,L"Setup could not use this folder or find another place for Fish. Details shows why.");
                 else if (wp==ERROR_ALREADY_EXISTS) wcscpy(status,L"An existing Fish shortcut could not be replaced or renamed. Details shows which one.");
                 else if (wp==ERROR_TIMEOUT) wcscpy(status,L"Windows Installer did not finish within five minutes.");
-                else if (wp==ERROR_CRC) wcscpy(status,L"This copy of setup is damaged and cannot verify its own contents.");
+                else if (wp==ERROR_CRC) wcscpy(status,L"This copy of setup is damaged, and a complete one could not be downloaded. Check the connection and retry.");
                 else if (wp==ERROR_PRODUCT_VERSION) wcscpy(status,L"The installed files did not verify, even after repairing them.");
                 else if (wp==ERROR_INSTALL_FAILURE) wcscpy(status,L"Windows Installer stopped (1603) and trying again did not help. Details shows the step.");
                 else swprintf(status,512,L"Setup stopped (Windows code %lu). Details shows the step.",(unsigned long)wp);
@@ -935,10 +1004,13 @@ static BOOL motion_test(void) {
     valid=valid && !busy && issue && !finishing && !completed && motion.shown==.72 && status_fits();
     return valid;
 }
+#include "fish-setup-unattended.h"
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show) {
     (void)previous; (void)command;
     int count=0; LPWSTR *args=CommandLineToArgvW(GetCommandLineW(),&count);
     if (!args) return 2;
+    Request request; BOOL requested=FALSE;
+    ZeroMemory(&request,sizeof(request));
     if (count==3 && !wcscmp(args[1],L"--check-image")) {
         BOOL valid=startup_intact(args[2]); LocalFree(args); return valid ? 0 : ERROR_INVALID_DATA;
     }
@@ -952,6 +1024,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
         HANDLE file=CreateFileW(self,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
         Footer footer; ULONGLONG offset; BOOL valid=file!=INVALID_HANDLE_VALUE && payload(file,&footer,&offset);
         if (file!=INVALID_HANDLE_VALUE) CloseHandle(file); LocalFree(args); return valid ? 0 : 1;
+    }
+    if (count==5 && !wcscmp(args[1],L"--fetch-original")) {
+        /* Fetches and checks a published installer exactly as a repair would, into a folder of the caller's. */
+        WCHAR msi[MAX_PATH]; HANDLE hold=INVALID_HANDLE_VALUE;
+        CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
+        DWORD fetched=cache_directory(args[4]);
+        if (!fetched) fetched=fetch_original(args[3],args[2],args[4],msi,&hold);
+        if (hold!=INVALID_HANDLE_VALUE) CloseHandle(hold);
+        CoUninitialize(); LocalFree(args); return (int)fetched;
     }
     BOOL preview=count>=3 && count<=5 && !wcscmp(args[1],L"--render-preview");
     BOOL controls=count==2 && !wcscmp(args[1],L"--test-controls");
@@ -994,16 +1075,47 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
         if (count==4) {
             if (!wcscmp(args[3],L"--worker")) {
                 LocalFree(args); normalize_destination();
-                return IsUserAnAdmin() ? (int)install_resolved(run_msi) : ERROR_ELEVATION_REQUIRED;
+                if (!IsUserAnAdmin()) return ERROR_ELEVATION_REQUIRED;
+                open_log(NULL,TRUE,TRUE);
+                setup_log(L"Fish " FISH_VERSION L" setup: the administrator part started for %ls",destination);
+                DWORD worked=install_resolved(run_msi);
+                log_outcome(L"The administrator part",worked);
+                return (int)worked;
             }
             if (!wcscmp(args[3],L"--open-app")) elevated_open_app=TRUE;
             else if (!wcscmp(args[3],L"--no-open-app")) elevated_open_app=FALSE;
             else { LocalFree(args); return 2; }
         }
-    } else if (count!=1 && !demo) { LocalFree(args); return 2; }
+    } else if (count!=1 && !demo) {
+        parse_request(count,args,&request);
+        requested=!request.invalid;
+        if (!requested) {
+            BOOL silent=FALSE;
+            for (int i=1;i<count;i++) silent=silent || switch_named(args[i],L"quiet") || switch_named(args[i],L"q")
+                || switch_named(args[i],L"silent") || switch_named(args[i],L"s");
+            if (!silent) MessageBoxW(NULL,usage_text,L"Fish setup",MB_OK|MB_ICONWARNING);
+            LocalFree(args); return ERROR_INVALID_COMMAND_LINE;
+        }
+    }
     LocalFree(args); CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
-    if (!demo) installed_location();
-    else {
+    if (requested && (request.quiet || request.plan || request.uninstall || request.help)) {
+        int outcome=unattended(&request);
+        if (log_file!=INVALID_HANDLE_VALUE) CloseHandle(log_file);
+        CoUninitialize(); return outcome;
+    }
+    if (!demo) {
+        installed_location();
+        if (requested) {
+            DWORD refused=apply_request(&request);
+            if (refused) { if (log_file!=INVALID_HANDLE_VALUE) CloseHandle(log_file); CoUninitialize(); return (int)refused; }
+            if (new_machine_install) wcscpy(status,L"Ready to install for all users of this computer.");
+        } else {
+            open_log(NULL,system_wide_mode && IsUserAnAdmin(),FALSE);
+            setup_log(L"Fish " FISH_VERSION L" setup started as %ls%ls; %ls in %ls",account_kind(),updating ? L" to update Fish" : L"",
+                registered_installation ? (system_wide_mode ? L"Fish is installed for all users" : L"Fish is installed for this account")
+                    : L"no Fish is on record, standard folder",destination);
+        }
+    } else {
         wcscpy(user_default_dest,L"%LOCALAPPDATA%\\Fish");
         wcscpy(destination,user_default_dest);
     }
@@ -1090,5 +1202,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     if (paint_image) { SelectObject(paint_dc,paint_original); DeleteObject(paint_image); }
     if (paint_dc) DeleteDC(paint_dc);
     reset_art(); DeleteObject(body_font); DeleteObject(title_font); DeleteObject(medium_font); DeleteObject(field_brush); CoUninitialize();
-    return 0;
+    /* The window was closed: finished, finished pending a restart, stopped at a step, or never started. */
+    int outcome=demo ? 0 : completed ? (reboot ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS) : setup_result ? (int)setup_result : ERROR_INSTALL_USEREXIT;
+    setup_log(L"Setup closed with exit code %d",outcome);
+    if (log_file!=INVALID_HANDLE_VALUE) CloseHandle(log_file);
+    return outcome;
 }

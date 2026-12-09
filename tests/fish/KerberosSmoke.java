@@ -235,7 +235,9 @@ public final class KerberosSmoke {
                             "Switching password to Kerberos preserves safe username/old OS reference and never deletes the source credential.");
                     conversionEditor.get().dispose(); w.active().connect(); return null;
                 });
-                await(() -> edt(() -> w.active().connected() && (int)field(w.active(),"credentialOperations")==0),"Injected Kerberos provider reaches the production socket/core path.");
+                // The socket is connected a moment before the pane hears of it; wait for the pane, which is what is checked next.
+                await(() -> edt(() -> w.active().connected() && (int)field(w.active(),"credentialOperations")==0
+                        && ((String)field(w.active(),"notice")).startsWith("Connected")),"Injected Kerberos provider reaches the production socket/core path.");
                 check(calls.get()==1 && principal.get().equals("krbsvr400/fixture.invalid") && Arrays.equals(token,new byte[token.length]),
                         "One explicit Connect requests the correct service and wipes the returned provider token.");
                 edt(() -> {

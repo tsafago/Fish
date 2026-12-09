@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.10";
+    public static final String VERSION = "0.10.11";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");
@@ -101,6 +101,10 @@ public final class Main {
             });
             if (claim.forwarded()) return;
             openedClaim=claim;
+            // A demonstration in a folder of its own leaves nothing behind, so it keeps no log either.
+            if (supplied!=null || !demonstration)
+                Log.start(directory,(demonstration ? "demonstration" : "normal")+(requestedLayout!=null ? ", saved layout "+requestedLayout : "")
+                        +(KioskMode.isEnabled() ? ", kiosk mode" : ""));
             Ui.FxBoot.startAsync();
             java.util.concurrent.CompletableFuture<Void> awtWarmup=java.util.concurrent.CompletableFuture.runAsync(() -> {
                 try {
@@ -118,7 +122,13 @@ public final class Main {
                             savedDemo==null || savedDemo.keyboardBuffering(),savedDemo!=null && savedDemo.doubleClickEnter())
                             .withClickableLinks(savedDemo==null || savedDemo.clickableLinks())
                     : WorkspaceRecovery.load(store);
-            if (state==null) { claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return; }
+            if (state==null) {
+                Log.info(Main.class,"Workspace was not opened; Fish is closing");
+                claim.broker().close(); store.close(); if (host!=null) host.close(); System.exit(0); return;
+            }
+            Log.info(Main.class,"Workspace open: "+state.profiles().size()+" profiles, "+state.layout().leaves().size()+" panes, "
+                    +state.savedLayouts().size()+" saved layouts, theme "+state.appTheme()+", connect on startup "+state.connectOnStartup()
+                    +(store.repairs().isEmpty() ? "" : ", "+store.repairs().size()+" repairs"));
             UUID launchLayout=defaultShortcut && !KioskMode.isEnabled()
                     ? LayoutShortcuts.defaultStartupLayout(state,directory) : requestedLayout;
             StartupBanner.openOnce(state.appTheme(),state.appearance().custom().orElse(null));
@@ -149,8 +159,9 @@ public final class Main {
                     ApplicationWindows application=new ApplicationWindows(store,helper,demo);
                     application.onClosed(() -> {
                         running.set(null);
+                        Log.info(Main.class,"Fish "+VERSION+" closed");
                         try { claim.broker().close(); }
-                        catch (java.io.IOException e) { System.err.println("Could not remove Fish launch metadata: "+e.getMessage()); }
+                        catch (java.io.IOException e) { Log.warn(Main.class,"Could not remove Fish launch metadata: "+e.getMessage()); }
                         if (host != null) host.close();
                         if (temporary) {
                             try {
@@ -159,7 +170,7 @@ public final class Main {
                                 Files.deleteIfExists(directory.resolve("workspace.lock"));
                                 Files.delete(directory);
                             } catch (java.io.IOException e) {
-                                System.err.println("Could not remove temporary demo workspace: " + e.getMessage());
+                                Log.warn(Main.class,"Could not remove temporary demo workspace: "+e.getMessage());
                             }
                         }
                         javafx.application.Platform.exit();
@@ -171,6 +182,7 @@ public final class Main {
                     if (!store.loadNotice().isEmpty())
                         System.getLogger(Main.class.getName()).log(System.Logger.Level.INFO,"Workspace updated: "+store.loadNotice());
                 } catch (RuntimeException e) {
+                    Log.error(Main.class,"Fish could not open its workspace",e);
                     StartupBanner.dismiss();
                     if (host != null) host.close();
                     if (!demo && allowFactoryReset
@@ -190,6 +202,8 @@ public final class Main {
             StartupBanner.dismiss();
             throw error;
         } catch (Exception e) {
+            if (!demonstration) Log.start(fallbackDir,"start failed");
+            Log.error(Main.class,"Fish could not start",e);
             StartupBanner.dismiss();
             if (openedHost!=null) openedHost.close();
             if (!demonstration && allowFactoryReset) {

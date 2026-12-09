@@ -86,10 +86,13 @@ public final class UserInstaller {
         if (!startMenuShortcut) cmd.add("-NoStartMenuShortcut");
         if (desktopShortcut) cmd.add("-DesktopShortcut");
         if (!registerHkcu) cmd.add("-NoRegistry");
+        fish.Log.info(UserInstaller.class,"Installing Fish from "+src+" into "+dest);
         Process worker = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         try {
             String output = new String(worker.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            if (worker.waitFor() != 0) throw new IOException("Fish installation failed: " + output);
+            int code=worker.waitFor();
+            fish.Log.info(UserInstaller.class,"Install-Fish.ps1 finished with code "+code+(output.isEmpty() ? "" : "\n"+output));
+            if (code != 0) throw new IOException("Fish installation failed: " + output);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted while waiting for Fish installation.", e);

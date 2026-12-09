@@ -207,18 +207,20 @@ public final class CustomizationSmoke {
         Session5250 core=(Session5250)field(pane,"core"); core.accept(inputScreen());
         check(!pane.type('X') && pane.recoverableInputError(),"Actual numeric-field rejection enters recoverable local inhibition.");
         FxTestSupport.layout(w);
-        Button reset=(Button)field(pane,"reset");
-        check(reset.isVisible() && reset.getParent()==stage && reset.isFocusTraversable(),
+        // Reset is offered in a callout over the lower right of the pane.
+        Region callout=pane.resetCalloutBox();
+        Button reset=pane.resetCalloutButton();
+        check(callout.isVisible() && callout.getParent()==stage && !callout.isManaged() && reset.isFocusTraversable(),
                 "Recoverable Reset is a keyboard-reachable overlay with no reflow or reserved band.");
-        check(reset.getLayoutY()>stage.getHeight()/2,"Reset stays below the editing cursor when the cursor is in upper rows.");
-        check(!reset.getBoundsInParent().intersects(close.getBoundsInParent()),"Independent Reset and close overlays never overlap.");
+        check(callout.getLayoutY()>stage.getHeight()/2,"Reset stays below the editing cursor when the cursor is in upper rows.");
+        check(!callout.getBoundsInParent().intersects(close.getBoundsInParent()),"Independent Reset and close overlays never overlap.");
         int transactions=host.requestCount();
         FxTestSupport.writeSnapshot(w.scene().getRoot(),1.0,Path.of("build","fish-050-hidden-reset.png"));
         reset.fire();
-        check(!pane.screen().getOIA().isKeyBoardLocked() && !reset.isVisible() && host.requestCount()==transactions,
+        check(!pane.screen().getOIA().isKeyBoardLocked() && !callout.isVisible() && host.requestCount()==transactions,
                 "Reset recovers the local error and disappears without submitting a host transaction.");
         core.accept(DemoScreens.gds(3,new byte[]{4,0x11,0x20,0}));
-        check(pane.screen().getOIA().isKeyBoardLocked() && !pane.recoverableInputError() && !reset.isVisible(),
+        check(pane.screen().getOIA().isKeyBoardLocked() && !pane.recoverableInputError() && !callout.isVisible(),
                 "Host-busy inhibition never presents a false recovery overlay.");
         core.accept(inputScreen());
         TerminalView view=pane.view(); paint(view);

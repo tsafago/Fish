@@ -67,10 +67,12 @@ public final class WorkspaceRecovery {
     public static StateStore.State load(StateStore store,Decisions decisions) throws IOException {
         IOException problem;
         try { return store.load(); } catch (IOException error) { problem=error; }
+        fish.Log.info(WorkspaceRecovery.class,"Workspace could not be read as it is: "+problem.getMessage());
         // A file with missing or unreadable entries opens with what it does hold; Fish says so once it is open.
         // Anything else - another format, not a workspace at all - is still put to the person, as before.
-        try { return store.loadRepaired(); } catch (IOException | RuntimeException unrepaired) { /* Ask below. */ }
+        try { return store.loadRepaired(!KioskMode.isEnabled()); } catch (IOException | RuntimeException unrepaired) { /* Ask below. */ }
         Choice choice=decisions.choose(problem.getMessage(),true);
+        fish.Log.info(WorkspaceRecovery.class,"Workspace could not be repaired; recovery choice "+choice);
         if (choice==Choice.RETRY) {
             try { return store.load(); } catch (IOException error) { problem=error; }
             choice=decisions.choose(problem.getMessage(),false);
@@ -95,7 +97,7 @@ public final class WorkspaceRecovery {
         if (!decisions.confirm()) return null;
         try {
             Path backup=store.recoverFactory();
-            System.getLogger(WorkspaceRecovery.class.getName()).log(System.Logger.Level.INFO,"Original workspace preserved at "+backup);
+            fish.Log.info(WorkspaceRecovery.class,"Workspace reset; the original is kept at "+backup);
             return store.load();
         } catch (IOException error) {
             decisions.failed("Factory recovery failed: "+error.getMessage()

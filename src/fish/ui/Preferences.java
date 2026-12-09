@@ -64,10 +64,7 @@ public final class Preferences {
     private final CheckBox faintCursor=new CheckBox("Keep a faint cursor while it blinks");
     private final ComboBox<String> palette=new ComboBox<>();
     private final PrimaryColorBar primaryColor=new PrimaryColorBar(this::primaryChanged);
-    private final HBox palettePreviewStrip=new HBox(10);
-    private final Label[] palettePreviewSamples={
-            new Label("Primary"),new Label("Header"),new Label("Accent"),new Label("Warning"),new Label("Error")
-    };
+    private final PalettePreview palettePreview=new PalettePreview(false);
     private final ComboBox<Appearance.CursorStyle> cursorStyle=new ComboBox<>(FXCollections.observableArrayList(Appearance.CursorStyle.values()));
     private final ComboBox<String> family=new ComboBox<>();
     private final ComboBox<StartupChoice> startupChoice=new ComboBox<>();
@@ -318,7 +315,6 @@ public final class Preferences {
     public ComboBox<Object> themeCombo() { return theme; }
     public ComboBox<String> paletteCombo() { return palette; }
     public Slider primaryHue() { return primaryColor.hue; }
-    public TextField primaryHex() { return primaryColor.hex; }
     public ComboBox<Appearance.CursorStyle> cursorStyleCombo() { return cursorStyle; }
     public ComboBox<String> familyCombo() { return family; }
     public CheckBox reducedMotionCheck() { return reducedMotion; }
@@ -485,10 +481,6 @@ public final class Preferences {
         palette.setItems(paletteOptions(false));
         palette.setCellFactory(lv -> newPaletteCell());
         palette.setButtonCell(newPaletteCell());
-
-        palettePreviewStrip.setAlignment(Pos.CENTER_LEFT);
-        palettePreviewStrip.setPadding(new Insets(4,10,4,10));
-        palettePreviewStrip.getChildren().setAll(palettePreviewSamples);
     }
 
     private void refreshColorControls() {
@@ -511,21 +503,9 @@ public final class Preferences {
     }
 
     private void refreshInkPreview() {
-        String effective=effectivePaletteValue();
-
-        java.awt.Color[] slots=HostPalette.colors(effective);
-        int bgRgb=Ui.color(ColorRole.HOST_0).getRGB()&0xffffff;
-        int borderRgb=Ui.color(ColorRole.DIVIDER).getRGB()&0xffffff;
-        palettePreviewStrip.setStyle(String.format(Locale.ROOT,
-                "-fx-background-color: #%06X; -fx-background-radius: 5px; -fx-border-color: #%06X; -fx-border-radius: 5px; -fx-border-width: 1px;",
-                bgRgb,borderRgb));
-        int[] sampleSlots={2,1,3,6,4};
-        for (int i=0;i<sampleSlots.length;i++) {
-            int sampleRgb=slots[sampleSlots[i]].getRGB()&0xffffff;
-            palettePreviewSamples[i].setStyle(String.format(Locale.ROOT,
-                    "-fx-font-family: 'Consolas'; -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #%06X;",
-                    sampleRgb));
-        }
+        boolean overridden=theme.getValue() instanceof ColorTheme;
+        palettePreview.show(effectivePaletteValue(),overridden);
+        profiles.defaultPalette(effectivePaletteValue(),overridden);
     }
 
     private void loadPalette(String value) {
@@ -545,7 +525,6 @@ public final class Preferences {
         palette.setDisable(isCustom);
         primaryColor.setAvailable(!isCustom);
         profiles.setPaletteAvailability(isCustom);
-        palettePreviewStrip.setOpacity(isCustom ? 0.55 : 1.0);
         paletteStatus.setText(isCustom ? "This custom app theme supplies terminal colors. Choose a built-in app theme to use terminal palettes." : "");
         paletteStatus.setVisible(isCustom);
         paletteStatus.setManaged(isCustom);
@@ -759,16 +738,50 @@ public final class Preferences {
         return pane;
     }
 
+    private static FileChooser settingsChooser(String title) {
+        FileChooser chooser=new FileChooser();
+        chooser.setTitle(title);
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Fish settings (*.xml)","*.xml"));
+        return chooser;
+    }
+
+    private void exportSettings() {
+        FileChooser chooser=settingsChooser("Export Fish settings");
+        chooser.setInitialFileName("Fish-settings-"+java.time.LocalDate.now()+".xml");
+        java.io.File chosen=chooser.showSaveDialog(dialog);
+        if (chosen==null) return;
+        workspace.exportSettings(chosen.toPath(),() -> { if (dialog.isShowing()) Ui.message(dialog,"Settings were saved to "+chosen+".\n\n"
+                +"Saved passwords stay in Windows Credential Manager and are not in the file.","Export settings"); },
+                message -> Ui.error(dialog,"Settings were not exported: "+message));
+    }
+
+    private void importSettings() {
+        java.io.File chosen=settingsChooser("Import Fish settings").showOpenDialog(dialog);
+        if (chosen==null) return;
+        fish.model.StateStore.State imported;
+        try { imported=workspace.readSettings(chosen.toPath()); }
+        catch (java.io.IOException | IllegalArgumentException e) {
+            Ui.error(dialog,"This file can't be imported, and nothing was changed.\n\n"+e.getMessage());
+            return;
+        }
+        int count=imported.profiles().size();
+        if (!Ui.confirm(dialog,"Replace this workspace's profiles, shortcuts and settings with the "+count+(count==1 ? " profile" : " profiles")
+                +" and settings in "+chosen.getName()+"?\n\nAll sessions close and Fish closes; open it again to use them. "
+                +"Your present settings are kept as a workspace-before-import file in Fish's data folder. Saved Windows passwords are not changed.",
+                "Import settings")) return;
+        workspace.replaceSettings(imported,message -> Ui.error(dialog,"Settings were not imported: "+message));
+    }
+
     private List<Topic> appearanceTopics() {
         VBox windowLook=new VBox(), colors=new VBox(), font=new VBox(), panesLook=new VBox();
         for (ComboBox<?> cb:List.of(theme,palette,cursorStyle,family)) cb.setMaxWidth(Double.MAX_VALUE);
 
         windowLook.getChildren().addAll(SettingRows.row("App theme",theme),SettingRows.toggle(gradients));
         palette.setTooltip(new Tooltip("Applies to profiles set to Use default. Profile overrides stay the same."));
-        HBox colorInput=SettingRows.row("Custom color",primaryColor.editor(),primaryColor.hue);
+        HBox colorInput=SettingRows.row("Custom color",primaryColor,primaryColor.hue);
         colorInput.setId("prefs-primary-color-editor");
         colors.getChildren().addAll(SettingRows.row("Default terminal color",palette),colorInput,
-                SettingRows.row("Terminal preview",palettePreviewStrip,palettePreviewStrip),paletteStatus);
+                SettingRows.row("Terminal preview",palettePreview,palettePreview),paletteStatus);
         cursorStyle.setTooltip(new Tooltip("Replace mode uses an underline or outline; Insert fills the cell. Filled uses a block in both modes."));
 
         targets.put("theme",theme); targets.put("palette",palette); targets.put("primary-color",primaryColor.hue);
@@ -959,11 +972,17 @@ public final class Preferences {
         targets.put("kiosk",kioskToggle);
         HBox kioskActions=new HBox(8,personal,kioskToggle);
         kioskActions.setAlignment(Pos.CENTER_RIGHT);
+        Button exportSettings=Ui.button("Export...",this::exportSettings), importSettings=Ui.button("Import...",this::importSettings);
+        exportSettings.setId("prefs-export-settings"); importSettings.setId("prefs-import-settings");
+        HBox transfer=new HBox(8,exportSettings,importSettings);
+        transfer.setAlignment(Pos.CENTER_RIGHT);
         maintenance.getChildren().addAll(SettingRows.described(SettingRows.action("Kiosk mode",kioskActions),kioskNote),
+                SettingRows.described(SettingRows.action("Settings file",transfer),
+                        SettingRows.note("Profiles, shortcuts and settings in one file, as a backup or for another computer. Passwords are never included.")),
                 SettingRows.action("Reset this workspace",Ui.button("Factory reset...",workspace::factoryDefaults)));
         return List.of(new Topic("When Fish opens","Choose a layout and how Fish restores its sessions.",start),
                 new Topic("Terminal input","Control typing, paste, and clickable function keys and web links.",input),
-                new Topic("Workspace maintenance","Install Fish, set kiosk mode, or reset the workspace.",maintenance));
+                new Topic("Workspace maintenance","Install Fish, set kiosk mode, move settings, or reset the workspace.",maintenance));
     }
 
     private List<Topic> updateTopics() {

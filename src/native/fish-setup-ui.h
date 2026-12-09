@@ -227,7 +227,7 @@ static void position(void) {
         SendMessageW(child,WM_SETFONT,(WPARAM)(child==install ? medium_font : body_font),TRUE);
     SendMessageW(folder,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(6)));
     SetWindowTextW(description,!config ? status :
-        system_wide_mode ? L"Existing all-users installation" : L"For your Windows account");
+        new_machine_install ? L"For all users of this computer" : system_wide_mode ? L"Existing all-users installation" : L"For your Windows account");
 }
 static void layout(void) {
     if (!window) return;

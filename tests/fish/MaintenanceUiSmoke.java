@@ -191,7 +191,7 @@ public final class MaintenanceUiSmoke {
                 check(pane.recoverableInputError() && notice.isVisible(),"Actual numeric error has bordered notice");
                 button(notice,"Dismiss notice").fire();
                 check(!notice.isVisible() && pane.recoverableInputError() && bytes.size()==0,"Notice X never resets, unlocks or submits host input");
-                check(((Button)field(pane,"reset")).isVisible() && !((String)field(pane,"lastProblem")).isEmpty(),"Recovery and last-notice inspection remain available");
+                check(pane.resetCalloutBox().isVisible() && !((String)field(pane,"lastProblem")).isEmpty(),"Recovery and last-notice inspection remain available");
                 pane.send(KeyMnemonic.RESET);
                 check(!pane.recoverableInputError() && bytes.size()==0,"Explicit Reset alone recovers the actual input error");
                 SessionPane other=w.sessionPanes().get(1); UUID removed=pane.profile().id();

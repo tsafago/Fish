@@ -87,6 +87,15 @@ public final class SettingsGallery {
                     shot(dialog,String.format("%02d-%s-password",index,slug));
                     fx(() -> { p.profiles.profileListView().getSelectionModel().select(2); return null; });
                     shot(dialog,String.format("%02d-%s-kerberos",index,slug));
+                    // The Terminal section is the last in the form; scroll to it so the profile's preview is in the picture.
+                    fx(() -> { p.profiles.profileListView().getSelectionModel().select(0); FxTestSupport.layout(dialog); return null; });
+                    fx(() -> {
+                        Node ancestor=p.profiles.terminalColorCombo();
+                        while (ancestor!=null && !(ancestor instanceof javafx.scene.control.ScrollPane)) ancestor=ancestor.getParent();
+                        if (ancestor instanceof javafx.scene.control.ScrollPane scroll) { scroll.setVvalue(scroll.getVmax()); scroll.layout(); }
+                        return null;
+                    });
+                    shot(dialog,String.format("%02d-%s-terminal-section",index,slug));
                 }
                 if (category.equals("Keyboard Shortcuts")) {
                     fx(() -> { p.keyboard.selectAction("Zoom in"); p.keyboard.actionTable().scrollTo(0); return null; });

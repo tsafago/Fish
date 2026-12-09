@@ -94,6 +94,8 @@ final class TerminalLinks {
     static void open(Link link,Consumer<String> failed) {
         String url=normalize(link.url());
         if (url==null) { failed.accept("This link can't be opened."); return; }
+        // The address itself came from the host screen, so only its kind is noted.
+        fish.Log.detail(TerminalLinks.class,"Opening a web link ("+URI.create(url).getScheme()+") in the default browser");
         opener.accept(URI.create(url),failed);
     }
 
@@ -101,6 +103,7 @@ final class TerminalLinks {
         Thread worker=new Thread(() -> {
             try { java.awt.Desktop.getDesktop().browse(uri); }
             catch (Exception | LinkageError e) {
+                fish.Log.warn(TerminalLinks.class,"The default browser could not be started: "+e.getClass().getSimpleName());
                 failed.accept("Windows couldn't open the link in your default browser.");
             }
         },"fish-open-link");

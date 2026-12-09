@@ -66,6 +66,7 @@ public final class LayoutShortcuts {
         return "--layout "+java.util.Objects.requireNonNull(layout)+" --data-dir \""+path+"\\".repeat(trailing)+"\"";
     }
     public static void create(Path destination,Path executable,Path directory,UUID layout) throws IOException {
+        Log.detail(LayoutShortcuts.class,"Writing shortcut "+destination+" for saved layout "+layout);
         for (Path part:destination) if (part.toString().equals("..")) throw new IOException("Choose a shortcut destination without parent traversal.");
         Path target=executable.toAbsolutePath().normalize(),output=destination.toAbsolutePath().normalize();
         if (output.toString().length()>30000 || output.getFileName()==null) throw new IOException("Invalid shortcut destination.");

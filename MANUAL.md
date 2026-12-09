@@ -53,12 +53,16 @@ Arrange the panes and position the window, then open **Settings > Desktop Shortc
 
 ## Appearance and updates
 
-In **Settings > Appearance > Window appearance**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. Set **Default terminal color** in **Appearance > Terminal colors**. Select **Edit color** to reveal the custom hue and hex controls; changing either selects **Custom color**. In **Profiles**, set the selected profile's **Terminal color** and **Terminal effect**, or choose **Use default** to follow Appearance. Existing explicit palettes stay as they are.
+In **Settings > Appearance > Window appearance**, **System** (the default for new workspaces) follows Windows and switches between **Light** and **Dark**. Choose **Light**, **Dark**, or a named theme to keep it regardless of Windows settings. **Dark** uses the former Charcoal colors. Set **Default terminal color** in **Appearance > Terminal colors**. Drag the **Custom color** strip to pick any hue; doing so selects **Custom color**. In **Profiles**, set the selected profile's **Terminal color** and **Terminal effect**, or choose **Use default** to follow Appearance. **Terminal preview** shows the colors you will get, in both places. Existing explicit palettes stay as they are.
 
 The active pane's outline highlights its existing edges without taking up space; you can turn it off in **Appearance**. **Keep a faint cursor while it blinks** is on by default so you can still find the cursor between blinks.
 
 Under **Settings > General > When Fish opens**, use **Default Fish shortcut** to restore the last session (the default) or a layout made in **Desktop Shortcuts**. If the matching Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session. Custom layout shortcuts always open their own layout.
 
 If Fish finds entries it cannot read in its settings file, it opens with everything it could read and uses the default for the rest. A notice in the window says how many settings were reset: **Details** lists them and shows where the original file was kept, and **Don't show again** stops the notice. You can turn it back on with **Tell me when settings had to be repaired** in the same section.
+
+To back up your profiles, shortcuts and settings, or take them to another computer, use **Settings > General > Workspace maintenance > Settings file**. **Export...** saves them as one file; **Import...** replaces the current ones with a file you exported, after asking, and keeps a copy of what you had. Passwords are never in the file. Fish closes after importing; open it again to use the new settings.
+
+If something goes wrong, Fish keeps a log in the `logs` folder beside its settings (`%APPDATA%\Fish\logs`). It records what Fish did and any error, never what was on the screen or what you typed. Your support contact may ask for `fish-0.log`.
 
 **Settings > Updates > Release channel** lets you choose eligible releases, check for a newer Fish and read release notes. Under **Startup checks**, turn on **Include patch updates in startup checks** if you want notices for patches on your current release line, or turn off startup checks entirely. **Check for updates** always includes patches in your update channel. Updating closes active sessions.

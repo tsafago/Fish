@@ -23,7 +23,10 @@ public final class ProfilesEditor extends BorderPane {
     private final ComboBox<String> terminalColors=new ComboBox<>(Preferences.paletteOptions(true));
     private final ComboBox<String> terminalEffect=new ComboBox<>(FXCollections.observableArrayList(Profile.EFFECTS));
     private final PrimaryColorBar terminalHue=new PrimaryColorBar(this::terminalColorChanged);
+    private final PalettePreview terminalPreview=new PalettePreview(true);
     private String customTerminalColor;
+    private String defaultPalette;
+    private boolean paletteOverridden;
     private final Workspace workspace;
     private final ObservableList<Profile> items=FXCollections.observableArrayList();
     /** The right margin of a Settings page ({@code .fish-settings-body}). */
@@ -155,6 +158,7 @@ public final class ProfilesEditor extends BorderPane {
                 SettingRows.nextSection("Terminal"),
                 SettingRows.row("Terminal color",terminalColors),
                 SettingRows.row("Custom color",terminalHue,terminalHue.hue),
+                SettingRows.row("Terminal preview",terminalPreview,terminalPreview),
                 SettingRows.row("Terminal effect",terminalEffect));
         form.getStyleClass().add("fish-profile-form");
 
@@ -322,10 +326,17 @@ public final class ProfilesEditor extends BorderPane {
         terminalHue.setAvailable(!locked);
     }
 
+    /** Appearance's default terminal color, which a profile set to Use default follows. */
+    void defaultPalette(String palette,boolean overridden) {
+        defaultPalette=palette; paletteOverridden=overridden;
+        syncTerminalHue();
+    }
+
     private void terminalColorChanged(String hex) {
         if (loading) return;
         seedColors.remove(selected.id());
         customTerminalColor=hex;
+        terminalPreview.show(hex,paletteOverridden);
         if (!Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) {
             loading=true;
             try { terminalColors.setValue(Preferences.CUSTOM_COLOR); }
@@ -343,9 +354,12 @@ public final class ProfilesEditor extends BorderPane {
 
     private void syncTerminalHue() {
         String value=terminalColors.getValue();
-        String palette=Profile.INHERIT_PALETTE.equals(value) ? workspace.appearanceSettings().terminalPalette() : value;
-        terminalHue.setColor(Preferences.CUSTOM_COLOR.equals(value) ? customTerminalColor
-                : Profile.formatCustomColor(HostPalette.primaryPreviewRgb(palette)));
+        if (value==null) return;
+        String palette=!Profile.INHERIT_PALETTE.equals(value) ? value
+                : defaultPalette!=null ? defaultPalette : workspace.appearanceSettings().terminalPalette();
+        String shown=Preferences.CUSTOM_COLOR.equals(value) ? customTerminalColor : palette;
+        terminalHue.setColor(Profile.isCustomColor(shown) ? shown : Profile.formatCustomColor(HostPalette.primaryPreviewRgb(shown)));
+        terminalPreview.show(shown,paletteOverridden);
     }
 
     public Node tutorialTarget(String control) {

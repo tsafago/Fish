@@ -49,6 +49,7 @@ public final class CredentialStore {
             Thread.currentThread().interrupt();
             throw new IOException("Credential operation interrupted.", e);
         }
+        fish.Log.detail(CredentialStore.class,"Windows Credential Manager "+operation+" finished with code "+process.exitValue());
         if (process.exitValue() != 0)
             throw new IOException("Windows Credential Manager failed: " +
                     new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip());

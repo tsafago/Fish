@@ -76,10 +76,12 @@ public final class NetworkSession implements AutoCloseable {
             throw new IllegalArgumentException("Kerberos token must be 1-16384 bytes.");
         Map<String, String> copy = new LinkedHashMap<>(environment);
         pendingTicket=ticket==null ? null : ticket.clone();
+        long began=System.nanoTime();
         reader = Thread.ofPlatform().daemon().name("tn5250-reader").start(() -> {
             try {
                 socket.connect(new InetSocketAddress(host, port), 10000);
                 if (closed) return;
+                fish.Log.detail(NetworkSession.class,"TCP connection to "+host+":"+port+" open after "+(System.nanoTime()-began)/1_000_000+" ms");
                 transportReady.run();
                 socket.setTcpNoDelay(true);
                 socket.setKeepAlive(true);
@@ -112,7 +114,11 @@ public final class NetworkSession implements AutoCloseable {
                                     +(allocatedDevice.isEmpty() ? "" : " - device "+allocatedDevice)+codec.authenticationStatus();
                         }
                         enqueueInbound(record);
-                        if (first) { status.accept("Connected"); first=false; }
+                        if (first) {
+                            status.accept("Connected"); first=false;
+                            fish.Log.detail(NetworkSession.class,"First host record from "+host+":"+port+" after "+(System.nanoTime()-began)/1_000_000
+                                    +" ms"+(allocatedDevice.isEmpty() ? "" : ", device "+allocatedDevice));
+                        }
                     }
                 }
             } catch (Exception e) {

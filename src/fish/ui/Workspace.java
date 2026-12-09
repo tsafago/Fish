@@ -784,7 +784,7 @@ public final class Workspace {
             fontNotice="";
         } catch (java.io.IOException | IllegalArgumentException e) {
             fontNotice="Terminal font unavailable: "+e.getMessage()+"\nUsing Java Monospaced temporarily; saved choice retained. Settings > Appearance can repair it.";
-            System.err.println(fontNotice);
+            fish.Log.warn(Workspace.class,fontNotice);
             terminalFont=new Font(Font.MONOSPACED,Font.PLAIN,16);
         }
     }
@@ -802,6 +802,7 @@ public final class Workspace {
     }
 
     public Stage preferencesDialog(String category) {
+        fish.Log.detail(Workspace.class,"Settings opened at "+category);
         if (application!=null) {
             Workspace owner=application.settingsOwner(this);
             if (owner!=this) {
@@ -873,7 +874,8 @@ public final class Workspace {
         int shown=Math.min(changes.size(),12);
         for (String change:changes.subList(0,shown)) text.append("\n\u2022 ").append(change);
         if (changes.size()>shown) text.append("\n\u2022 and ").append(changes.size()-shown).append(" more");
-        if (original!=null) text.append("\n\nThe file as it was is kept at:\n").append(original);
+        if (original==null) return text.append("\n\nKiosk mode is on, so the settings file was left as it is.").toString();
+        text.append("\n\nThe file as it was is kept at:\n").append(original);
         return text.append("\n\nTurn this notice off in Settings > General > When Fish opens.").toString();
     }
     private boolean applyClickableLinks(boolean value) {
@@ -1284,6 +1286,7 @@ public final class Workspace {
                 keyboardBuffering,doubleClickEnter,clickableLinks,repairWarnings);
     }
     void options(StateStore.Options value) {
+        if (!value.equals(options())) fish.Log.detail(Workspace.class,"Settings switches are now "+value);
         skipQueueNotice(value.skipQueueNotice());
         autoResetTypingErrors(value.autoResetTypingErrors());
         clickableFunctionKeys(value.clickableFunctionKeys());
@@ -1309,8 +1312,8 @@ public final class Workspace {
             try { store.save(snapshot); }
             catch (java.io.IOException e) {
                 Ui.runLater(() -> {
-                    if (closing) System.err.println("Fish workspace not saved: "+e.getMessage());
-                    else Ui.error(stage,"Workspace not saved: "+e.getMessage());
+                    fish.Log.warn(Workspace.class,"Fish workspace not saved: "+e.getMessage());
+                    if (!closing) Ui.error(stage,"Workspace not saved: "+e.getMessage());
                 });
             }
         });
@@ -1755,6 +1758,7 @@ public final class Workspace {
 
     public void deleteProfile(UUID id) {
         validateDeleteProfile(id);
+        fish.Log.detail(Workspace.class,"Profile \""+(profiles.get(id)==null ? id : profiles.get(id).name())+"\" deleted");
         StateStore.State next=ProfileManagement.delete(state(),id);
         for (SessionPane pane:panes.values()) if (pane.profile().id().equals(id)) pane.disconnectForProfileChange();
         profiles.clear(); next.profiles().forEach(p -> profiles.put(p.id(),p));
@@ -1777,6 +1781,7 @@ public final class Workspace {
     public void putProfile(Profile value) {
         Profile existing=profiles.get(value.id());
         if (value.equals(existing)) return;
+        fish.Log.detail(Workspace.class,"Profile \""+value.name()+"\" "+(existing==null ? "added" : "changed"));
         if (existing==null || !existing.keymap().equals(value.keymap()) || !existing.codePage().equals(value.codePage())
                 || connectionChanged(existing,value) || existing.rememberPassword()!=value.rememberPassword())
             validateProfile(value);
@@ -2258,10 +2263,10 @@ public final class Workspace {
             try {
                 if (!skipSave && snapshot!=null) store.save(snapshot);
             } catch (java.io.IOException e) {
-                System.err.println("Fish closed; workspace could not be saved: "+e.getMessage());
+                fish.Log.warn(Workspace.class,"Fish closed; workspace could not be saved: "+e.getMessage());
             } finally {
                 try { store.close(); }
-                catch (java.io.IOException e) { System.err.println("Fish workspace lock could not be released: "+e.getMessage()); }
+                catch (java.io.IOException e) { fish.Log.warn(Workspace.class,"Fish workspace lock could not be released: "+e.getMessage()); }
                 persistence.shutdown();
                 Ui.runLater(afterClose);
             }
@@ -2395,6 +2400,41 @@ public final class Workspace {
         return maintenance(() -> { store.save(snapshot); launch.run(); },failed);
     }
 
+    /** Checks a file made by Export settings or Fish-config, wherever it came from. Changes nothing. */
+    public StateStore.State readSettings(Path file) throws java.io.IOException {
+        return fish.Configuration.candidate(file,store);
+    }
+
+    /** Writes every profile, shortcut and setting to a file that Import settings and Fish-config read. Passwords are never part of it. */
+    public void exportSettings(Path file,Runnable done,Consumer<String> failed) {
+        if (closing() || settingsSaving()) { failed.accept("Wait for the pending save to finish."); return; }
+        StateStore.State snapshot=application==null ? state() : application.snapshot();
+        Consumer<ApplicationWindows.Writer> export=writer -> {
+            try {
+                if (!KioskMode.isEnabled() && !demonstration) writer.save(snapshot);
+                java.nio.file.Files.write(file,fish.Configuration.snapshot(snapshot,store.revision()));
+                fish.Log.info(Workspace.class,"Settings exported to "+file);
+                Ui.runLater(done);
+            } catch (java.io.IOException | RuntimeException e) {
+                fish.Log.warn(Workspace.class,"Settings were not exported: "+fish.Log.reason(e));
+                Ui.runLater(() -> failed.accept(e.getMessage()));
+            }
+        };
+        if (application!=null) application.submitWrite(export);
+        else persistence.submit(() -> export.accept(store::save));
+    }
+
+    /** Replaces this workspace with settings from {@link #readSettings}, keeping a copy of the present file, then closes Fish. */
+    public void replaceSettings(StateStore.State imported,Consumer<String> failed) {
+        if (kioskActive()) { failed.accept("Settings cannot be imported in Kiosk mode."); return; }
+        if (demonstration) { failed.accept("Importing needs a normal saved workspace, not a temporary Demo host."); return; }
+        Maintenance replace=() -> store.replace(imported);
+        if (application!=null) {
+            if (!application.maintenance(this,replace,false,failed))
+                failed.accept("Finish pending profile saves and sign-ins in all Fish windows before importing.");
+        } else maintenance(replace,failed);
+    }
+
     public void factoryDefaults() {
         if (!Ui.confirm(stage,"Close all sessions and erase this workspace's profiles, shortcuts and settings? This can't be undone. Saved Windows passwords are kept.","Factory reset")) return;
         if (application!=null) {
@@ -2422,7 +2462,7 @@ public final class Workspace {
                 disposeWorkspace();
                 persistence.submit(() -> {
                     try { store.close(); }
-                    catch (java.io.IOException e) { System.err.println("Workspace lock release failed: "+e.getMessage()); }
+                    catch (java.io.IOException e) { fish.Log.warn(Workspace.class,"Workspace lock release failed: "+e.getMessage()); }
                     finally { persistence.shutdown(); Ui.runLater(afterClose); }
                 });
             });

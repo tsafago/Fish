@@ -66,11 +66,12 @@ public final class RefinementSmoke {
                         && Profile.isCustomColor(w.appearanceSettings().terminalPalette()),
                 "Custom color uses a keyboard-accessible inline spectrum.");
         hue.setValue(198);
-        String oldHex=colorPrefs.primaryHex().getText();
+        String oldColor=w.appearanceSettings().terminalPalette();
         hue.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,"","",
                 javafx.scene.input.KeyCode.RIGHT,false,false,false,false));
-        check(hue.getValue()>198 && !oldHex.equals(colorPrefs.primaryHex().getText())
-                && colorPrefs.primaryHex().getText().equals(w.appearanceSettings().terminalPalette()),
+        check(hue.getValue()>198 && !oldColor.equals(w.appearanceSettings().terminalPalette())
+                && Profile.isCustomColor(w.appearanceSettings().terminalPalette())
+                && colorRow.lookupAll(".text-field").isEmpty(),
                 "Right arrow fine-tunes the selected hue and updates the default terminal color.");
         UsabilityIterationSmoke.settle(() -> !colorPrefs.saving(),"Custom primary color autosave did not settle");
         colorPrefs.forceDispose();

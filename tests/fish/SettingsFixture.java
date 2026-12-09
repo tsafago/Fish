@@ -22,6 +22,7 @@ final class SettingsFixture implements AutoCloseable {
     final ApplicationWindows app;
     final Workspace window;
     final Profile first;
+    private final java.util.concurrent.CountDownLatch closed=new java.util.concurrent.CountDownLatch(1);
 
     /** Opens one pane on {@code device} (DEMOA1 is the menu, DEMOA2 the list with two rows of function keys). */
     SettingsFixture(String name,AppTheme theme,String device) throws Exception {
@@ -43,6 +44,7 @@ final class SettingsFixture implements AutoCloseable {
                                 @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
                                 @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
                             }),(owner,message) -> false,false),store::save);
+            result.onClosed(closed::countDown);
             result.restore(state);
             FxTestSupport.layout(result.windows().getFirst());
             return result;
@@ -69,6 +71,8 @@ final class SettingsFixture implements AutoCloseable {
                 app.quit();
                 return null;
             });
+            // The last save is still being written when quit returns; the folder is not removed under it.
+            closed.await(5,java.util.concurrent.TimeUnit.SECONDS);
         } finally {
             FxTestSupport.closeAllWindows();
             host.close();

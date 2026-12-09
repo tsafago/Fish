@@ -349,7 +349,7 @@ try {
     }
 
     $version = (Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion
-    if (-not $version) { $version = '0.10.10' }
+    if (-not $version) { $version = '0.10.11' }
     $uninstallScript = Join-Path $targetDir 'Uninstall-Fish.ps1'
     $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`""
     if ($AllUsers) { $uninstallCmd += ' -AllUsers' }

@@ -23,6 +23,7 @@ if (!$BootstrapperOnly) {
 $checker=Join-Path $output 'fish-msi-check.dll'
 & $zig cc -shared -O2 -target x86_64-windows-gnu ("-I"+$output) (Join-Path $root 'src\native\fish-msi-check.c') -lmsi -lbcrypt -o $checker
 if ($LASTEXITCODE) { throw 'MSI startup verifier compilation failed.' }
+& "$PSScriptRoot\sign-files.ps1" -Path $checker
 $wixTemp=Join-Path $output 'wix-temp'
 & "$Jdk\bin\jpackage.exe" --type msi --name Fish --app-version $Version --app-image $Image `
     --dest $output --temp $wixTemp --vendor Fish --win-per-user-install --install-dir Fish `
@@ -104,6 +105,8 @@ if ((Test-Path -LiteralPath $bundleWxf) -and (Test-Path -LiteralPath $mainWxs)) 
     Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
     & "$wixDir\light.exe" -nologo -spdb -sval -ext WixUtilExtension -ext WixUIExtension -b $configDir -b $Image @locArgs -out $msi @objFiles
     if ($LASTEXITCODE -ne 0) { throw 'Dual-scope MSI linking failed.' }
+    # Signed before it is embedded: setup pins the MSI by the hash of exactly these bytes.
+    & "$PSScriptRoot\sign-files.ps1" -Path $msi
 } else { throw 'Cannot produce a dual-scope installer: missing staged WiX sources.' }
 }
 $parts=$Version.Split('.')
@@ -155,7 +158,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Setup resource compilation failed.' }
 $bootstrapper=Join-Path $output 'Fish-setup.exe'
 & $zig cc -O2 -Wall -Wextra -Werror -municode '-Wl,--subsystem,windows' -target x86_64-windows-gnu `
     ("-I"+$output) (Join-Path $root 'src\native\fish-setup.c') (Join-Path $output 'setup.res') `
-    -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lmsi -lversion -lbcrypt -ldwmapi -lcomctl32 -ladvapi32 -o $bootstrapper
+    -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lmsi -lversion -lbcrypt -ldwmapi -lcomctl32 -ladvapi32 -lwinhttp -o $bootstrapper
 if ($LASTEXITCODE -ne 0) { throw 'Native setup compilation failed.' }
 $check=Start-Process -FilePath $bootstrapper -ArgumentList '--self-test' -Wait -PassThru
 if ($check.ExitCode -ne 0) { throw 'Native setup contract checks failed.' }
@@ -190,6 +193,8 @@ try {
     for ($i=0;$i -lt 64;$i+=2) { $stream.WriteByte([Convert]::ToByte($hash.Substring($i,2),16)) }
     $stream.Flush($true)
 } finally { $stream.Dispose() }
+# Signing comes last and adds a certificate table after the embedded MSI; setup looks for its payload before that table.
+& "$PSScriptRoot\sign-files.ps1" -Path $destination
 $check=Start-Process -FilePath $destination -ArgumentList '--verify-payload' -Wait -PassThru
 if ($check.ExitCode -ne 0) { throw 'Final installer payload verification failed.' }
 $preview=Join-Path $output 'setup-preview.bmp'

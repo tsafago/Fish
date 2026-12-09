@@ -11,15 +11,16 @@ import fish.ui.TerminalFonts;
 /** Offline-only configuration commands: no workspace window, sockets or credential store. */
 public final class Configuration {
     private Configuration() {}
-    public static final String HELP="Fish-config.cmd <paths|schema|export|validate|apply> [--data-dir DIRECTORY] [--file FILE]\n"
+    public static final String HELP="Fish-config.cmd <paths|schema|export|validate|apply|import> [--data-dir DIRECTORY] [--file FILE]\n"
             +"Export a full snapshot, edit it, validate (dry run), then apply while Fish is closed.\n"
-            +"Export/validate/apply require --file. Schema prints to stdout or writes a new --file.\n"
+            +"Import replaces the workspace with an export from any computer, keeping a copy of the previous file.\n"
+            +"Export/validate/apply/import require --file. Schema prints to stdout or writes a new --file.\n"
             +"No password arguments or secret export. See AI-CONFIG.md and CONFIG-SCHEMA.json.\n";
     public static int run(String[] args,PrintStream out,PrintStream error) {
         try {
             if (args.length==0 || args[0].equals("--help") || args[0].equals("help")) { out.print(HELP); return 0; }
             String command=args[0];
-            if (!Set.of("paths","schema","export","validate","apply").contains(command))
+            if (!Set.of("paths","schema","export","validate","apply","import").contains(command))
                 throw new IllegalArgumentException("Unknown configuration command. "+HELP);
             Path directory=Main.defaultDirectory(Path.of(Optional.ofNullable(System.getenv("APPDATA")).orElse(System.getProperty("user.home"))));
             Path file=null;
@@ -42,8 +43,10 @@ public final class Configuration {
                 else writeNew(file,ConfigSchema.document().getBytes(StandardCharsets.UTF_8));
                 return 0;
             }
-            if (command.equals("apply") && KioskMode.isEnabled())
+            if ((command.equals("apply") || command.equals("import")) && KioskMode.isEnabled())
                 throw new IllegalArgumentException("Kiosk mode is enabled on this computer; configuration changes are locked.");
+            Log.start(directory,"configuration "+command);
+            Log.info(Configuration.class,"Configuration "+command+" for "+directory+(file==null ? "" : " with "+file));
             if (file==null) throw new IllegalArgumentException(command+" requires --file.");
             Path canonical=directory.resolve("workspace.xml");
             if (file.equals(canonical) || file.equals(directory.resolve("workspace.lock")) || file.equals(directory.resolve("workspace.xml.tmp"))
@@ -51,13 +54,12 @@ public final class Configuration {
                 throw new IllegalArgumentException("Use a separate exported candidate file, not the live workspace/lock.");
             try (StateStore store=new StateStore(directory)) {
                 StateStore.State current=store.load();
+                Path backup=null;
                 if (command.equals("export")) {
                     store.requireRevision(store.revision());
-                    Properties values=StateStore.properties(current);
-                    values.setProperty("config.format","1"); values.setProperty("config.baseRevision",store.revision());
-                    ByteArrayOutputStream data=new ByteArrayOutputStream();
-                    values.storeToXML(data,"Fish configuration export - no passwords; keep config.baseRevision unchanged","UTF-8");
-                    writeNew(file,data.toByteArray());
+                    writeNew(file,snapshot(current,store.revision()));
+                } else if (command.equals("import")) {
+                    backup=store.replace(candidate(file,store));
                 } else {
                     Properties values=StateStore.readProperties(file);
                     if (!"1".equals(values.remove("config.format"))) throw new IllegalArgumentException("Not a Fish configuration export. Export first.");
@@ -72,16 +74,44 @@ public final class Configuration {
                     store.requireRevision(expected);
                     if (command.equals("apply")) store.save(candidate);
                 }
-                out.println(ConfigSchema.json(Map.of("ok",true,"command",command,"revision",store.revision(),
-                        "workspace",store.file().toString(),"runtime","No sessions or credentials changed. Next normal launch follows the saved connectOnStartup preference.")));
+                Map<String,Object> result=new LinkedHashMap<>(Map.of("ok",true,"command",command,"revision",store.revision(),
+                        "workspace",store.file().toString(),"runtime","No sessions or credentials changed. Next normal launch follows the saved connectOnStartup preference."));
+                if (backup!=null) result.put("previous",backup.toString());
+                out.println(ConfigSchema.json(result));
+                Log.info(Configuration.class,"Configuration "+command+" finished; workspace revision "+store.revision());
                 if (!store.loadNotice().isEmpty()) error.println("Migration information: "+store.loadNotice());
             }
             return 0;
         } catch (IllegalArgumentException e) {
+            Log.info(Configuration.class,"Configuration rejected: "+e.getMessage());
             error.println("Configuration rejected: "+e.getMessage()); return 2;
         } catch (IOException e) {
+            Log.info(Configuration.class,"Configuration not changed: "+e.getMessage());
             error.println("Configuration not changed: "+e.getMessage()); return 3;
         }
+    }
+    /** A full settings snapshot in the form Import settings and this command read. It never holds passwords. */
+    public static byte[] snapshot(StateStore.State state,String revision) throws IOException {
+        Properties values=StateStore.properties(state);
+        values.setProperty("config.format","1"); values.setProperty("config.baseRevision",revision);
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        values.storeToXML(data,"Fish configuration export - no passwords; keep config.baseRevision unchanged","UTF-8");
+        return data.toByteArray();
+    }
+    /**
+     * Reads and checks an exported settings file without regard to which workspace or computer it came from.
+     * @throws IllegalArgumentException when the file is not an export, is of another format, or would not load
+     */
+    public static StateStore.State candidate(Path file,StateStore store) throws IOException {
+        Properties values=StateStore.readProperties(file);
+        if (!"1".equals(values.remove("config.format"))) throw new IllegalArgumentException("Not a Fish settings export.");
+        values.remove("config.baseRevision");
+        if (!StateStore.VERSION.equals(values.getProperty("version")))
+            throw new IllegalArgumentException("This file is from another Fish workspace format ("+values.getProperty("version")
+                    +"); this version reads format "+StateStore.VERSION+". Export it again from an up-to-date Fish.");
+        StateStore.State result=store.decode(values);
+        validate(result);
+        return result;
     }
     public static void validate(StateStore.State state) throws IOException {
         Shortcuts.validate(state.shortcuts(),state.profiles());

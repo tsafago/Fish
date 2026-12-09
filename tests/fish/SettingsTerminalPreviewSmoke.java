@@ -25,6 +25,7 @@ import javafx.scene.paint.Color;
 import static fish.ui.FxTestSupport.*;
 
 public final class SettingsTerminalPreviewSmoke {
+    private static final String CUSTOM=Profile.formatCustomColor(java.awt.Color.HSBtoRGB(210/360f,.72f,.93f));
     private static void check(boolean pass,String detail) {
         if (!pass) throw new AssertionError(detail);
     }
@@ -152,19 +153,18 @@ public final class SettingsTerminalPreviewSmoke {
                             "Theme change re-enabled gradients or overwrote untouched terminal ink");
                     check(w.appearanceSettings().terminalPalette().equals(inherited),
                             "Showing the color picker should not change the palette");
-                    settings.primaryHex().setText("#548DC4");
+                    settings.primaryHue().setValue(210);
                     check(settings.paletteCombo().getValue().equals(Preferences.CUSTOM_COLOR)
-                            && w.appearanceSettings().terminalPalette().equals("#548DC4"),"Explicit color edit did not select and persist Custom");
+                            && w.appearanceSettings().terminalPalette().equals(CUSTOM),"Explicit color edit did not select and persist Custom");
                     settings.paletteCombo().setValue("Ice");
                     check(w.appearanceSettings().terminalPalette().equals("Ice"),"A preset did not replace the custom color");
                     settings.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
-                    check(w.appearanceSettings().terminalPalette().equals("#548DC4"),"Choosing Custom color did not restore the last custom color");
-                    settings.primaryHex().setText("#548DC4");
+                    check(w.appearanceSettings().terminalPalette().equals(CUSTOM),"Choosing Custom color did not restore the last custom color");
                     settings.openTopic("Appearance","Window appearance");
                     editorSnapshot(settings,settings.themeCombo(),"settings-window-appearance-dark");
                     return null;
                 });
-                await(() -> store.load().appearance().terminalPalette().equals("#548DC4")
+                await(() -> store.load().appearance().terminalPalette().equals(CUSTOM)
                         && store.load().appearance().flatThemes().containsAll(List.of(AppTheme.values())),"Appearance did not reach disk");
                 fx(() -> {
                     var settings=w.tutorialPreferences();
@@ -247,7 +247,8 @@ public final class SettingsTerminalPreviewSmoke {
                     var root=stage.getScene().getRoot();
                     var maintenance=editorSnapshot(settings,settings.tutorialTarget("kiosk"),"settings-workspace-maintenance-dark");
                     var leaders=root.lookupAll(".fish-setting-leader").stream().filter(SettingsTerminalPreviewSmoke::shown).toList();
-                    check(leaders.size()==3,"Each primary maintenance action should have its own label leader");
+                    // Install Fish, Kiosk mode, Settings file and Reset this workspace.
+                    check(leaders.size()==4,"Each primary maintenance action should have its own label leader");
                     if (stage.isShowing()) {
                         check(leaders.stream().allMatch(leader -> hasDottedLeaderPixels(maintenance,boundsIn(leader,root),1.5)),
                                 "Workspace maintenance should show readable, separated dots in Dark");

@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = '0.10.10'
+$version = '0.10.11'
 $image = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ImageDirectory)
 $distribution = Split-Path -Parent $image
 if ((Split-Path -Leaf $image) -ne 'Fish') { throw 'ImageDirectory must end in Fish (the jpackage application name).' }
@@ -44,7 +44,8 @@ if ($Task -eq 'Installer') {
         throw "Application image is not Fish $version. Package first, or select its matching -ImageDirectory."
     }
     & "$PSScriptRoot\scripts\build-installer.ps1" -Jdk $Jdk -Image $image -Version $version
-    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1 $distribution -Force
+    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,ADMIN.md $distribution -Force
+    & "$PSScriptRoot\scripts\sign-files.ps1" -Path (Join-Path $distribution 'Install-Fish.ps1'),(Join-Path $distribution 'Uninstall-Fish.ps1')
     $portable = Join-Path $distribution "Fish-$version-windows-x64.zip"
     $stagedZip = Join-Path $distribution ("Fish-portable-" + [guid]::NewGuid().ToString('N') + '.zip')
     try {
@@ -131,6 +132,7 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     Fixture fish.model.WorkspaceRepairSmoke 'Workspace repair fixture failed.'
     Fixture fish.ui.ZeroTenFeaturesSmoke 'Script installer fixture failed.' -Arguments '--install-scripts-only'
     Fixture fish.ui.RepairNoticeSmoke 'Repaired-settings notice fixture failed.'
+    Fixture fish.ui.RolloutSmoke 'Log file and settings transfer fixture failed.'
     if ($DedicatedTestDesktop) {
         Fixture fish.ui.ShortcutPlacementSmoke 'Native shortcut placement fixture failed.' -Jvm '-Dfish.test.kiosk=false'
     }
@@ -169,7 +171,7 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
 if ($Task -eq 'Package') {
     if (Test-Path -LiteralPath $image) { throw 'Application image exists. Close/preserve it first, or use -ImageDirectory dist\Fish-VERSION\Fish for a side-by-side build.' }
     New-Item -ItemType Directory -Force build\package-input | Out-Null
-    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,README.md,MANUAL.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE build\package-input -Force
+    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,README.md,MANUAL.md,ADMIN.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE build\package-input -Force
     # Debug symbols for the native bridge stay with the build, not in what people install.
     if (Test-Path -LiteralPath build\package-input\fish-native.pdb) { Move-Item -LiteralPath build\package-input\fish-native.pdb -Destination build\fish-native.pdb -Force }
     & "$Jdk\bin\java.exe" @fxJvmArgs -cp build\classes fish.ui.FishIcon build\Fish.ico
@@ -250,10 +252,13 @@ if ($Task -eq 'Package') {
     }
     & "$PSScriptRoot\scripts\set-launcher-encoding.ps1" -Executable (Join-Path $image 'Fish.exe')
     Copy-Item scripts\Fish-config.cmd,Install-Fish.ps1,Uninstall-Fish.ps1 $image -Force
+    # The programs Windows is asked to trust. The bundled Java runtime is already signed by its publisher.
+    & "$PSScriptRoot\scripts\sign-files.ps1" -Path (Join-Path $image 'Fish.exe'),(Join-Path $image 'app\fish-native.dll'),
+        (Join-Path $image 'Install-Fish.ps1'),(Join-Path $image 'Uninstall-Fish.ps1')
     $source = Join-Path $image 'app\source'
     New-Item -ItemType Directory -Force $source | Out-Null
     Copy-Item src,scripts,tests $source -Recurse
-    Copy-Item build.ps1,Setup-Fish.cmd,Setup-Fish.ps1,Install-Fish.ps1,Uninstall-Fish.ps1,tools.psd1,README.md,MANUAL.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE,PRODUCT.md,DESIGN.md $source
+    Copy-Item build.ps1,Setup-Fish.cmd,Setup-Fish.ps1,Install-Fish.ps1,Uninstall-Fish.ps1,tools.psd1,README.md,MANUAL.md,ADMIN.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE,PRODUCT.md,DESIGN.md $source
     $coreSource = Join-Path $source 'vendor\tn5250j'
     New-Item -ItemType Directory -Force $coreSource | Out-Null
     Copy-Item vendor\tn5250j\src $coreSource -Recurse

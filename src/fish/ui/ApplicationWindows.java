@@ -59,7 +59,7 @@ public final class ApplicationWindows {
         Ui.applyTheme(state.appTheme(),state.appearance().custom().orElse(null));
         if (!demonstration && !KioskMode.isEnabled()) {
             try { LayoutShortcuts.syncAutostart(store.directory(),LayoutShortcuts.executable(),state.savedLayouts()); }
-            catch (Exception ignored) {}
+            catch (Exception e) { fish.Log.detail(ApplicationWindows.class,"Start-with-Windows shortcuts were not refreshed: "+fish.Log.reason(e)); }
         }
         if (launchLayout!=null) {
             SavedLayout recipe=recipe(launchLayout);
@@ -110,6 +110,8 @@ public final class ApplicationWindows {
     }
 
     public int openRequest(UUID layout,boolean defaultShortcut) {
+        fish.Log.info(ApplicationWindows.class,"Another launch asked for "+(layout!=null ? "saved layout "+layout : defaultShortcut ? "the default window" : "a new window")
+                +(closing || saving() ? "; refused while closing or saving" : ""));
         if (closing || saving()) return 0;
         if (layout==null) {
             if (KioskMode.isEnabled()) {
@@ -307,7 +309,7 @@ public final class ApplicationWindows {
     }
 
     private void reportSave(IOException error) {
-        System.err.println("Fish windows could not be saved: "+error.getMessage());
+        fish.Log.warn(ApplicationWindows.class,"Fish windows could not be saved: "+error.getMessage());
         Ui.runLater(() -> {
             if (!closing && visible && !windows.isEmpty())
                 Ui.error(windows.getFirst().stage(),"Windows not saved: "+error.getMessage());
@@ -318,7 +320,7 @@ public final class ApplicationWindows {
         if (closing || window.closing()) return;
         if (saving()) {
             if (visible) Ui.error(window.stage(),"Wait for the profile save to finish before closing.");
-            else System.err.println("Wait for the profile save to finish before closing.");
+            else fish.Log.warn(ApplicationWindows.class,"Wait for the profile save to finish before closing.");
             return;
         }
         if (!window.closeSettings()) return;
@@ -333,6 +335,7 @@ public final class ApplicationWindows {
         for (Workspace window:windows) if (!window.closeSettings()) return;
         boolean kiosk=KioskMode.isEnabled();
         StateStore.State saved=kiosk ? null : snapshot();
+        fish.Log.info(ApplicationWindows.class,"Closing Fish: "+windows.size()+" windows"+(kiosk ? ", kiosk mode so nothing is saved" : ""));
         closing=true; saveTimer.stop();
         windows.forEach(Workspace::finishWindow);
         persistence.submit(() -> {
@@ -345,13 +348,14 @@ public final class ApplicationWindows {
 
     private void release() {
         try { store.close(); }
-        catch (IOException e) { System.err.println("Fish workspace lock release failed: "+e.getMessage()); }
+        catch (IOException e) { fish.Log.warn(ApplicationWindows.class,"Fish workspace lock release failed: "+e.getMessage()); }
         finally { persistence.shutdown(); Ui.runLater(afterClose); }
     }
 
     public boolean maintenance(Workspace owner,Workspace.Maintenance action,boolean reset,java.util.function.Consumer<String> failed) {
         if (closing || saving() || panes().stream().anyMatch(SessionPane::connecting)) return false;
         StateStore.State saved=snapshot();
+        fish.Log.info(ApplicationWindows.class,reset ? "Factory reset started" : "Closing Fish for maintenance (update, installation or settings import)");
         closing=true; saveTimer.stop();
         windows.forEach(w -> { w.pauseSaving(); w.setEnabled(false); });
         persistence.submit(() -> {
@@ -359,6 +363,7 @@ public final class ApplicationWindows {
                 if (reset) store.factoryReset();
                 else { writer.save(saved); action.run(); }
             } catch (IOException | RuntimeException e) {
+                fish.Log.warn(ApplicationWindows.class,"Maintenance did not finish; Fish stays open: "+fish.Log.reason(e));
                 Ui.runLater(() -> {
                     closing=false; windows.forEach(w -> w.setEnabled(true)); failed.accept(e.getMessage());
                 });

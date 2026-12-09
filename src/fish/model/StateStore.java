@@ -292,6 +292,8 @@ public final class StateStore implements AutoCloseable {
         byte[] data=readBytes(file());
         State result=decode(readProperties(data));
         revision=digest(data);
+        fish.Log.detail(StateStore.class,"Workspace read: "+data.length+" bytes, revision "+revision.substring(0,12)
+                +(loadNotice.isEmpty() ? "" : ", "+loadNotice));
         return result;
     }
     /**
@@ -299,17 +301,27 @@ public final class StateStore implements AutoCloseable {
      * The original file is first copied beside it, byte for byte, and the readable result is then saved so the
      * next start is clean. Fails, changing nothing, when the file is not a Fish workspace of this format.
      */
-    public synchronized State loadRepaired() throws IOException {
+    public synchronized State loadRepaired() throws IOException { return loadRepaired(true); }
+    /**
+     * With {@code write} false nothing on disk changes: the readable settings are used for this run only, which
+     * is what Kiosk mode asks for, since there nothing Fish does is ever saved.
+     */
+    public synchronized State loadRepaired(boolean write) throws IOException {
         repairs=List.of(); repairBackup=null;
         if (Files.notExists(file())) throw new IOException("There is no workspace file to repair.");
         byte[] data=readBytes(file());
         WorkspaceRepair.Outcome outcome=WorkspaceRepair.repair(readProperties(data),this);
         if (outcome==null) throw new IOException("This workspace could not be repaired.");
         revision=digest(data);
-        Path backup=directory.resolve("workspace-recovery-"+UUID.randomUUID()+".xml");
-        Files.write(backup,data,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,StandardOpenOption.SYNC);
-        save(outcome.state());
+        Path backup=null;
+        if (write) {
+            backup=directory.resolve("workspace-recovery-"+UUID.randomUUID()+".xml");
+            Files.write(backup,data,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,StandardOpenOption.SYNC);
+            save(outcome.state());
+        }
         repairs=outcome.notes(); repairBackup=backup;
+        fish.Log.info(StateStore.class,(write ? "Workspace repaired; the original is kept at "+backup : "Workspace read with repairs for this run only; the file is unchanged")
+                +"\n"+String.join("\n",repairs));
         return outcome.state();
     }
     /** What {@link #loadRepaired()} had to change, in plain words; empty after an ordinary load. */
@@ -329,6 +341,22 @@ public final class StateStore implements AutoCloseable {
     public synchronized void factoryReset() throws IOException {
         save(freshState());
         reset=true;
+        fish.Log.info(StateStore.class,"Workspace reset to factory defaults");
+    }
+    /**
+     * Replaces the whole workspace with settings read from a file made elsewhere.
+     * The present file is first copied beside it, and that copy's path is returned (null when there was no file).
+     */
+    public synchronized Path replace(State imported) throws IOException {
+        Path backup=null;
+        if (Files.exists(file())) {
+            backup=directory.resolve("workspace-before-import-"+UUID.randomUUID()+".xml");
+            Files.copy(file(),backup);
+        }
+        save(imported);
+        fish.Log.info(StateStore.class,"Workspace replaced by imported settings: "+imported.profiles().size()+" profiles"
+                +(backup==null ? "" : "; the previous file is kept at "+backup));
+        return backup;
     }
     public synchronized State deleteAndReinitialize() throws IOException {
         if (!lock.isValid()) throw new InUseException();
@@ -776,6 +804,7 @@ public final class StateStore implements AutoCloseable {
     }
     public synchronized void save(State state) throws IOException {
         if (reset) throw new IOException("Workspace was reset to factory defaults. Reopen Fish before saving.");
+        long began=System.nanoTime();
         requireRevision(revision);
         Properties values=properties(state);
         ByteArrayOutputStream data=new ByteArrayOutputStream();
@@ -792,6 +821,7 @@ public final class StateStore implements AutoCloseable {
             requireRevision(revision);
             Files.move(temporary,file(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
             revision=digest(serialized);
+            fish.Log.detail(StateStore.class,"Workspace saved: "+serialized.length+" bytes in "+(System.nanoTime()-began)/1_000_000+" ms");
         } finally { Files.deleteIfExists(temporary); }
     }
 

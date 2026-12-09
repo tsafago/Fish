@@ -56,6 +56,7 @@ public final class KioskMode {
         }
         NativeLibrary.load();
         writeRegistry0(enabled);
+        fish.Log.info(KioskMode.class,"Kiosk mode "+(enabled ? "enabled" : "disabled")+" for this computer");
         fireChanged();
     }
 
@@ -94,6 +95,7 @@ public final class KioskMode {
             String args = "add HKLM\\SOFTWARE\\Fish /v KioskMode /t REG_DWORD /d " + (enabled ? "1" : "0") + " /f /reg:64";
             rc = runElevatedWait0("reg.exe", args, "", false);
         }
+        fish.Log.info(KioskMode.class,"Administrator request to "+(enabled ? "enable" : "disable")+" kiosk mode finished with code "+rc);
         if (rc == UAC_CANCELLED) return false;
         if (rc != 0) throw new IOException("Administrator Kiosk command failed (exit code " + rc + ").");
         if (readRegistry0() != enabled) throw new IOException("Kiosk mode registry setting did not update.");

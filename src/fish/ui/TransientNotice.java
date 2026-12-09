@@ -32,7 +32,7 @@ public final class TransientNotice extends BorderPane {
         setCenter(text);
         setRight(actions);
         BorderPane.setAlignment(text,Pos.CENTER_LEFT);
-        BorderPane.setMargin(text,new javafx.geometry.Insets(0,10,0,0));
+        BorderPane.setMargin(text,new javafx.geometry.Insets(0,20,0,0));
         setVisible(false);
         setManaged(false);
     }

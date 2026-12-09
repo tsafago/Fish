@@ -210,8 +210,9 @@ public final class SettingsTutorialSmoke {
         check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals("Orchid"),
                 "A profile override does not replace the default");
         p.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
-        p.primaryHex().setText("#7054a0");
-        check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals("#7054A0"),
+        p.primaryHue().setValue(262);
+        check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals(
+                Profile.formatCustomColor(java.awt.Color.HSBtoRGB(262/360f,.72f,.93f))),
                 "Custom default RGB persists in the shared setting without replacing a profile override");
         profilePalette.setValue("Phosphor");
         p.select("Profiles");
@@ -223,7 +224,8 @@ public final class SettingsTutorialSmoke {
         p.closeSettings();
         UsabilityIterationSmoke.settle(p::ended,"Profile mode edits did not finish saving");
         StateStore.State saved=fixture.store.load();
-        check(saved.appearance().terminalPalette().equals("#7054A0") && saved.profiles().getFirst().theme().equals("Phosphor")
+        check(saved.appearance().terminalPalette().equals(Profile.formatCustomColor(java.awt.Color.HSBtoRGB(262/360f,.72f,.93f)))
+                && saved.profiles().getFirst().theme().equals("Phosphor")
                 && saved.profiles().getLast().equals(other),"Default RGB and explicit palette round-trip independently");
     }
 

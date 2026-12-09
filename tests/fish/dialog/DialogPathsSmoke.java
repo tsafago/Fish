@@ -213,11 +213,7 @@ public final class DialogPathsSmoke {
             expect(!disclosures.isEmpty(),"Appearance Configure fields disclosure missing");
             for (var d:disclosures) { expect(!d.isExpanded(),"Configure fields initially expanded"); d.setExpanded(true); d.setExpanded(false); }
         });
-        run(() -> { p.paletteCombo().setValue(Preferences.CUSTOM_COLOR); p.primaryHue().setValue(90);
-            p.primaryHex().setText("#12"); });
-        expect(fx(() -> p.primaryHex().getPseudoClassStates().stream().anyMatch(c -> c.getPseudoClassName().contains("invalid"))
-                || p.primaryHex().getStyleClass().stream().anyMatch(c -> c.contains("invalid"))),"incomplete hex must be marked invalid");
-        run(() -> { p.primaryHex().setText("#224466"); p.primaryHex().fireEvent(new ActionEvent()); });
+        run(() -> { p.paletteCombo().setValue(Preferences.CUSTOM_COLOR); p.primaryHue().setValue(90); });
         for (String page:List.of("Profiles","Shortcuts","Keyboard Shortcuts","General","Updates")) {
             run(() -> p.navigationList().getSelectionModel().select(page));
             expect(fx(() -> page.equals(p.category())),page+" rail navigation");

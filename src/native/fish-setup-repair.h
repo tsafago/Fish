@@ -5,6 +5,9 @@ static void issue_at(const WCHAR *step,const WCHAR *path,DWORD code) {
     problem_step=step; problem_code=code;
     wcsncpy(problem_path,path ? path : L"",MAX_PATH-1); problem_path[MAX_PATH-1]=0;
     for (WCHAR *p=problem_path;*p;p++) if (*p<32 || (*p>=0x202a && *p<=0x202e) || (*p>=0x2066 && *p<=0x2069)) *p=L'?';
+    /* Every step setup names for a person is also a line in its log. */
+    if (code) setup_log(L"%ls: %ls (Windows code %lu)",step,problem_path,(unsigned long)code);
+    else setup_log(L"%ls%ls%ls",step,*problem_path ? L": " : L"",problem_path);
 }
 
 #define RELEASED_PRODUCT L"{E39FAF6D-619A-403C-8F4D-2CF1644A5EC6}"
@@ -401,7 +404,8 @@ static BOOL present(const WCHAR *folder,const WCHAR *relative) {
 /* Setup only ever clears a folder that is recognisably Fish's own: its standard or registered location, or
    one that holds a Fish image. Any other folder with files in it is left exactly as it is. */
 static BOOL fish_folder(const WCHAR *path,BOOL registered) {
-    if (registered || (*user_default_dest && !_wcsicmp(path,user_default_dest))) return TRUE;
+    if (registered || (*user_default_dest && !_wcsicmp(path,user_default_dest))
+            || (*machine_default_dest && !_wcsicmp(path,machine_default_dest))) return TRUE;
     return fish_config(path) || partial_fish(path) || (present(path,L"Fish.exe") && present(path,L"app\\Fish.jar"))
         || present(path,L".fish-script-image");
 }
@@ -494,40 +498,15 @@ static BOOL vacant(const WCHAR *folder) {
     do { if (wcscmp(entry.cFileName,L".") && wcscmp(entry.cFileName,L"..")) empty=FALSE; } while (empty && FindNextFileW(h,&entry));
     FindClose(h); return empty;
 }
-static DWORD check_registered(const WCHAR *dest,const WCHAR *current,WCHAR previous[39]) {
-    WCHAR product[39],loc[MAX_PATH],assignment[4];
-    for (DWORD i=0;;i++) {
-        DWORD e=MsiEnumRelatedProductsW(FISH_UPGRADE,0,i,product);
-        if (e==ERROR_NO_MORE_ITEMS) break;
-        if (e) return e;
-        DWORD l=MAX_PATH,a=4;
-        if (MsiGetProductInfoW(product,INSTALLPROPERTY_INSTALLLOCATION,loc,&l) || !l ||
-            MsiGetProductInfoW(product,INSTALLPROPERTY_ASSIGNMENTTYPE,assignment,&a)) return ERROR_BAD_CONFIGURATION;
-        trim_trailing_slash(loc);
-        if ((assignment[0]==L'1')!=system_wide_mode) {
-            if (!_wcsicmp(loc,dest)) return ERROR_BAD_CONFIGURATION;
-            continue;
-        }
-        if (_wcsicmp(loc,dest)) {
-            /* A record of Fish in a folder that is gone has nothing left on disk to act on. Windows
-               Installer drops it while installing; it is no reason to stop. */
-            if (vacant(loc)) { issue_at(L"Ignore a record of Fish in a folder that no longer exists",loc,0); continue; }
-            return ERROR_BAD_CONFIGURATION;
-        }
-        if (*previous) return ERROR_BAD_CONFIGURATION;
-        wcscpy(previous,product);
-    }
-    /* A half-removed registration may no longer be enumerated as an upgrade. One for this very
-       package in this very folder is simply repaired in place. */
-    if (!*previous && current && MsiQueryProductStateW(current)==INSTALLSTATE_DEFAULT) {
-        DWORD l=MAX_PATH;
-        if (MsiGetProductInfoW(current,INSTALLPROPERTY_INSTALLLOCATION,loc,&l) || !l) return ERROR_BAD_CONFIGURATION;
-        trim_trailing_slash(loc);
-        if (_wcsicmp(loc,dest)) return ERROR_BAD_CONFIGURATION;
-        wcscpy(previous,current);
-    }
-    if (!*previous && MsiQueryProductStateW(RELEASED_PRODUCT)==INSTALLSTATE_DEFAULT) return ERROR_BAD_CONFIGURATION;
-    return ERROR_SUCCESS;
+#include "fish-setup-records.h"
+/* Fish is already installed somewhere other than the folder asked for. Setup goes there and starts over,
+   so that everything it checks and protects is the folder Windows Installer will really work in. */
+static DWORD follow_registration(const Registration *found) {
+    issue_at(L"Use the folder Fish is already installed in",found->adopt,0);
+    wcscpy(destination,found->adopt); normalize_destination();
+    registered_installation=TRUE;
+    if (window) PostMessageW(window,RELOCATED,0,0);
+    return ERROR_RETRY;
 }
 static DWORD launch_package(const WCHAR *path,const WCHAR *options) {
     issue_at(*options ? L"Repair Windows Installer files from the verified MSI" : L"Install the verified MSI",path,0);
@@ -538,7 +517,9 @@ static DWORD launch_package(const WCHAR *path,const WCHAR *options) {
     if (!fish_quote(command,2048,program)) return ERROR_INVALID_PARAMETER;
     wcscat(command,L" /i ");
     if (!fish_quote(command,2048,path)) return ERROR_INVALID_PARAMETER;
-    wcscat(command,L" /qn /norestart MSIRESTARTMANAGERCONTROL=Disable ");
+    wcscat(command,L" /qn /norestart");
+    append_msi_log(command,2048);
+    wcscat(command,L" MSIRESTARTMANAGERCONTROL=Disable ");
     wcscat(command,options);
     wcscat(command,system_wide_mode ? L" ALLUSERS=1 MSIINSTALLPERUSER=\"\" INSTALLDIR=" : L" ALLUSERS=2 MSIINSTALLPERUSER=1 INSTALLDIR=");
     if (!fish_quote(command,2048,destination)) return ERROR_INVALID_PARAMETER;
@@ -548,7 +529,9 @@ static DWORD launch_package(const WCHAR *path,const WCHAR *options) {
     DWORD wait=WaitForSingleObject(pi.hProcess,5*60*1000),result=ERROR_TIMEOUT;
     if (wait==WAIT_OBJECT_0 && !GetExitCodeProcess(pi.hProcess,&result)) result=GetLastError();
     if (wait==WAIT_FAILED) result=GetLastError();
-    CloseHandle(pi.hProcess); return result;
+    CloseHandle(pi.hProcess);
+    setup_log(L"Windows Installer returned %lu for %ls%ls%ls",(unsigned long)result,path,*options ? L" with " : L"",options);
+    return result;
 }
 static DWORD installer_wait=5000;
 /* Another installation holds Windows Installer for a while. Wait for it; do not hand that back to the user. */
@@ -568,10 +551,58 @@ static DWORD transact(PackageRunner run,const WCHAR *source,BOOL same,const WCHA
     DWORD result=recache_first ? ERROR_INSTALL_SOURCE_ABSENT : run(source,same ? L"REINSTALL=ALL REINSTALLMODE=vamus" : L"");
     if (result==ERROR_INSTALL_SOURCE_ABSENT && legacy && *legacy && !same) {
         result=run(legacy,L"REINSTALL=ALL REINSTALLMODE=vomus");
-        if (!result) result=run(source,L"");
-        else if (result==ERROR_SUCCESS_REBOOT_REQUIRED) result=ERROR_FAIL_REBOOT_REQUIRED;
+        if (!result || result==ERROR_SUCCESS_REBOOT_REQUIRED) {
+            /* A file of the older Fish was in use while its installer was restored. That is no reason to stop
+               halfway: the new version goes on, and the restart Windows wants is reported with the result. */
+            BOOL restart=result!=ERROR_SUCCESS;
+            result=run(source,L"");
+            if (!result && restart) result=ERROR_SUCCESS_REBOOT_REQUIRED;
+        }
     }
     return result;
+}
+/* Whether Windows has a file inside the folder queued to be replaced or deleted at the next restart. The list
+   is pairs of names, and an empty second name means delete, so it is walked by length, not to the first blank. */
+static BOOL pending_names(const WCHAR *list,size_t chars,const WCHAR *folder) {
+    size_t n=wcslen(folder);
+    for (size_t i=0;i<chars;) {
+        const WCHAR *name=list+i; size_t length=wcsnlen(name,chars-i);
+        i+=length+1;
+        while (*name==L'!' || *name==L'*') name++;
+        if (!wcsncmp(name,L"\\??\\",4)) name+=4;
+        if (!_wcsnicmp(name,folder,n) && name[n]==L'\\') return TRUE;
+    }
+    return FALSE;
+}
+static BOOL pending_inside(const WCHAR *folder) {
+    static const WCHAR *values[]={L"PendingFileRenameOperations",L"PendingFileRenameOperations2"};
+    for (int v=0;v<2;v++) {
+        DWORD bytes=0;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\Session Manager",values[v],RRF_RT_REG_MULTI_SZ,NULL,NULL,&bytes) || bytes<4) continue;
+        WCHAR *list=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,bytes+4);
+        if (!list) return TRUE;
+        BOOL waiting=RegGetValueW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\Session Manager",values[v],RRF_RT_REG_MULTI_SZ,NULL,list,&bytes)
+            || pending_names(list,bytes/sizeof(WCHAR),folder);
+        HeapFree(GetProcessHeap(),0,list);
+        if (waiting) return TRUE;
+    }
+    return FALSE;
+}
+/* Windows Installer asks for a restart when it could not replace a file that was in use. Setup closes Fish
+   before it starts, so that is rare, and when every file Fish starts from is already the new one and nothing
+   in its folder is waiting for a restart, there is nothing to restart for. */
+static DWORD settle_restart(DWORD result,BOOL intact,BOOL waiting) {
+    if (result!=ERROR_SUCCESS_REBOOT_REQUIRED || !intact || waiting) return result;
+    setup_log(L"Windows Installer asked for a restart, but no Fish file is waiting for one; none is needed");
+    return ERROR_SUCCESS;
+}
+/* A setup fetched to stand in for a damaged one must hold Fish, and this version of it. */
+static BOOL fish_package(const WCHAR *msi) {
+    MSIHANDLE db=0; WCHAR version[32],upgrade[40];
+    BOOL valid=!MsiOpenDatabaseW(msi,MSIDBOPEN_READONLY,&db) && inventory_property(db,L"ProductVersion",version,32)
+        && !wcscmp(version,FISH_VERSION) && inventory_property(db,L"UpgradeCode",upgrade,40) && !_wcsicmp(upgrade,FISH_UPGRADE);
+    if (db) MsiCloseHandle(db);
+    return valid;
 }
 static BOOL missing_local_package(const WCHAR *product) {
     WCHAR local[MAX_PATH],code[39]; DWORD size=MAX_PATH;
@@ -583,6 +614,25 @@ static void released_inventory(PriorImage *prior,const WCHAR *source) {
     if (!prior->db && !MsiGetProductInfoW(prior->product,INSTALLPROPERTY_PACKAGECODE,package,&p) && p==38
             && !MsiGetProductInfoW(prior->product,INSTALLPROPERTY_VERSIONSTRING,version,&v) && !wcscmp(version,L"0.10.4"))
         open_inventory(prior,source,package,version);
+}
+/* A file that was written a moment ago is often still open in a scanner or in Explorer. That passes. */
+static BOOL held_briefly(DWORD error) {
+    return error==ERROR_SHARING_VIOLATION || error==ERROR_LOCK_VIOLATION || error==ERROR_ACCESS_DENIED;
+}
+static BOOL delete_settled(const WCHAR *file) {
+    for (int attempt=0;;attempt++) {
+        if (DeleteFileW(file)) return TRUE;
+        if (attempt==5 || !held_briefly(GetLastError())) return FALSE;
+        Sleep(150*(attempt+1));
+    }
+}
+static BOOL move_settled(const WCHAR *from,const WCHAR *to) {
+    for (int attempt=0;;attempt++) {
+        if (MoveFileExW(from,to,0)) return TRUE;
+        DWORD error=GetLastError();
+        if (attempt==5 || !held_briefly(error)) { SetLastError(error); return FALSE; }
+        Sleep(150*(attempt+1));
+    }
 }
 /* An existing Fish.lnk never stops setup. A shortcut left by an earlier Fish whose program is gone is
    replaced; anything else with that name is kept under another name, never deleted. */
@@ -607,7 +657,7 @@ static BOOL shortcut_ready(const WCHAR *file,const WCHAR *target) {
         const WCHAR *name=loaded ? wcsrchr(value,L'\\') : NULL;
         if (name && !_wcsicmp(name+1,L"Fish.exe") && GetFileAttributesW(value)==INVALID_FILE_ATTRIBUTES) {
             issue_at(L"Replace a shortcut to a Fish that is no longer there",file,0);
-            if (DeleteFileW(file)) return TRUE;
+            if (delete_settled(file)) return TRUE;
         }
     }
     size_t stem=wcslen(file);
@@ -617,7 +667,7 @@ static BOOL shortcut_ready(const WCHAR *file,const WCHAR *target) {
         if (n==1) swprintf(aside,MAX_PATH,L"%.*ls (before setup).lnk",(int)stem,file);
         else swprintf(aside,MAX_PATH,L"%.*ls (before setup %d).lnk",(int)stem,file,n);
         issue_at(L"Keep an existing shortcut under another name",aside,0);
-        if (MoveFileExW(file,aside,0)) return TRUE;
+        if (move_settled(file,aside)) return TRUE;
         DWORD err=GetLastError();
         if (err!=ERROR_ALREADY_EXISTS && err!=ERROR_FILE_EXISTS) { issue_at(L"Keep an existing shortcut under another name",file,err); return FALSE; }
     }
@@ -631,14 +681,18 @@ static BOOL shortcut_available(const GUID *folder_id,const WCHAR *relative,const
     CoTaskMemFree(folder);
     return valid && shortcut_ready(file,target);
 }
+#include "fish-setup-fetch.h"
 static DWORD run_msi(void) {
     WCHAR self[MAX_PATH],cache[MAX_PATH],source[MAX_PATH],legacy[MAX_PATH]=L"",cur[39],prev[39]=L"",target[MAX_PATH];
     WCHAR *walk=HeapAlloc(GetProcessHeap(),0,32768*sizeof(WCHAR));
     if (!walk) return ERROR_OUTOFMEMORY;
     HANDLE input=INVALID_HANDLE_VALUE,hold=INVALID_HANDLE_VALUE,old=INVALID_HANDLE_VALUE,guard=INVALID_HANDLE_VALUE;
+    HANDLE original=INVALID_HANDLE_VALUE;
     PriorImage prior={.product=prev,.attempted=TRUE,.same_version=TRUE};
     PWSTR base=NULL; DWORD result=ERROR_BAD_PATHNAME;
-    BOOL recache_first=FALSE,quarantined=FALSE,recursive=FALSE;
+    BOOL recache_first=FALSE,quarantined=FALSE,recursive=FALSE,fetched=FALSE;
+    Registration registration;
+    ZeroMemory(&registration,sizeof(registration));
     issue_at(L"Validate install destination",destination,0);
     if ((result=local_path_error(destination))) goto done;
     result=ERROR_BAD_PATHNAME;
@@ -646,11 +700,11 @@ static DWORD run_msi(void) {
     if (FAILED(SHGetKnownFolderPath(system_wide_mode ? &FOLDERID_ProgramFiles : &FOLDERID_LocalAppData,
             0,NULL,&base)) || wcslen(base)>MAX_PATH-135) goto done;
     if (system_wide_mode && (_wcsnicmp(destination,base,wcslen(base)) || destination[wcslen(base)]!=L'\\')) goto done;
-    if (system_wide_mode) {
+    if (system_wide_mode && !new_machine_install) {
         issue_at(L"Require an existing all-users Fish installation",destination,0);
-        if ((result=check_registered(destination,NULL,prev))) goto done;
-        if (!*prev) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
-        *prev=0;
+        if ((result=check_registered(destination,NULL,&registration))) goto done;
+        if (*registration.adopt) { result=follow_registration(&registration); goto done; }
+        if (!*registration.previous) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
         result=ERROR_BAD_PATHNAME;
     }
     swprintf(target,MAX_PATH,L"%ls\\Fish.exe",destination);
@@ -680,16 +734,35 @@ static DWORD run_msi(void) {
     if (!self_length || self_length>=MAX_PATH) { result=ERROR_BAD_PATHNAME; goto done; }
     input=CreateFileW(self,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     Footer current; ULONGLONG offset;
-    if (input==INVALID_HANDLE_VALUE || !payload(input,&current,&offset)) { result=ERROR_CRC; goto done; }
+    if (input==INVALID_HANDLE_VALUE || !payload(input,&current,&offset)) {
+        /* This copy arrived damaged. The published one is fetched and checked in its place; when this copy
+           can still say which MSI it was built around, only that very MSI is accepted. */
+        Footer own; ULONGLONG own_offset;
+        BOOL named=input!=INVALID_HANDLE_VALUE && payload_footer(input,&own,&own_offset);
+        if (input!=INVALID_HANDLE_VALUE) CloseHandle(input);
+        issue_at(L"Download a complete copy of this setup, because this one is damaged",cache,0);
+        input=fetched_setup(FISH_VERSION,cache,&current,&offset,&result);
+        if (input==INVALID_HANDLE_VALUE || (named && (own.length!=current.length || memcmp(own.hash,current.hash,32)))) {
+            issue_at(L"Read embedded verified MSI",NULL,ERROR_CRC);
+            result=ERROR_CRC; goto done;
+        }
+        fetched=TRUE;
+    }
     issue_at(L"Cache the verified MSI",cache,0);
     result=stage_source(input,offset,&current,cache,L"Fish-" FISH_VERSION L".msi",source,&hold);
     if (result) goto done;
     issue_at(L"Read package identity",source,0);
     if ((result=package_product(source,cur))) goto done;
+    if (fetched && !fish_package(source)) { result=ERROR_CRC; goto done; }
     issue_at(L"Match Windows Installer registration",destination,0);
-    if ((result=check_registered(destination,cur,prev))) goto done;
-    if (system_wide_mode && !*prev) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
-    if (!_wcsicmp(prev,RELEASED_PRODUCT) && !legacy_root_matches(destination,L"0.10.4")) { result=ERROR_BAD_CONFIGURATION; goto done; }
+    if ((result=check_registered(destination,cur,&registration))) goto done;
+    if (*registration.adopt) { result=follow_registration(&registration); goto done; }
+    wcscpy(prev,registration.previous);
+    if (system_wide_mode && !*prev && !new_machine_install) { result=ERROR_UNKNOWN_PRODUCT; goto done; }
+    if (!_wcsicmp(prev,RELEASED_PRODUCT) && !legacy_root_matches(destination,L"0.10.4") && !legacy_root_align(destination,L"0.10.4")) {
+        issue_at(L"Correct the folder the older Fish recorded for itself",destination,ERROR_BAD_CONFIGURATION);
+        result=ERROR_BAD_CONFIGURATION; goto done;
+    }
     if (*prev) registered_inventory(&prior,destination);
     if (!_wcsicmp(prev,RELEASED_PRODUCT) && offset>=released_msi.length) {
         BYTE hash[32];
@@ -703,11 +776,23 @@ static DWORD run_msi(void) {
     wcscpy(walk,destination);
     BOOL already_quarantined=*quarantine_path!=0;
     result=prepare_image(walk,&prior,!_wcsicmp(prev,cur));
-    recursive=*prev && _wcsicmp(prev,cur) && (!prior.db || prior.recursive);
+    recursive=*prev && ((_wcsicmp(prev,cur) && (!prior.db || prior.recursive)) || registration.several);
     close_inventory(&prior);
     if (result) goto done;
     quarantined=!already_quarantined && *quarantine_path;
     if (recursive && (result=shelter_data(destination))) goto done;
+    for (int i=0;i<registration.other_count;i++) {
+        /* Windows Installer removes a second installation as part of this one. Its programs are closed first,
+           and settings kept inside its folder are moved out of the way and put back afterwards. */
+        issue_at(L"Close Fish in a second installation",registration.others[i],0);
+        if ((result=stop_running(registration.others[i]))) goto done;
+        issue_at(L"Keep the settings in a second installation safe",registration.others[i],0);
+        if ((result=shelter_data(registration.others[i]))) {
+            if (result==ERROR_DIR_NOT_EMPTY) result=ERROR_BAD_CONFIGURATION;
+            issue_at(L"Keep the settings in a second installation safe",registration.others[i],result);
+            goto done;
+        }
+    }
     if (*legacy) {
         WCHAR dir[MAX_PATH]; wcscpy(dir,legacy); *wcsrchr(dir,L'\\')=0;
         result=MsiSourceListAddSourceExW(prev,NULL,system_wide_mode ? MSIINSTALLCONTEXT_MACHINE : MSIINSTALLCONTEXT_USERUNMANAGED,
@@ -716,6 +801,22 @@ static DWORD run_msi(void) {
     }
     if (window) PostMessageW(window,PHASE,1,0);
     result=transact(run_package,source,!_wcsicmp(prev,cur),legacy,recache_first);
+    if (result==ERROR_INSTALL_SOURCE_ABSENT && *prev && _wcsicmp(prev,cur)) {
+        /* Windows has lost the installer of the Fish it must remove first, and this setup does not carry it. */
+        WCHAR version[32]=L"",restored[MAX_PATH]; DWORD chars=32;
+        if (!MsiGetProductInfoW(prev,INSTALLPROPERTY_VERSIONSTRING,version,&chars)
+                && !fetch_original(prev,version,cache,restored,&original)) {
+            WCHAR dir[MAX_PATH]; wcscpy(dir,restored); *wcsrchr(dir,L'\\')=0;
+            MsiSourceListAddSourceExW(prev,NULL,system_wide_mode ? MSIINSTALLCONTEXT_MACHINE : MSIINSTALLCONTEXT_USERUNMANAGED,
+                MSICODE_PRODUCT|MSISOURCETYPE_NETWORK,dir,1);
+            if (window) PostMessageW(window,PHASE,1,0);
+            result=transact(run_package,source,FALSE,restored,TRUE);
+        } else {
+            issue_at(L"Find the installer of the Fish being replaced",destination,ERROR_INSTALL_SOURCE_ABSENT);
+            result=ERROR_INSTALL_SOURCE_ABSENT;
+        }
+    }
+    if (result==ERROR_SUCCESS_REBOOT_REQUIRED) result=settle_restart(result,startup_intact(destination),pending_inside(destination));
     if (result==ERROR_SUCCESS) {
         if (window) PostMessageW(window,PHASE,2,0);
         if (!startup_intact(destination)) {
@@ -738,6 +839,7 @@ done:
         if (restore) issue_at(L"Restore the original folder; both copies were kept",quarantine_path,restore);
     }
     if (base) CoTaskMemFree(base);
+    if (original!=INVALID_HANDLE_VALUE) CloseHandle(original);
     if (old!=INVALID_HANDLE_VALUE) CloseHandle(old);
     if (hold!=INVALID_HANDLE_VALUE) CloseHandle(hold);
     if (input!=INVALID_HANDLE_VALUE) CloseHandle(input);

@@ -21,7 +21,7 @@ try {
     $env:ZIG_GLOBAL_CACHE_DIR=Join-Path $root '.tools\zig-cache'
     $probe=Join-Path $temp 'repair-test.exe'
     & $zig cc -Wall -Wextra -Werror -O2 -municode -target x86_64-windows-gnu ("-I"+$temp.FullName) `
-        (Join-Path $root 'tests\native\setup-repair.c') -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lmsi -lversion -lbcrypt -ldwmapi -lcomctl32 -ladvapi32 -o $probe
+        (Join-Path $root 'tests\native\setup-repair.c') -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lmsi -lversion -lbcrypt -ldwmapi -lcomctl32 -ladvapi32 -lwinhttp -o $probe
     if ($LASTEXITCODE) {throw 'Could not build repair fixture'}
     Copy-Item -LiteralPath $image -Destination (Join-Path $temp 'image') -Recurse
     $link=Join-Path $temp 'link'
@@ -60,6 +60,31 @@ try {
     & $probe $setup (Join-Path $temp 'cache') (Join-Path $temp 'image') $link
     if ($LASTEXITCODE) {throw 'Repair fixture failed'}
     if ([IO.File]::ReadAllText($marker) -ne 'unchanged') {throw 'Junction target was modified'}
+    # What a rollout relies on. A copy of setup is signed with a throwaway certificate that is made in memory and
+    # never placed in a certificate store, to prove a signed setup still finds and verifies its MSI.
+    $rollout=New-Item -ItemType Directory -Path (Join-Path $temp 'rollout')
+    $signed='-'
+    if ('System.Security.Cryptography.X509Certificates.CertificateRequest' -as [type]) {
+        $key=[Security.Cryptography.RSA]::Create(2048)
+        $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Fish setup fixture (not a real publisher)',$key,
+            [Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $usage=[Security.Cryptography.OidCollection]::new()
+        [void]$usage.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($usage,$true))
+        $throwaway=$request.CreateSelfSigned([DateTimeOffset]::Now.AddMinutes(-5),[DateTimeOffset]::Now.AddDays(1))
+        $pfx=Join-Path $rollout.FullName 'throwaway.pfx'
+        $secret=[guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllBytes($pfx,$throwaway.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,$secret))
+        $signed=Join-Path $rollout.FullName (Split-Path -Leaf $setup)
+        Copy-Item -LiteralPath $setup -Destination $signed
+        & "$PSScriptRoot\sign-files.ps1" -Path $signed -Pfx $pfx -PfxPassword $secret -Timestamp none
+        if (!(Get-AuthenticodeSignature -LiteralPath $signed).SignerCertificate) {throw 'The fixture setup was not signed'}
+        if ((Get-Item -LiteralPath $signed).Length -le (Get-Item -LiteralPath $setup).Length) {throw 'Signing added no certificate table'}
+        $check=Start-Process -FilePath $signed -ArgumentList '--verify-payload' -Wait -PassThru
+        if ($check.ExitCode -ne 0) {throw 'A signed setup no longer finds or verifies its MSI'}
+    } else { Write-Host 'Signed-setup check skipped: this .NET cannot make a throwaway certificate in memory.' }
+    & $probe --rollout $rollout.FullName $signed
+    if ($LASTEXITCODE) {throw 'Rollout fixture failed'}
 } finally {
     try {
         foreach ($candidate in $junctions) {

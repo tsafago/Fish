@@ -74,9 +74,11 @@ public final class UpdateController implements AutoCloseable {
             UpdateSettings current=workspace.updateSettings();
             if (closed || workspace.closing() || dialog!=null || !current.startup()) return;
             if (err!=null) {
-                System.getLogger(UpdateController.class.getName()).log(System.Logger.Level.DEBUG,"Startup update check: "+err.getMessage());
+                fish.Log.detail(UpdateController.class,"Startup update check failed: "+err.getMessage());
                 return;
             }
+            fish.Log.detail(UpdateController.class,"Startup update check on the "+policy.channel()+" channel: "
+                    +result.map(found -> "Fish "+found.version()+" is available").orElse("nothing newer"));
             if (result.isPresent() && allowsStartupOffer(result.get(),current)) {
                 startupOffer=result.get();
                 notice.setErrorStyle(false);
@@ -206,12 +208,15 @@ public final class UpdateController implements AutoCloseable {
                     Throwable cause=err.getCause()!=null ? err.getCause() : err;
                     if (cause instanceof java.io.UncheckedIOException uio && uio.getCause()!=null) cause=uio.getCause();
                     status.setText("Update check failed. Check again to retry.");
+                    fish.Log.info(UpdateController.class,"Update check failed: "+fish.Log.reason(cause));
                     notes.setVisible(true);
                     notes.markdown(cause.getMessage()==null ? cause.toString() : cause.getMessage());
                     return;
                 }
                 offered=found.orElse(null);
                 offeredChannel=requestedChannel;
+                fish.Log.info(UpdateController.class,"Update check on the "+requestedChannel+" channel: "
+                        +found.map(release -> "Fish "+release.version()+" is available").orElse("nothing newer than "+Main.VERSION));
                 status.setText(found.isEmpty() ? "Fish "+Main.VERSION+" is up to date."
                         : "Fish "+offered.version()+(offered.preview() ? " beta" : "")+" is available.");
                 if (found.isPresent()) notes.markdown(offered.notes().isBlank() ? "No patch notes for this version." : offered.notes());
@@ -244,6 +249,7 @@ public final class UpdateController implements AutoCloseable {
                         Throwable cause=err.getCause()!=null ? err.getCause() : err;
                         if (cause instanceof java.io.UncheckedIOException uio && uio.getCause()!=null) cause=uio.getCause();
                         busy=false;
+                        fish.Log.warn(UpdateController.class,"Update was not installed: "+fish.Log.reason(cause));
                         status.setText("Update not installed.");
                         notes.markdown(cause.getMessage()==null ? cause.toString() : cause.getMessage());
                         retry.setDisable(false);
@@ -283,7 +289,7 @@ public final class UpdateController implements AutoCloseable {
 
     private static void cleanup(Updates.Download value) {
         try { value.close(); }
-        catch (IOException e) { System.err.println("Temporary update cleanup failed: "+e.getMessage()); }
+        catch (IOException e) { fish.Log.warn(UpdateController.class,"Temporary update cleanup failed: "+e.getMessage()); }
     }
 
     @Override public void close() {

@@ -265,7 +265,135 @@ static int automatic_repairs(const WCHAR *fixture) {
         L"retries and waiting, closing a running Fish only, and existing shortcuts.\n");
     return 0;
 }
+static FishRecord on_record(const WCHAR *product,const WCHAR *location,const WCHAR *version,BOOL machine,BOOL empty) {
+    FishRecord r; ZeroMemory(&r,sizeof(r));
+    wcscpy(r.product,product); wcscpy(r.version,version); r.machine=machine; r.empty=empty;
+    if (location) { wcscpy(r.location,location); r.located=TRUE; }
+    return r;
+}
+static Request asked(const WCHAR *line) {
+    WCHAR command[400]; int count=0; Request request;
+    swprintf(command,400,L"setup.exe %ls",line);
+    LPWSTR *args=CommandLineToArgvW(command,&count);
+    offline_mode=FALSE;
+    parse_request(count,args,&request);
+    LocalFree(args); return request;
+}
+/* What a rollout relies on and no Windows Installer is needed to check: which installation setup follows,
+   when a restart is really needed, the switches, the log, and a signed copy of setup. */
+static int rollout(const WCHAR *fixture,const WCHAR *setup) {
+    const WCHAR *A=L"C:\\Apps\\Fish",*B=L"D:\\Old\\Fish",*CUR=L"{11111111-1111-1111-1111-111111111111}",
+        *P1=L"{22222222-2222-2222-2222-222222222222}",*P2=L"{33333333-3333-3333-3333-333333333333}";
+    Registration found; FishRecord r[6];
+    resolve_records(r,0,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && !*found.previous && !*found.adopt && !found.other_count && !found.several);
+    r[0]=on_record(P1,A,L"0.10.9",FALSE,FALSE);
+    resolve_records(r,1,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P1) && !*found.adopt && !found.other_count && !found.several);
+    /* Installed somewhere other than the folder asked for: setup goes there, where it once stopped. */
+    resolve_records(r,1,B,FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P1) && !wcscmp(found.adopt,A) && !found.other_count);
+    /* A record whose folder is gone is left for Windows Installer to drop... */
+    r[0]=on_record(P1,A,L"0.10.9",FALSE,TRUE);
+    resolve_records(r,1,B,FALSE,CUR,&found);
+    REQUIRE(!found.result && !*found.previous && !*found.adopt);
+    /* ...unless it is this very package, which Windows Installer would repair where it is registered. */
+    r[0]=on_record(CUR,A,L"0.10.11",FALSE,TRUE);
+    resolve_records(r,1,B,FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,CUR) && !wcscmp(found.adopt,A));
+    /* Two records for one folder: the newer is the one replaced, and the folder is treated as one that is deleted whole. */
+    r[0]=on_record(P1,A,L"0.10.2",FALSE,FALSE); r[1]=on_record(P2,A,L"0.10.9",FALSE,FALSE);
+    resolve_records(r,2,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P2) && found.several && !*found.adopt && !found.other_count);
+    /* One in the folder asked for and one elsewhere: the second is replaced along with the first. */
+    r[1]=on_record(P2,B,L"0.10.9",FALSE,FALSE);
+    resolve_records(r,2,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P1) && !*found.adopt && found.other_count==1 && !wcscmp(found.others[0],B) && !found.several);
+    /* Neither is in the folder asked for: the newer one is followed. */
+    resolve_records(r,2,L"E:\\New",FALSE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P2) && !wcscmp(found.adopt,B) && found.other_count==1 && !wcscmp(found.others[0],A));
+    /* An installation for all users is no concern of one for this account, unless it owns the folder. */
+    r[0]=on_record(P1,B,L"0.10.9",TRUE,FALSE);
+    resolve_records(r,1,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && !*found.previous && !*found.adopt);
+    resolve_records(r,1,B,FALSE,CUR,&found);
+    REQUIRE(found.result==ERROR_BAD_PATHNAME && unsuitable_folder(found.result));
+    resolve_records(r,1,B,TRUE,CUR,&found);
+    REQUIRE(!found.result && !wcscmp(found.previous,P1) && !*found.adopt);
+    /* A record that does not say where it is does not stop setup; the folder is protected as for the oldest Fish. */
+    r[0]=on_record(P1,NULL,L"0.10.2",FALSE,FALSE);
+    resolve_records(r,1,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && found.several && !*found.previous);
+    r[1]=on_record(P2,A,L"0.10.9",FALSE,FALSE);
+    resolve_records(r,2,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && found.several && !wcscmp(found.previous,P2));
+    /* More installations than can be protected at once is the one thing left to a person. */
+    r[0]=on_record(P1,A,L"0.10.9",FALSE,FALSE);
+    r[1]=on_record(P2,L"D:\\One",L"0.10.1",FALSE,FALSE); r[2]=on_record(P2,L"D:\\Two",L"0.10.1",FALSE,FALSE);
+    r[3]=on_record(P2,L"D:\\Three",L"0.10.1",FALSE,FALSE); r[4]=on_record(P2,L"D:\\Three",L"0.10.1",FALSE,FALSE);
+    resolve_records(r,5,A,FALSE,CUR,&found);
+    REQUIRE(!found.result && found.other_count==3);
+    r[4]=on_record(P2,L"D:\\Four",L"0.10.1",FALSE,FALSE);
+    resolve_records(r,5,A,FALSE,CUR,&found);
+    REQUIRE(found.result==ERROR_BAD_CONFIGURATION);
+
+    /* A restart is asked of nobody when every file is in place and nothing in the folder waits for one. */
+    static const WCHAR waiting[]=L"\\??\\C:\\Windows\\Temp\\a.tmp\0\0!\\??\\C:\\Apps\\Fish\\runtime\\bin\\java.dll\0\\??\\C:\\Apps\\Fish\\x\0";
+    static const WCHAR elsewhere[]=L"\\??\\C:\\Apps\\Fishing\\a.dll\0\0\\??\\C:\\Apps\\Fish.old\0\0";
+    REQUIRE(pending_names(waiting,ARRAYSIZE(waiting),A) && !pending_names(elsewhere,ARRAYSIZE(elsewhere),A) && !pending_names(L"",1,A));
+    REQUIRE(settle_restart(ERROR_SUCCESS_REBOOT_REQUIRED,TRUE,FALSE)==ERROR_SUCCESS
+        && settle_restart(ERROR_SUCCESS_REBOOT_REQUIRED,TRUE,TRUE)==ERROR_SUCCESS_REBOOT_REQUIRED
+        && settle_restart(ERROR_SUCCESS_REBOOT_REQUIRED,FALSE,FALSE)==ERROR_SUCCESS_REBOOT_REQUIRED
+        && settle_restart(ERROR_INSTALL_FAILURE,TRUE,FALSE)==ERROR_INSTALL_FAILURE && !settle_restart(ERROR_SUCCESS,FALSE,TRUE));
+
+    Request request=asked(L"/quiet /allusers /dir \"C:\\Program Files\\Fish\\\\\" /log=C:\\Logs\\fish.log /offline /open");
+    REQUIRE(!request.invalid && request.quiet && request.all_users && request.open && offline_mode && !request.uninstall
+        && !wcscmp(request.dir,L"C:\\Program Files\\Fish") && !wcscmp(request.log,L"C:\\Logs\\fish.log"));
+    request=asked(L"--silent --dir:D:\\Fish -plan");
+    REQUIRE(!request.invalid && request.quiet && request.plan && !wcscmp(request.dir,L"D:\\Fish") && !offline_mode);
+    request=asked(L"/uninstall /q");
+    REQUIRE(!request.invalid && request.uninstall && request.quiet);
+    REQUIRE(asked(L"/quiet /unknown").invalid && asked(L"/dir").invalid && asked(L"/uninstall /allusers").invalid
+        && asked(L"stray").invalid && asked(L"/directory C:\\x").invalid && asked(L"/?").help);
+    offline_mode=FALSE;
+    REQUIRE(release_version(L"0.10.9") && release_version(L"1.0.0") && !release_version(L"0.10") && !release_version(L"0.10.9/../x")
+        && !release_version(L"") && !release_version(L"0..1.2") && !release_version(L".1.2.3") && !release_version(L"1.2.3."));
+
+    /* The log: one dated line per step, a previous run kept once, and never written through a link someone planted. */
+    WCHAR log[MAX_PATH],kept[MAX_PATH],planted[MAX_PATH],text[4000]; char bytes[4000]; DWORD got;
+    swprintf(log,MAX_PATH,L"%ls\\Fish-setup.log",fixture); swprintf(kept,MAX_PATH,L"%ls\\Fish-setup.previous.log",fixture);
+    open_log(log,FALSE,FALSE);
+    REQUIRE(log_file!=INVALID_HANDLE_VALUE && !wcscmp(log_path,log) && wcsstr(msi_log_path,L"\\Fish-setup-msi.log"));
+    issue_at(L"Close Fish",L"C:\\Apps\\Fish\\Fish.exe",0);
+    issue_at(L"Check folder contents",L"C:\\Apps\\Fish\\name\u202E.txt",ERROR_ACCESS_DENIED);
+    CloseHandle(log_file); log_file=INVALID_HANDLE_VALUE;
+    HANDLE read=CreateFileW(log,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    REQUIRE(read!=INVALID_HANDLE_VALUE && ReadFile(read,bytes,sizeof(bytes)-1,&got,NULL)); CloseHandle(read);
+    bytes[got]=0; MultiByteToWideChar(CP_UTF8,0,bytes,-1,text,4000);
+    REQUIRE(iswdigit(text[0]) && text[4]==L'-' && text[10]==L' ' && wcsstr(text,L" Close Fish: C:\\Apps\\Fish\\Fish.exe\r\n")
+        && wcsstr(text,L" Check folder contents: C:\\Apps\\Fish\\name?.txt (Windows code 5)\r\n"));
+    open_log(log,FALSE,FALSE);
+    REQUIRE(log_file!=INVALID_HANDLE_VALUE && GetFileAttributesW(kept)!=INVALID_FILE_ATTRIBUTES);
+    CloseHandle(log_file); log_file=INVALID_HANDLE_VALUE;
+    swprintf(planted,MAX_PATH,L"%ls\\somebody-elses.txt",fixture);
+    REQUIRE(CreateHardLinkW(planted,log,NULL));
+    open_log(log,FALSE,TRUE);
+    REQUIRE(log_file==INVALID_HANDLE_VALUE && !*log_path && !*msi_log_path);
+    REQUIRE(DeleteFileW(planted) && DeleteFileW(log) && DeleteFileW(kept));
+
+    /* A setup that was signed after it was built still finds its MSI: the certificate table comes after the footer. */
+    if (wcscmp(setup,L"-")) {
+        HANDLE signed_setup=CreateFileW(setup,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+        Footer id; ULONGLONG at,end; LARGE_INTEGER size;
+        REQUIRE(signed_setup!=INVALID_HANDLE_VALUE && GetFileSizeEx(signed_setup,&size) && payload_end(signed_setup,&end)
+            && end<(ULONGLONG)size.QuadPart && payload(signed_setup,&id,&at) && at+id.length+sizeof(id)<=end);
+        CloseHandle(signed_setup);
+    }
+    wprintf(L"Verified which installation setup follows, restarts that are not needed, the switches, the log%ls.\n",wcscmp(setup,L"-") ? L" and a signed setup" : L"");
+    return 0;
+}
 int wmain(int argc,WCHAR **argv) {
+    if (argc==4 && !wcscmp(argv[1],L"--rollout")) return rollout(argv[2],argv[3]);
     if (argc==2 && !wcscmp(argv[1],L"--wait")) { Sleep(120000); return 0; }
     if (argc==6 && !wcscmp(argv[1],L"--inventory")) return older_inventory(argv[2],argv[3],argv[4],argv[5]);
     if (argc==5 && !wcscmp(argv[1],L"--servicing")) return modern_servicing(argv[2],argv[3],argv[4]);
@@ -304,8 +432,11 @@ int wmain(int argc,WCHAR **argv) {
     REQUIRE(!transact(fixture_run,msi,FALSE,legacy,FALSE) && calls==3 && !*args_seen[0] && wcsstr(args_seen[1],L"vomus") && !*args_seen[2]);
     calls=0; sequence[0]=ERROR_INSTALL_SOURCE_ABSENT;
     REQUIRE(transact(fixture_run,msi,FALSE,legacy,TRUE)==ERROR_INSTALL_SOURCE_ABSENT && calls==1 && wcsstr(args_seen[0],L"vomus"));
-    calls=0; sequence[0]=ERROR_SUCCESS_REBOOT_REQUIRED;
-    REQUIRE(transact(fixture_run,msi,FALSE,legacy,TRUE)==ERROR_FAIL_REBOOT_REQUIRED && calls==1);
+    /* A restart wanted while the older installer is restored no longer stops the update halfway. */
+    calls=0; sequence[0]=ERROR_SUCCESS_REBOOT_REQUIRED; sequence[1]=0;
+    REQUIRE(transact(fixture_run,msi,FALSE,legacy,TRUE)==ERROR_SUCCESS_REBOOT_REQUIRED && calls==2 && wcsstr(args_seen[0],L"vomus") && !*args_seen[1]);
+    calls=0; sequence[0]=ERROR_SUCCESS_REBOOT_REQUIRED; sequence[1]=ERROR_INSTALL_FAILURE;
+    REQUIRE(transact(fixture_run,msi,FALSE,legacy,TRUE)==ERROR_INSTALL_FAILURE && calls==2);
     calls=0; sequence[0]=ERROR_INSTALL_ALREADY_RUNNING;
     REQUIRE(transact(fixture_run,msi,FALSE,legacy,FALSE)==ERROR_INSTALL_ALREADY_RUNNING && calls==1 && startup_intact(image));
     WCHAR tree[32768],foreign[MAX_PATH]; wcscpy(tree,image);

@@ -155,7 +155,7 @@ public final class ChromeConsistencySmoke {
             var first=rail.lookupAll(".list-cell").stream().filter(n -> n instanceof ListCell<?> cell
                     && "Appearance".equals(cell.getItem())).findFirst().orElseThrow();
             var category=FxTestSupport.boundsIn(first,shellBody);
-            var caption=FxTestSupport.boundsIn(settings.getScene().lookup(".fish-settings-header"),shellBody);
+            var caption=FxTestSupport.boundsIn(settings.getScene().lookup(".fish-dialog-caption"),shellBody);
             var surface=FxTestSupport.boundsIn(settings.getScene().lookup(".fish-settings-rail"),shellBody);
             check(surface.y==caption.y && surface.getMaxX()==rail.getWidth()
                     && surface.getMaxY()==shellBody.getHeight(),"Rail divider extends through the caption to the window top.");
@@ -164,12 +164,15 @@ public final class ChromeConsistencySmoke {
             check(caption.getMaxY()<=heading.y && caption.getMaxY()<=category.y
                     && Math.abs(heading.getCenterY()-category.getCenterY())<=2,
                     "Rail and page start together below the caption: "+width+" "+category+" "+heading+" "+caption);
+            // The setting is a row: its title on the left, its switch at the right edge.
             CheckBox gradients=prefs.gradientCheck();
-            var ink=(javafx.scene.text.Text)gradients.lookup(".text");
+            javafx.scene.control.Label title=shellBody.lookupAll(".label").stream().filter(javafx.scene.control.Label.class::isInstance)
+                    .map(javafx.scene.control.Label.class::cast).filter(l -> l.getLabelFor()==gradients).findFirst().orElseThrow();
+            var ink=(javafx.scene.text.Text)title.lookup(".text");
             var button=FxTestSupport.boundsIn(gradients,shellBody);
             var port=FxTestSupport.boundsIn(shellBody.lookup(".fish-settings-body").getParent(),shellBody);
-            check(gradients.getText().equals(ink.getText()) && button.getMaxX()<=port.getMaxX(),
-                    "Full gradient label fits on screen at "+width+": "+ink.getText());
+            check(title.getText().equals(ink.getText()) && button.getMaxX()<=port.getMaxX(),
+                    "Full gradient title and its switch fit on screen at "+width+": "+ink.getText());
         }
         settings.setWidth(initialWidth);
         FxTestSupport.layout(settings);
@@ -178,6 +181,9 @@ public final class ChromeConsistencySmoke {
         check(railBounds.x==0 && railBounds.y==0 && railBounds.y+railBounds.height==footerBounds.y
                 && footerBounds.x==0 && footerBounds.width==railBounds.width,
                 "The save status stays at the foot of the navigation rail.");
+        // Terminal colors is its own topic; its controls are laid out once it is the one shown.
+        prefs.openTopic("Appearance","Terminal colors");
+        FxTestSupport.layout(settings);
         var fieldBounds=FxTestSupport.boundsIn(prefs.paletteCombo(),shellBody);
         javafx.scene.Node ancestor=prefs.paletteCombo();
         while (!(ancestor instanceof ScrollPane)) ancestor=ancestor.getParent();

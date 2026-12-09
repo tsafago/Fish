@@ -1259,13 +1259,6 @@ public final class Ui {
                 -fx-background-color: -fish-focus, #29343a, white, -fish-primary-ink;
                 -fx-background-insets: -2, 0, 1, 2;
             }
-            .fish-color-hex {
-                -fx-font-family: Consolas;
-                -fx-alignment: center;
-                -fx-min-width: 82;
-                -fx-pref-width: 82;
-                -fx-max-width: 82;
-            }
             .fish-settings-body > .fish-section-title {
                 -fx-font-size: 14px;
                 -fx-padding: 12 0 0 0;

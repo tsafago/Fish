@@ -781,7 +781,7 @@ public final class SessionPane extends BorderPane {
                 else begin(password,token,connectionProfile,interactive);
             } catch (Throwable e) {
                 if (token==generation && !disposed) { problem("Credential lookup failed: "+message(e)); disconnectNetwork(); }
-                else System.err.println("Canceled credential lookup failed: "+message(e));
+                else fish.Log.warn(SessionPane.class,"Canceled credential lookup failed: "+message(e));
             } finally {
                 credentialOperations--;
                 updateHeader();
@@ -813,7 +813,7 @@ public final class SessionPane extends BorderPane {
                     disconnectNetwork();
                     String failure="Kerberos sign-in failed: "+message(e);
                     if (interactive) problem(failure); else startupGuidance(failure);
-                } else System.err.println("Canceled Kerberos sign-in failed: "+message(e));
+                } else fish.Log.warn(SessionPane.class,"Canceled Kerberos sign-in failed: "+message(e));
             } finally {
                 if (ticket!=null) Arrays.fill(ticket,(byte)0);
                 if (kerberosDeadline!=null) { kerberosDeadline.stop(); kerberosDeadline=null; }
@@ -845,7 +845,7 @@ public final class SessionPane extends BorderPane {
             } catch (Throwable e) {
                 Arrays.fill(password,'\0');
                 if (token==generation && !disposed) { problem("Password was not remembered: "+message(e)); disconnectNetwork(); }
-                else System.err.println("Canceled password save failed: "+message(e));
+                else fish.Log.warn(SessionPane.class,"Canceled password save failed: "+message(e));
             } finally {
                 credentialOperations--;
                 updateHeader();
@@ -862,11 +862,17 @@ public final class SessionPane extends BorderPane {
             Map<String,String> environment=connectionProfile.environment(password);
             connecting=true;
             notice="Connecting to "+connectionProfile.host()+":"+connectionProfile.port()+" - plain TCP";
+            String label="Pane \""+connectionProfile.name()+"\"";
+            fish.Log.info(SessionPane.class,label+" connecting to "+connectionProfile.host()+":"+connectionProfile.port()+", code page "
+                    +connectionProfile.codePage()+", "+(kerberosTicket!=null ? "Kerberos" : connectionProfile.automaticSignOn() ? "automatic sign-on" : "manual sign-on")
+                    +(interactive ? "" : ", at startup"));
             network=new NetworkSession(record -> {
                 if (generation==token && !disposed) {
                     acceptHostRecord(record);
                 }
             },text -> Ui.runLater(() -> {
+                if (text.startsWith("Connected") || text.startsWith("Disconnected")) fish.Log.info(SessionPane.class,label+": "+text);
+                else fish.Log.detail(SessionPane.class,label+": "+text);
                 if (generation==token && !disposed) {
                     notice=text;
                     if (text.startsWith("Connected") && network!=null) connectionDetails=network.connectionDetails();
@@ -982,6 +988,7 @@ public final class SessionPane extends BorderPane {
     void disconnectForProfileChange() { stopConnection(); }
 
     private void stopConnection() {
+        if (network!=null) fish.Log.info(SessionPane.class,"Pane \""+profile.name()+"\" disconnected here");
         generation++;
         disconnectNetwork();
         notice="Disconnected";
@@ -1067,6 +1074,7 @@ public final class SessionPane extends BorderPane {
             Ui.runLater(() -> problem(message));
             return;
         }
+        fish.Log.detail(SessionPane.class,"Pane \""+profile.name()+"\" notice: "+message);
         notice=message;
         lastProblem=message;
         updateOia();

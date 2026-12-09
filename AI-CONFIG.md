@@ -2,7 +2,7 @@
 
 ## Start here
 
-Fish 0.10.10 beta exposes its complete local configuration without an AI service, network
+Fish 0.10.11 beta exposes its complete local configuration without an AI service, network
 API, special agent or MCP server. An ordinary local tool can export an XML snapshot,
 edit entries, validate it and apply it while Fish is closed. **Never generate a
 partial workspace or replace settings with defaults to fix a parse error.**
@@ -28,8 +28,16 @@ Use these commands from the Fish directory in Windows PowerShell:
 `paths` returns the actual workspace and lock paths. Default is
 `%APPDATA%\Fish\workspace.xml`. `--data-dir`
 selects another directory and must match the directory used to launch Fish.
-Every command accepts `--data-dir DIRECTORY`; export/validate/apply require
+Every command accepts `--data-dir DIRECTORY`; export/validate/apply/import require
 `--file FILE`. Schema prints JSON or writes a **new** file using `--file`.
+
+`import` is for moving settings between computers and for presets prepared by an
+administrator. It replaces the whole workspace with an exported file from **any**
+workspace, ignoring `config.baseRevision`, after the same validation as `apply`,
+and first copies the present `workspace.xml` to `workspace-before-import-<uuid>.xml`
+(reported as `previous` in the JSON result). `apply` is unchanged: it accepts only
+an edit of this workspace's own latest export. The same two operations are in the
+app under **Settings > General > Workspace maintenance > Settings file**.
 
 The batch wrapper waits for the GUI-subsystem executable and preserves its exit
 status. From sources, the identical interface is:
@@ -76,9 +84,9 @@ No shell commands, hooks, scripts or executable settings are supported.
 An exported legacy workspace is migrated to version 21 with recoverable keyboard migration
 notes. The original workspace is not migrated on disk until apply or a normal app
 save. Older binaries (including 0.9.0) cannot read version 21: restore a pre-upgrade backup for a downgrade.
-Do not manually relabel old/future data as version 21. When machine-wide Kiosk mode (`HKLM\SOFTWARE\Fish\KioskMode`) is enabled, `--config apply` is blocked so floor configurations remain immutable until an administrator disables Kiosk mode. Interactive startup recovery
+Do not manually relabel old/future data as version 21. When machine-wide Kiosk mode (`HKLM\SOFTWARE\Fish\KioskMode`) is enabled, `--config apply` and `--config import` are blocked so floor configurations remain immutable until an administrator disables Kiosk mode. Interactive startup recovery
 offers both Restore factory settings (with an exact unique backup) and Factory reset (delete config). Offline configuration still rejects bad state without resetting.
-A version-21 workspace with missing, unreadable or unknown entries no longer needs that choice at startup: the app keeps what it can read, uses defaults for the rest, copies the original to `workspace-recovery-<uuid>.xml`, saves the readable result and shows a notice (`repairWarnings=false` silences the notice, never the repair or the copy). Sections are given up only when they cannot be read, the smallest first: one entry, then shortcuts, appearance, pane zoom, extra windows, saved layouts, the pane arrangement, and last a profile's own settings. `--config validate` and `--config apply` stay strict, so a file that needed repair is still reported there.
+A version-21 workspace with missing, unreadable or unknown entries no longer needs that choice at startup: the app keeps what it can read, uses defaults for the rest, copies the original to `workspace-recovery-<uuid>.xml`, saves the readable result and shows a notice (`repairWarnings=false` silences the notice, never the repair or the copy). In Kiosk mode nothing is written: the readable result is used for that run and the file is left as it is. Sections are given up only when they cannot be read, the smallest first: one entry, then shortcuts, appearance, pane zoom, extra windows, saved layouts, the pane arrangement, and last a profile's own settings. `--config validate` and `--config apply` stay strict, so a file that needed repair is still reported there.
 Version-8/9 hosts, sign-in
 choices, login references and tutorial status are retained; startup connection
 is off on pre-9 upgrade and preserves the explicit version-9 value. Legacy profiles

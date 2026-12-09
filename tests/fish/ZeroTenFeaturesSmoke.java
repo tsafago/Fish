@@ -396,8 +396,9 @@ public final class ZeroTenFeaturesSmoke {
                     check(active.resetCalloutBox().isVisible(), "Reset callout pops up immediately when Reset appears");
                     check("Press Tab or Enter, or click Reset.".equals(active.resetCalloutLabel().getText()),
                             "Reset callout displays exact helpful message");
-                    check(!active.resetCalloutButton().isFocusTraversable(),
-                            "Reset callout button is non-focus-traversable so TerminalView keeps focus");
+                    // Since 0.10.5 the button is one of the pane's keyboard stops; appearing must still not take focus.
+                    check(active.resetCalloutButton().isFocusTraversable() && !active.resetCalloutButton().isFocused(),
+                            "Reset callout button is keyboard-reachable and does not take focus from the terminal when it appears");
 
                     // 1) Press Enter -> must dismiss synchronously in 0 ms!
                     KeyEvent enterPress = new KeyEvent(active.view(), active.view(), KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false);
@@ -1040,7 +1041,7 @@ public final class ZeroTenFeaturesSmoke {
             return;
         }
         Ui.install();
-        check("0.10.10".equals(Main.VERSION), "Main.VERSION is 0.10.10: " + Main.VERSION);
+        check("0.10.11".equals(Main.VERSION), "Main.VERSION is 0.10.11: " + Main.VERSION);
         Path root = Files.createTempDirectory(Path.of("build"), "zero-ten-smoke-");
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders")); DemoHost host = new DemoHost()) {
             verifyScrollBindingsAndRecorder(root);

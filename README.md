@@ -2,23 +2,27 @@
 
 Fish is a keyboard-driven 5250 terminal for Windows 10 and 11 (x64). Open up to eight IBM i sessions in one window.
 
-**[Download Fish 0.10.10 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.10)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
+**[Download Fish 0.10.11 BETA](https://github.com/tsafago/Fish/releases/tag/v0.10.11)** · [Quick guide](MANUAL.md) · [Compatibility and limitations](COMPATIBILITY.md)
 
 ## Install
 
 Run the setup executable from your download to install for your Windows account. No administrator access or separate Java installation is required. Existing all-users installations can still be serviced in their original scope.
 
+For managed PCs, setup also runs unattended: `Fish-0.10.11-setup.exe /quiet` installs or updates with no window and reports the result as its exit code, `/allusers` installs for every account, and `/uninstall /quiet` removes Fish while keeping settings. Switches, exit codes, log locations, deploying settings, kiosk mode and code signing are in the [administrator guide](ADMIN.md).
+
 For a portable copy, extract the Windows x64 ZIP and open `Fish\Fish.exe`. Keep `Fish.exe` with its `app` and `runtime` folders. The release includes SHA-256 checksums. The beta is unsigned; follow your organization's software policy.
 
 Use **Windows Installed apps** for an MSI installation. For a PowerShell installation, use its matching `Uninstall-Fish.ps1`. New uninstallers keep settings, saved layouts and credentials; they do not close running programs or remove other Fish installations. Close the copy of Fish you are uninstalling first.
 
-New installs are for the current Windows account. Existing all-users installs retain their scope for updates, repair and removal. `Install-Fish.ps1` records its files in `.fish-script-image`. A rerun replaces whatever an earlier Fish left in its folder, with or without an inventory, and closes that copy of Fish first if it is running. A folder that is not recognisably Fish's is left exactly as it is: Fish is installed in a `Fish` folder inside it. When the uninstaller finds an older registered script installation without an inventory, it removes the known launchers and leaves unlisted files for manual review. These safeguards do not change previously shipped uninstallers.
+New installs are for the current Windows account unless an administrator asks for all users (`/allusers`, or setup run by the SYSTEM account). Existing all-users installs retain their scope for updates, repair and removal. `Install-Fish.ps1` records its files in `.fish-script-image`. A rerun replaces whatever an earlier Fish left in its folder, with or without an inventory, and closes that copy of Fish first if it is running. A folder that is not recognisably Fish's is left exactly as it is: Fish is installed in a `Fish` folder inside it. When the uninstaller finds an older registered script installation without an inventory, it removes the known launchers and leaves unlisted files for manual review. These safeguards do not change previously shipped uninstallers.
 
-If `Fish.exe` reports a missing `app\Fish.cfg`, close Fish and run setup again. You do not need to uninstall first. Setup repairs the installed image and verifies the launcher, config, app and runtime before opening Fish. It keeps its MSI source in `Fish Setup Sources` under Local AppData (Program Files for all-users installs); leave it there for future repairs. Error **1612** means Windows needs the original installation package, not that another installer is busy. The release installer can restore the exact public 0.10.4 MSI offline. Use the portable image if you need Fish immediately.
+If `Fish.exe` reports a missing `app\Fish.cfg`, close Fish and run setup again. You do not need to uninstall first. Setup repairs the installed image and verifies the launcher, config, app and runtime before opening Fish. It keeps its MSI source in `Fish Setup Sources` under Local AppData (Program Files for all-users installs); leave it there for future repairs. Error **1612** means Windows needs the original installation package, not that another installer is busy. The release installer can restore the exact public 0.10.4 MSI offline, and downloads the original installer of any other published release when Windows has lost it. Use the portable image if you need Fish immediately.
 
 Setup settles what it can by itself instead of stopping to ask. It closes a running copy of the Fish it is replacing (asking it to close first, so the workspace is saved), waits while another installation is using Windows Installer, and tries again after a passing failure. Leftover files in Fish's own folder are removed: the standard location, the registered location, or a folder that holds a Fish image. The previous files are set aside during the install, put back if it fails, and deleted once the new copy has been verified. Links are unlinked, never followed. A folder holding Fish settings (`workspace.xml`) is never deleted, wherever it is. A folder that belongs to something else is not touched; Fish is installed in a new folder inside it. An existing `Fish` shortcut that points elsewhere is kept under the name `Fish (before setup)`.
 
-Setup still stops, and says why, when it cannot act safely: Windows has conflicting records of where Fish is installed, the original installation package is needed (**1612**), the download is damaged, Windows needs a restart, or Fish is in use by someone else signed in to the computer. **Copy details** gives you the exact step, path and Windows code.
+Setup also settles what used to be left to you. When Windows has Fish on record in another folder, setup follows the record and updates that installation instead of stopping. When Windows has lost the installer of the Fish it is replacing, or this copy of setup is damaged, setup downloads the published installer and uses it only if it is exactly the package expected (`/offline` turns downloading off). When Windows Installer asks for a restart, setup checks whether any Fish file is really waiting for one. With administrator rights it also closes Fish left open in the same folder by another signed-in account. It never asks for administrator rights it was not started with.
+
+What can still stop it: an all-users installation without administrator rights, a download that was needed and could not be made, and a Fish file that is genuinely waiting for a restart (the installation is complete, and setup says to restart). Setup writes every step to `%TEMP%\Fish-setup.log`; **Details** shows where, and **Copy details** gives you the exact step, path and Windows code.
 
 ## Use Fish
 
@@ -44,11 +48,11 @@ Start with `Setup-Fish.cmd` in the complete source download, or clone this repos
 .\build.ps1 Check
 .\build.ps1 Test
 .\build.ps1 Check -KeepGoing   # run every fixture and list all failures at the end
-.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.10\Fish
-.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.10\Fish
+.\build.ps1 Package   -ImageDirectory dist\Fish-0.10.11\Fish
+.\build.ps1 Installer -ImageDirectory dist\Fish-0.10.11\Fish
 ```
 
-`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.10-setup.exe --preview-update dark`.
+`Package` creates a self-contained app image. `Installer` adds setup, portable ZIP, installation scripts and checksums beside it. Standalone setup follows Windows; in-app updates follow Fish's active light or dark theme. To preview the update window without installing anything, run `Fish-0.10.11-setup.exe --preview-update dark`.
 
 The [configuration reference](AI-CONFIG.md) documents the offline `--config` CLI. `src\fish` contains the Java application; `src\core-adapter` integrates TN5250J and `src\native` contains the Windows bridges and setup. See [DESIGN.md](DESIGN.md) for implementation details.
 

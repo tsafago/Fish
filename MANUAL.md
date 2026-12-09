@@ -59,4 +59,6 @@ The active pane's outline highlights its existing edges without taking up space;
 
 Under **Settings > General > When Fish opens**, use **Default Fish shortcut** to restore the last session (the default) or a layout made in **Desktop Shortcuts**. If the matching Desktop shortcut is missing, Fish restores the last session, or opens one pane if there is no session. Custom layout shortcuts always open their own layout.
 
+If Fish finds entries it cannot read in its settings file, it opens with everything it could read and uses the default for the rest. A notice in the window says how many settings were reset: **Details** lists them and shows where the original file was kept, and **Don't show again** stops the notice. You can turn it back on with **Tell me when settings had to be repaired** in the same section.
+
 **Settings > Updates > Release channel** lets you choose eligible releases, check for a newer Fish and read release notes. Under **Startup checks**, turn on **Include patch updates in startup checks** if you want notices for patches on your current release line, or turn off startup checks entirely. **Check for updates** always includes patches in your update channel. Updating closes active sessions.

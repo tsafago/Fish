@@ -235,7 +235,6 @@ public final class KeyboardEditor extends BorderPane {
         if (on) button.getStyleClass().add("fish-primary-action");
     }
 
-    public KeyChord pendingChord() { return pending; }
     public Button addButton() { return add; }
 
     private Node chip(String line) {
@@ -263,11 +262,6 @@ public final class KeyboardEditor extends BorderPane {
     public Button recordButton() { return record; }
     public FlowPane chipPane() { return chips; }
     public TextField searchField() { return search; }
-    public Label statusLabel() { return status; }
-    public KeyboardReference openReferenceForTest(Workspace workspace) {
-        if (reference==null) reference=new KeyboardReference(workspace.stage(),this::selectAction);
-        return reference;
-    }
 
     private void refreshRows() {
         try {

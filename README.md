@@ -26,6 +26,8 @@ Open **Edit > Settings > Profiles**, enter your host address, then choose the pr
 
 Use **Settings > Updates** to check for a new version, including patches. Startup checks skip patches on the installed release line unless you opt in. Back up `workspace.xml` before a downgrade. Existing desktop shortcuts still open their saved pane arrangements.
 
+If `workspace.xml` has missing or unreadable entries, Fish still opens: it keeps everything it can read, uses the default for the rest, and saves an untouched copy of the file beside it as `workspace-recovery-<id>.xml`. A notice says what was reset; **Details** lists each change and **Don't show again** (or **Settings > General > When Fish opens > Tell me when settings had to be repaired**) turns the notice off. A file from a different Fish version, or one that is not a settings file at all, still asks what you want to do.
+
 ### Connection security
 
 Fish uses plain TN5250 for the terminal. With password sign-in, both typed and automatic sign-in passwords can be read on the network. On an IBM i already configured for Kerberos, choose **Windows Kerberos** to send a service ticket instead of a password. Kerberos authenticates the sign-in; it does not encrypt the terminal session.
@@ -41,6 +43,7 @@ Start with `Setup-Fish.cmd` in the complete source download, or clone this repos
 .\build.ps1 Maintenance
 .\build.ps1 Check
 .\build.ps1 Test
+.\build.ps1 Check -KeepGoing   # run every fixture and list all failures at the end
 .\build.ps1 Package   -ImageDirectory dist\Fish-0.10.10\Fish
 .\build.ps1 Installer -ImageDirectory dist\Fish-0.10.10\Fish
 ```

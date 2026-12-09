@@ -67,6 +67,9 @@ public final class WorkspaceRecovery {
     public static StateStore.State load(StateStore store,Decisions decisions) throws IOException {
         IOException problem;
         try { return store.load(); } catch (IOException error) { problem=error; }
+        // A file with missing or unreadable entries opens with what it does hold; Fish says so once it is open.
+        // Anything else - another format, not a workspace at all - is still put to the person, as before.
+        try { return store.loadRepaired(); } catch (IOException | RuntimeException unrepaired) { /* Ask below. */ }
         Choice choice=decisions.choose(problem.getMessage(),true);
         if (choice==Choice.RETRY) {
             try { return store.load(); } catch (IOException error) { problem=error; }
@@ -318,16 +321,4 @@ public final class WorkspaceRecovery {
         try { resource.close(); } catch (Exception ignored) {}
     }
 
-    public static void deleteDirectoryTreeQuietly(Path root) {
-        if (root==null || !Files.exists(root)) return;
-        try (var walk=Files.walk(root)) {
-            for (Path p:walk.sorted(Comparator.reverseOrder()).toList()) {
-                try {
-                    var dos=Files.getFileAttributeView(p,java.nio.file.attribute.DosFileAttributeView.class,LinkOption.NOFOLLOW_LINKS);
-                    if (dos!=null) dos.setReadOnly(false);
-                } catch (IOException | UnsupportedOperationException ignored) {}
-                try { Files.deleteIfExists(p); } catch (IOException ignored) {}
-            }
-        } catch (IOException ignored) {}
-    }
 }

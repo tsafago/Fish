@@ -418,11 +418,10 @@ static void end_wash(HWND hwnd) {
 static void show_completion(void) {
     busy=FALSE; completed=TRUE;
     reboot=setup_result==ERROR_SUCCESS_REBOOT_REQUIRED;
-    issue=reboot || *quarantine_path;
+    /* A verified install has already removed the files it set aside, so only a restart is left to mention. */
+    issue=reboot;
     wcscpy(status,reboot ? L"Installed. Restart Windows before opening Fish." :
         updating ? L"Fish " FISH_VERSION L" is up to date." : L"Fish " FISH_VERSION L" is installed.");
-    if (*quarantine_path) wcscpy(status,reboot ? L"Installed. Restart Windows. The previous files are listed in Details."
-            : L"Installed. The previous files were kept. See Details for their location.");
     SetWindowTextW(install,L"Open Fish");
     set_progress(100);
     if (issue) finishing=FALSE;

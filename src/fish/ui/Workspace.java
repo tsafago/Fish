@@ -251,7 +251,8 @@ public final class Workspace {
     private StateStore.Tutorial tutorialStatus;
     private TutorialDialog tutorial;
     private boolean connectOnStartup,startupHandled,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste;
-    private boolean keyboardBuffering,doubleClickEnter,clickableLinks;
+    private boolean keyboardBuffering,doubleClickEnter,clickableLinks,repairWarnings;
+    private TransientNotice repairBanner;
     private boolean menuDismissalPress,popupAutoHiding;
     private UUID startupLayout;
     private UpdateSettings updateSettings;
@@ -294,6 +295,7 @@ public final class Workspace {
         keyboardBuffering=state.keyboardBuffering();
         doubleClickEnter=state.doubleClickEnter();
         clickableLinks=state.clickableLinks();
+        repairWarnings=state.repairWarnings();
         updateSettings=state.updates();
         keyboardRecovery=state.keyboardRecovery();
         addProfile=state.addProfile();
@@ -415,10 +417,13 @@ public final class Workspace {
                     dropOverlay.relocate(0,0);
                     paintDropOverlay();
                 }
-                if (updateBanner.isVisible()) {
-                    double bw=Math.min(updateBanner.prefWidth(-1),Math.max(0,w-16));
-                    double bh=updateBanner.prefHeight(bw);
-                    updateBanner.resizeRelocate(Math.max(8,w-bw-8),10,bw,bh);
+                double top=10;
+                for (TransientNotice banner:new TransientNotice[]{updateBanner,repairBanner}) {
+                    if (banner==null || !banner.isVisible()) continue;
+                    double bw=Math.min(banner.prefWidth(-1),Math.max(0,w-16));
+                    double bh=banner.prefHeight(bw);
+                    banner.resizeRelocate(Math.max(8,w-bw-8),top,bw,bh);
+                    top+=bh+6;
                 }
             }
         };
@@ -562,12 +567,10 @@ public final class Workspace {
     public Scene scene() { return scene; }
     public BorderPane shell() { return shell; }
     public StackPane contentPane() { return content; }
-    public Node treeNode() { return tree; }
     public WindowChrome chrome() { return chrome; }
     public MenuBar menuBar() { return menuBar; }
     public AppShortcuts shortcuts() { return shortcuts; }
     public ComboBox<Profile> addProfileCombo() { return addProfileSelector; }
-    public Button addPaneButton() { return addPane; }
 
     public boolean isShowing() { return stage.isShowing(); }
     public boolean isVisible() { return stage.isShowing(); }
@@ -786,7 +789,6 @@ public final class Workspace {
         }
     }
 
-    public void showShortcuts() { preferences("Keyboard Shortcuts"); }
     public void preferences(String category) {
         if (kioskActive()) return;
         if (application!=null) {
@@ -840,6 +842,39 @@ public final class Workspace {
     boolean clickableLinks() { return clickableLinks; }
     void clickableLinks(boolean value) {
         if (applyClickableLinks(value)) changed();
+    }
+    boolean repairWarnings() { return repairWarnings; }
+    void repairWarnings(boolean value) {
+        if (repairWarnings==value) return;
+        repairWarnings=value;
+        changed();
+    }
+
+    /**
+     * Says, once, that the settings file had entries Fish could not read and that their defaults are in use.
+     * Details lists each one and where the untouched original is; the notice can be turned off for good.
+     */
+    public void settingsRepaired(List<String> changes,Path original) {
+        if (changes.isEmpty() || !repairWarnings) return;
+        if (repairBanner==null) {
+            repairBanner=new TransientNotice(() -> { if (active!=null) active.focusTerminal(); });
+            repairBanner.getStyleClass().add("fish-repair-notice");
+            centerHost.getChildren().add(repairBanner);
+        } else repairBanner.clearActions();
+        repairBanner.action("Details",() -> Ui.message(stage,repairDetails(changes,original),"Settings repaired"));
+        if (!kioskActive()) repairBanner.action("Don't show again",() -> { repairWarnings(false); repairBanner.dismiss(); });
+        repairBanner.showMessage(changes.size()==1 ? "One setting could not be read and was reset to its default."
+                : changes.size()+" settings could not be read and were reset to their defaults.",false);
+        centerHost.requestLayout();
+    }
+    TransientNotice repairBanner() { return repairBanner; }
+    static String repairDetails(List<String> changes,Path original) {
+        StringBuilder text=new StringBuilder("Fish opened with everything it could read from its settings file. These parts were not usable:\n");
+        int shown=Math.min(changes.size(),12);
+        for (String change:changes.subList(0,shown)) text.append("\n\u2022 ").append(change);
+        if (changes.size()>shown) text.append("\n\u2022 and ").append(changes.size()-shown).append(" more");
+        if (original!=null) text.append("\n\nThe file as it was is kept at:\n").append(original);
+        return text.append("\n\nTurn this notice off in Settings > General > When Fish opens.").toString();
     }
     private boolean applyClickableLinks(boolean value) {
         if (clickableLinks==value) return false;
@@ -1240,7 +1275,22 @@ public final class Workspace {
         stateBuildCount++;
         return new StateStore.State(profileList(),currentLayout(),getWidth(),getHeight(),Ui.selectedTheme(),lastProfile,
                 shortcuts.overrides(),highlightActive,appearance,tutorialStatus,connectOnStartup,updateSettings,keyboardRecovery,
-                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
+                List.of(),addProfile,savedLayouts,selectedLayout,displayState(),startupLayout,options());
+    }
+
+    /** The on/off choices shared by every window, as they are saved. */
+    StateStore.Options options() {
+        return new StateStore.Options(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,
+                keyboardBuffering,doubleClickEnter,clickableLinks,repairWarnings);
+    }
+    void options(StateStore.Options value) {
+        skipQueueNotice(value.skipQueueNotice());
+        autoResetTypingErrors(value.autoResetTypingErrors());
+        clickableFunctionKeys(value.clickableFunctionKeys());
+        acsStylePaste(value.acsStylePaste());
+        terminalGestures(value.keyboardBuffering(),value.doubleClickEnter());
+        clickableLinks(value.clickableLinks());
+        repairWarnings(value.repairWarnings());
     }
 
     private Map<UUID,SavedLayout.Display> displayState() {
@@ -2262,6 +2312,7 @@ public final class Workspace {
         acsStylePaste=value.acsStylePaste();
         applyTerminalGestures(value.keyboardBuffering(),value.doubleClickEnter());
         applyClickableLinks(value.clickableLinks());
+        repairWarnings=value.repairWarnings();
         shortcuts.apply(value.shortcuts(),profileList());
         if (!previous.font().equals(appearance.font())) resolveFont();
         for (SessionPane pane:panes.values()) {

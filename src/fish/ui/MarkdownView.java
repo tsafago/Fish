@@ -25,7 +25,6 @@ public final class MarkdownView extends ScrollPane {
     private String highlightQuery="";
     private String sectionDocTitle;
     private List<ManualDialog.Topic> sectionTopics;
-    private Consumer<String> internalAnchorHandler=this::scrollToAnchor;
 
     public MarkdownView(String accessibleName) {
         getStyleClass().add("fish-markdown-view");
@@ -51,10 +50,6 @@ public final class MarkdownView extends ScrollPane {
     public static boolean safeLink(URI uri) {
         return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
                 && uri.getHost()!=null && uri.getRawUserInfo()==null;
-    }
-
-    public void setInternalAnchorHandler(Consumer<String> handler) {
-        this.internalAnchorHandler=Objects.requireNonNull(handler);
     }
 
     public void markdown(String value) {
@@ -95,10 +90,6 @@ public final class MarkdownView extends ScrollPane {
     public void highlight(String query) {
         this.highlightQuery=query==null ? "" : query.strip().toLowerCase(Locale.ROOT);
         rebuild();
-    }
-
-    public void registerAnchor(String name,Node target) {
-        anchors.put(name,target);
     }
 
     public void scrollToAnchor(String anchor) {
@@ -444,7 +435,7 @@ public final class MarkdownView extends ScrollPane {
 
     private void openHref(String href) {
         if (href.startsWith("#")) {
-            internalAnchorHandler.accept(href.substring(1));
+            scrollToAnchor(href.substring(1));
             return;
         }
         try {

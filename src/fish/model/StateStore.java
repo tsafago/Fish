@@ -20,44 +20,64 @@ public final class StateStore implements AutoCloseable {
                 throw new IllegalArgumentException("Window dimensions exceed the supported bounds.");
         }
     }
+    /**
+     * On/off choices that apply to every window. Each is written to the file only when it differs from its
+     * default, so a file from an earlier release, or one written by hand, stays valid. A new choice is one
+     * component, one default and one entry here.
+     */
+    public record Options(boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,
+                          boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks,boolean repairWarnings) {
+        private record Entry(String key,boolean standard,java.util.function.Predicate<Options> value) {}
+        private static final List<Entry> ENTRIES=List.of(
+                new Entry("skipQueueNotice",true,Options::skipQueueNotice),
+                new Entry("autoResetTypingErrors",false,Options::autoResetTypingErrors),
+                new Entry("clickableFunctionKeys",false,Options::clickableFunctionKeys),
+                new Entry("acsStylePaste",false,Options::acsStylePaste),
+                new Entry("keyboardBuffering",true,Options::keyboardBuffering),
+                new Entry("doubleClickEnter",false,Options::doubleClickEnter),
+                new Entry("clickableLinks",true,Options::clickableLinks),
+                new Entry("repairWarnings",true,Options::repairWarnings));
+        public static Options defaults() { return new Options(true,false,false,false,true,false,true,true); }
+        public static List<String> keys() { return ENTRIES.stream().map(Entry::key).toList(); }
+        static Options read(Properties values) {
+            boolean[] v=new boolean[ENTRIES.size()];
+            for (int i=0;i<v.length;i++) {
+                Entry entry=ENTRIES.get(i);
+                v[i]=values.containsKey(entry.key()) ? bool(values,entry.key()) : entry.standard();
+            }
+            return new Options(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);
+        }
+        void write(Properties values) {
+            for (Entry entry:ENTRIES)
+                if (entry.value().test(this)!=entry.standard()) values.setProperty(entry.key(),Boolean.toString(!entry.standard()));
+        }
+        public Options withTerminalInput(boolean keys,boolean overlay,boolean buffering,boolean doubleClick) {
+            return new Options(skipQueueNotice,autoResetTypingErrors,keys,overlay,buffering,doubleClick,clickableLinks,repairWarnings);
+        }
+        public Options withClickableLinks(boolean value) {
+            return new Options(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,value,repairWarnings);
+        }
+    }
+    /** A workspace entry that is absent, cannot be read, or is not one Fish knows. */
+    public static final class Problem extends IllegalArgumentException {
+        public enum Kind { MISSING, INVALID, UNKNOWN }
+        private final Kind kind;
+        private final String key;
+        Problem(Kind kind,String key,String message) { super(message); this.kind=kind; this.key=key; }
+        public Kind kind() { return kind; }
+        public String key() { return key; }
+    }
     public record State(List<Profile> profiles, Layout layout, int width, int height, AppTheme appTheme, UUID lastProfile,
                         Map<String,String> shortcuts, boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
                         UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
                         UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
-                        boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout,boolean clickableFunctionKeys,
-                        boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks) {
-        public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
-                     Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
-                     UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
-                     UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
-                     boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout,boolean clickableFunctionKeys,
-                     boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter) {
-            this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
-                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,
-                    startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,true);
-        }
-        public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
-                     Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
-                     UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
-                     UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
-                     boolean skipQueueNotice,boolean autoResetTypingErrors,UUID startupLayout) {
-            this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
-                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,false,false,true,false);
-        }
-        public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
-                     Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
-                     UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
-                     UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays,
-                     boolean skipQueueNotice,boolean autoResetTypingErrors) {
-            this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
-                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,null);
-        }
+                        UUID startupLayout,Options options) {
         public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
                      Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
                      UpdateSettings updates,Map<String,String> keyboardRecovery,List<WindowState> windows,
                      UUID addProfile,List<SavedLayout> savedLayouts,UUID selectedLayout,Map<UUID,SavedLayout.Display> displays) {
             this(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,
-                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,true,false);
+                    updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,null,Options.defaults());
         }
         public State(List<Profile> profiles,Layout layout,int width,int height,AppTheme appTheme,UUID lastProfile,
                      Map<String,String> shortcuts,boolean highlightActive,Appearance appearance,Tutorial tutorial,boolean connectOnStartup,
@@ -113,6 +133,7 @@ public final class StateStore implements AutoCloseable {
             Objects.requireNonNull(tutorial);
             Objects.requireNonNull(updates);
             Objects.requireNonNull(layout);
+            Objects.requireNonNull(options);
             if (width<330 || width>10000 || height<260 || height>10000)
                 throw new IllegalArgumentException("Window width must be 330-10000 and height 260-10000.");
             KeyboardMigration.SettingsResult canonical=KeyboardMigration.settings(shortcuts,keyboardRecovery);
@@ -166,31 +187,40 @@ public final class StateStore implements AutoCloseable {
                 }
             }
         }
-        public State withTutorial(Tutorial value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,value,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
+        private State with(Layout nextLayout,int nextWidth,int nextHeight,UUID last,Tutorial status,List<WindowState> nextWindows,UUID add,
+                           List<SavedLayout> saved,UUID selected,Map<UUID,SavedLayout.Display> nextDisplays,UUID startup,Options nextOptions) {
+            return new State(profiles,nextLayout,nextWidth,nextHeight,appTheme,last,shortcuts,highlightActive,appearance,status,connectOnStartup,
+                    updates,keyboardRecovery,nextWindows,add,saved,selected,nextDisplays,startup,nextOptions);
         }
+        public boolean skipQueueNotice() { return options.skipQueueNotice(); }
+        public boolean autoResetTypingErrors() { return options.autoResetTypingErrors(); }
+        public boolean clickableFunctionKeys() { return options.clickableFunctionKeys(); }
+        public boolean acsStylePaste() { return options.acsStylePaste(); }
+        public boolean keyboardBuffering() { return options.keyboardBuffering(); }
+        public boolean doubleClickEnter() { return options.doubleClickEnter(); }
+        public boolean clickableLinks() { return options.clickableLinks(); }
+        public boolean repairWarnings() { return options.repairWarnings(); }
         public State withWindows(List<WindowState> value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,value,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
+            return with(layout,width,height,lastProfile,tutorial,value,addProfile,savedLayouts,selectedLayout,displays,startupLayout,options);
         }
         public State forWindow(WindowState window) {
-            return new State(profiles,window.layout(),window.width(),window.height(),appTheme,window.lastProfile(),shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,List.of(),window.addProfile(),savedLayouts,selectedLayout,window.displays(),skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
+            return with(window.layout(),window.width(),window.height(),window.lastProfile(),tutorial,List.of(),window.addProfile(),
+                    savedLayouts,selectedLayout,window.displays(),startupLayout,options);
         }
         public State withSavedLayouts(List<SavedLayout> value,UUID selected) {
             UUID preferred=startupLayout!=null && savedLayouts.stream().anyMatch(s -> s.id().equals(startupLayout))
                     && value.stream().noneMatch(s -> s.id().equals(startupLayout)) ? null : startupLayout;
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,value,selected,displays,skipQueueNotice,autoResetTypingErrors,preferred,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks);
+            return with(layout,width,height,lastProfile,tutorial,windows,addProfile,value,selected,displays,preferred,options);
         }
-        public State withClickableFunctionKeys(boolean value) {
-            return withTerminalInput(value,acsStylePaste);
+        public State withOptions(Options value) {
+            return with(layout,width,height,lastProfile,tutorial,windows,addProfile,savedLayouts,selectedLayout,displays,startupLayout,value);
         }
         public State withTerminalInput(boolean keys,boolean overlay) {
-            return withTerminalInput(keys,overlay,keyboardBuffering,doubleClickEnter);
+            return withTerminalInput(keys,overlay,keyboardBuffering(),doubleClickEnter());
         }
-        public State withClickableLinks(boolean value) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,value);
-        }
+        public State withClickableLinks(boolean value) { return withOptions(options.withClickableLinks(value)); }
         public State withTerminalInput(boolean keys,boolean overlay,boolean buffering,boolean doubleClick) {
-            return new State(profiles,layout,width,height,appTheme,lastProfile,shortcuts,highlightActive,appearance,tutorial,connectOnStartup,updates,keyboardRecovery,windows,addProfile,savedLayouts,selectedLayout,displays,skipQueueNotice,autoResetTypingErrors,startupLayout,keys,overlay,buffering,doubleClick,clickableLinks);
+            return withOptions(options.withTerminalInput(keys,overlay,buffering,doubleClick));
         }
     }
     private static void validateDisplays(Layout layout,Map<UUID,SavedLayout.Display> displays) {
@@ -201,6 +231,8 @@ public final class StateStore implements AutoCloseable {
     private final FileChannel lockChannel;
     private final FileLock lock;
     private String loadNotice="";
+    private List<String> repairs=List.of();
+    private Path repairBackup;
     private String revision;
     private boolean reset;
     public String loadNotice() { return loadNotice; }
@@ -252,7 +284,7 @@ public final class StateStore implements AutoCloseable {
     }
 
     public synchronized State load() throws IOException {
-        loadNotice="";
+        loadNotice=""; repairs=List.of(); repairBackup=null;
         if (Files.notExists(file())) {
             if (!revision.equals("absent")) throw new IOException("Workspace was removed while open; no default state was substituted.");
             return freshState();
@@ -261,6 +293,33 @@ public final class StateStore implements AutoCloseable {
         State result=decode(readProperties(data));
         revision=digest(data);
         return result;
+    }
+    /**
+     * Reads what can be read from a workspace that {@link #load()} rejected; everything else takes its default.
+     * The original file is first copied beside it, byte for byte, and the readable result is then saved so the
+     * next start is clean. Fails, changing nothing, when the file is not a Fish workspace of this format.
+     */
+    public synchronized State loadRepaired() throws IOException {
+        repairs=List.of(); repairBackup=null;
+        if (Files.notExists(file())) throw new IOException("There is no workspace file to repair.");
+        byte[] data=readBytes(file());
+        WorkspaceRepair.Outcome outcome=WorkspaceRepair.repair(readProperties(data),this);
+        if (outcome==null) throw new IOException("This workspace could not be repaired.");
+        revision=digest(data);
+        Path backup=directory.resolve("workspace-recovery-"+UUID.randomUUID()+".xml");
+        Files.write(backup,data,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,StandardOpenOption.SYNC);
+        save(outcome.state());
+        repairs=outcome.notes(); repairBackup=backup;
+        return outcome.state();
+    }
+    /** What {@link #loadRepaired()} had to change, in plain words; empty after an ordinary load. */
+    public synchronized List<String> repairs() { return repairs; }
+    /** The untouched copy of the file {@link #loadRepaired()} repaired. */
+    public synchronized Path repairBackup() { return repairBackup; }
+    /** One decoding attempt with no notices carried over from an earlier one. */
+    State decodeAttempt(Properties properties) throws IOException {
+        loadNotice="";
+        return decode(properties);
     }
     public static State freshState() {
         Profile profile=Profile.kerberosDefault();
@@ -384,17 +443,17 @@ public final class StateStore implements AutoCloseable {
                     notice("Automatic sign-in was turned off for "+required(properties,key+"name")
                             +" because its preview sign-in mode was removed. Its saved login was retained.");
                 profiles.add(new Profile(id, required(properties, key + "name"), required(properties, key + "host"),
-                        Integer.parseInt(required(properties, key + "port")), required(properties, key + "device"),
+                        integer(properties, key + "port"), required(properties, key + "device"),
                         required(properties, key + "username"), auto && !retiredPreviewMode, bool(properties, key + "remember"),
                         required(properties, key + "codePage"), rawTheme,
-                        effect, Double.parseDouble(required(properties, key + "zoom")),
+                        effect, decimal(properties, key + "zoom"),
                         keys, profileLayout,
                         usability && !required(properties,key+"loginSource").isEmpty()
-                                ? UUID.fromString(required(properties,key+"loginSource")) : null,
+                                ? uuid(properties,key+"loginSource") : null,
                         retiredPreviewMode ? Profile.Authentication.PASSWORD : Profile.Authentication.valueOf(auth),
                         kerberos ? required(properties,key+"kerberosServer") : ""));
             }
-            UUID last=Integer.parseInt(version)>=3 ? UUID.fromString(required(properties,"lastProfile")) : profiles.getFirst().id();
+            UUID last=Integer.parseInt(version)>=3 ? uuid(properties,"lastProfile") : profiles.getFirst().id();
             Layout layout=Layout.decode(required(properties,"layout"));
             if (Set.of("1","2").contains(version) && !layout.leaves().isEmpty()) last=layout.leaves().getFirst().profile();
             if (layout instanceof Layout.Empty) {
@@ -444,15 +503,15 @@ public final class StateStore implements AutoCloseable {
             }
             List<WindowState> windows=new ArrayList<>();
             if (Integer.parseInt(version)>=14) {
-                int count=Integer.parseInt(required(properties,"windows"));
+                int count=integer(properties,"windows");
                 if (count<0 || count>MAX_BYTES/100) throw new IllegalArgumentException("Invalid saved window count.");
                 for (int i=0;i<count;i++) {
                     String key="window."+i+".";
                     Layout windowLayout=Layout.decode(required(properties,key+"layout"));
                     windowLayout=migrateLayout(windowLayout,version,"Additional window layout");
                     windows.add(new WindowState(windowLayout,
-                            Integer.parseInt(required(properties,key+"width")),Integer.parseInt(required(properties,key+"height")),
-                            UUID.fromString(required(properties,key+"lastProfile")),
+                            integer(properties,key+"width"),integer(properties,key+"height"),
+                            uuid(properties,key+"lastProfile"),
                             UUID.fromString(required(properties,key+(recipes ? "addProfile" : "lastProfile"))),
                             recipes ? readDisplays(properties,key,windowLayout,version) : Map.of()));
                 }
@@ -477,15 +536,15 @@ public final class StateStore implements AutoCloseable {
                     for (Layout.Leaf leaf:saved.leaves()) {
                         String pane=key+"pane."+leaf.pane()+".";
                         boolean fit=bool(properties,pane+"fit");
-                        double zoom=Double.parseDouble(required(properties,pane+"zoom"));
+                        double zoom=decimal(properties,pane+"zoom");
                         displays.put(leaf.pane(),new SavedLayout.Display(fit,fit && !hasAutostart ? 1.0 : zoom));
                     }
                     boolean autostart=hasAutostart
                             ? bool(properties,key+"autostart")
                             : (properties.containsKey(key+"autostart") && bool(properties,key+"autostart"));
                     savedLayouts.add(new SavedLayout(id,required(properties,key+"name"),new WindowState(saved,
-                            Integer.parseInt(required(properties,key+"width")),Integer.parseInt(required(properties,key+"height")),
-                            UUID.fromString(required(properties,key+"lastProfile")),UUID.fromString(required(properties,key+"addProfile"))),displays,autostart,
+                            integer(properties,key+"width"),integer(properties,key+"height"),
+                            uuid(properties,key+"lastProfile"),uuid(properties,key+"addProfile")),displays,autostart,
                             properties.containsKey(key+"placement") ? WindowPlacement.decode(required(properties,key+"placement")) : null));
                 }
                 String selected=required(properties,"selectedLayout");
@@ -493,37 +552,24 @@ public final class StateStore implements AutoCloseable {
             }
             String startupLayout=properties.getProperty("startup.layout","");
             State result=new State(profiles, bounded,
-                    Math.max(330, Math.min(10000, Integer.parseInt(required(properties, "width")))),
-                    Math.max(260, Math.min(10000, Integer.parseInt(required(properties, "height")))),
-                    "1".equals(version) ? AppTheme.Charcoal : AppTheme.valueOf(required(properties,"appTheme")),last,
+                    Math.max(330, Math.min(10000, integer(properties, "width"))),
+                    Math.max(260, Math.min(10000, integer(properties, "height"))),
+                    "1".equals(version) ? AppTheme.Charcoal : choice(AppTheme.class,properties,"appTheme"),last,
                     shortcuts,Integer.parseInt(version)<4 || bool(properties,"highlightActive"),appearance,
-                    usability ? Tutorial.valueOf(required(properties,"tutorial.status")) : Tutorial.SKIPPED,
+                    usability ? choice(Tutorial.class,properties,"tutorial.status") : Tutorial.SKIPPED,
                     Integer.parseInt(version)>=9 && bool(properties,"connectOnStartup"),
                     Integer.parseInt(version)>=11 ? new UpdateSettings(bool(properties,"updates.startup"),
-                            UpdateSettings.Channel.valueOf(required(properties,"updates.channel")),required(properties,"updates.ignoredVersion"),
+                            choice(UpdateSettings.Channel.class,properties,"updates.channel"),required(properties,"updates.ignoredVersion"),
                             properties.containsKey("updates.startupPatches") && bool(properties,"updates.startupPatches"))
                             : UpdateSettings.defaults(),recovery,windows,
-                    recipes ? UUID.fromString(required(properties,"addProfile")) : last,savedLayouts,selectedLayout,
+                    recipes ? uuid(properties,"addProfile") : last,savedLayouts,selectedLayout,
                     recipes ? readDisplays(properties,"",bounded,version) : Map.of(),
-                    !properties.containsKey("skipQueueNotice") || bool(properties,"skipQueueNotice"),
-                    properties.containsKey("autoResetTypingErrors") && bool(properties,"autoResetTypingErrors"),
-                    startupLayout.isEmpty() ? null : SavedLayout.reference(startupLayout),
-                    properties.containsKey("clickableFunctionKeys") && bool(properties,"clickableFunctionKeys"),
-                    properties.containsKey("acsStylePaste") && bool(properties,"acsStylePaste"),
-                    !properties.containsKey("keyboardBuffering") || bool(properties,"keyboardBuffering"),
-                    properties.containsKey("doubleClickEnter") && bool(properties,"doubleClickEnter"),
-                    !properties.containsKey("clickableLinks") || bool(properties,"clickableLinks"));
-            if (usability && (result.width()!=Integer.parseInt(required(properties,"width"))
-                    || result.height()!=Integer.parseInt(required(properties,"height"))))
+                    startupLayout.isEmpty() ? null : SavedLayout.reference(startupLayout),Options.read(properties));
+            if (usability && (result.width()!=integer(properties,"width")
+                    || result.height()!=integer(properties,"height")))
                 throw new IllegalArgumentException("Window dimensions exceed the supported bounds.");
             Properties known=properties(result);
-            known.setProperty("skipQueueNotice","");
-            known.setProperty("autoResetTypingErrors","");
-            known.setProperty("clickableFunctionKeys","");
-            known.setProperty("acsStylePaste","");
-            known.setProperty("keyboardBuffering","");
-            known.setProperty("doubleClickEnter","");
-            known.setProperty("clickableLinks","");
+            for (String key:Options.keys()) known.setProperty(key,"");
             if (exact) known.setProperty("binding.Theme: Charcoal","");
             for (String action:retiredActions) known.setProperty((exact ? "binding." : "shortcut.")+action,"");
             if (!exact) for (String key:properties.stringPropertyNames()) {
@@ -541,10 +587,13 @@ public final class StateStore implements AutoCloseable {
             }
             for (String key:properties.stringPropertyNames())
                 if (!known.containsKey(key) && !(key.equals("shortcut.Search commands...") && !VERSION.equals(version)))
-                    throw new IllegalArgumentException("Unknown configuration property: "+key);
+                    throw new Problem(Problem.Kind.UNKNOWN,key,"Unknown configuration property: "+key);
             return result;
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid workspace; original file preserved: " + e.getMessage(), e);
+        } catch (RuntimeException e) {
+            // A value damaged in a way no reader anticipated is still a file problem, never a crash.
+            throw new IOException("Invalid workspace; original file preserved: " + e, e);
         }
     }
     private void notice(String text) { loadNotice+=(loadNotice.isEmpty() ? "" : "\n")+text; }
@@ -555,7 +604,7 @@ public final class StateStore implements AutoCloseable {
             String key=prefix+"pane."+pane.pane()+".";
             if (values.containsKey(key+"fit") || values.containsKey(key+"zoom")) {
                 boolean fit=bool(values,key+"fit");
-                double zoom=Double.parseDouble(required(values,key+"zoom"));
+                double zoom=decimal(values,key+"zoom");
                 result.put(pane.pane(),new SavedLayout.Display(fit,fit && !relativeZoom ? 1.0 : zoom));
             }
         }
@@ -563,7 +612,7 @@ public final class StateStore implements AutoCloseable {
     }
     private Appearance readAppearance(Properties p,String version) {
             List<ColorTheme> themes=new ArrayList<>();
-            int count=Integer.parseInt(required(p,"appearance.themes"));
+            int count=integer(p,"appearance.themes");
             if (count<0 || count>32) throw new IllegalArgumentException("Custom theme count must be 0-32.");
             for (int i=0;i<count;i++) {
                 String prefix="appearance.theme."+i+".";
@@ -590,20 +639,41 @@ public final class StateStore implements AutoCloseable {
             return new Appearance(bool(p,"appearance.outline"),Integer.parseInt(version)<7 || windowOutline,info,
                     new Appearance.FontChoice(required(p,"font.family"),required(p,"font.file")),
                     required(p,"appearance.selected"),themes,retired,Integer.parseInt(version)>=18
-                            ? Appearance.CursorStyle.valueOf(required(p,"appearance.cursorStyle")) : Appearance.CursorStyle.IBM,
+                            ? choice(Appearance.CursorStyle.class,p,"appearance.cursorStyle") : Appearance.CursorStyle.IBM,
                     reducedMotion,flatThemes,p.getProperty("appearance.terminalPalette",Profile.DEFAULT_PALETTE),
                     !p.containsKey("appearance.faintCursor") || bool(p,"appearance.faintCursor"));
     }
 
+    // Every reader names the entry it could not use, so a damaged file can be repaired entry by entry.
     private static String required(Properties properties, String key) {
         String value = properties.getProperty(key);
-        if (value == null) throw new IllegalArgumentException("Missing workspace property: " + key);
+        if (value == null) throw new Problem(Problem.Kind.MISSING,key,"Missing workspace property: " + key);
         return value;
     }
     private static boolean bool(Properties properties, String key) {
         String value = required(properties, key);
-        if (!value.equals("true") && !value.equals("false")) throw new IllegalArgumentException("Invalid boolean: " + key);
+        if (!value.equals("true") && !value.equals("false")) throw new Problem(Problem.Kind.INVALID,key,"Invalid boolean: " + key);
         return Boolean.parseBoolean(value);
+    }
+    private static int integer(Properties properties,String key) {
+        try { return Integer.parseInt(required(properties,key)); }
+        catch (NumberFormatException e) { throw new Problem(Problem.Kind.INVALID,key,"Invalid whole number: "+key); }
+    }
+    private static double decimal(Properties properties,String key) {
+        try { return Double.parseDouble(required(properties,key)); }
+        catch (NumberFormatException e) { throw new Problem(Problem.Kind.INVALID,key,"Invalid number: "+key); }
+    }
+    private static UUID uuid(Properties properties,String key) {
+        try { return UUID.fromString(required(properties,key)); }
+        catch (IllegalArgumentException e) {
+            if (e instanceof Problem) throw e;
+            throw new Problem(Problem.Kind.INVALID,key,"Invalid identifier: "+key);
+        }
+    }
+    private static <E extends Enum<E>> E choice(Class<E> type,Properties properties,String key) {
+        String value=required(properties,key);
+        try { return Enum.valueOf(type,value); }
+        catch (IllegalArgumentException e) { throw new Problem(Problem.Kind.INVALID,key,"Invalid choice for "+key+": "+value); }
     }
 
     public static Properties properties(State state) {
@@ -611,13 +681,7 @@ public final class StateStore implements AutoCloseable {
         properties.setProperty("version", VERSION);
         properties.setProperty("tutorial.status",state.tutorial.name());
         properties.setProperty("connectOnStartup",Boolean.toString(state.connectOnStartup));
-        if (!state.skipQueueNotice) properties.setProperty("skipQueueNotice","false");
-        if (state.autoResetTypingErrors) properties.setProperty("autoResetTypingErrors","true");
-        if (state.clickableFunctionKeys) properties.setProperty("clickableFunctionKeys","true");
-        if (state.acsStylePaste) properties.setProperty("acsStylePaste","true");
-        if (!state.keyboardBuffering) properties.setProperty("keyboardBuffering","false");
-        if (state.doubleClickEnter) properties.setProperty("doubleClickEnter","true");
-        if (!state.clickableLinks) properties.setProperty("clickableLinks","false");
+        state.options.write(properties);
         properties.setProperty("startup.layout",state.startupLayout()==null ? "" : state.startupLayout().toString());
         properties.setProperty("updates.startup",Boolean.toString(state.updates.startup()));
         properties.setProperty("updates.startupPatches",Boolean.toString(state.updates.startupPatches()));

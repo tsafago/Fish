@@ -117,7 +117,6 @@ public final class ManualDialog {
     public Stage stage() { return stage; }
     public TextField searchField() { return find; }
     public ListView<Topic> topicList() { return list; }
-    public MarkdownView markdownView() { return page; }
 
     public void setVisible(boolean visible) {
         if (visible) { stage.show(); stage.toFront(); }

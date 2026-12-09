@@ -165,6 +165,8 @@ public final class Main {
                         javafx.application.Platform.exit();
                     });
                     Workspace.withDeferredFontWarmup(fontWarmup,() -> application.restore(state,launchLayout,requestedLayout!=null));
+                    if (!store.repairs().isEmpty() && !application.windows().isEmpty())
+                        application.windows().getFirst().settingsRepaired(store.repairs(),store.repairBackup());
                     running.set(application);
                     if (!store.loadNotice().isEmpty())
                         System.getLogger(Main.class.getName()).log(System.Logger.Level.INFO,"Workspace updated: "+store.loadNotice());

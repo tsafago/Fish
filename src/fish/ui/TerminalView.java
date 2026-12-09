@@ -717,7 +717,6 @@ public class TerminalView extends Region {
         geometryWidth=-1;
         setFit(display.fit());
     }
-    public void clearSavedZoom() { savedZoom=null; geometryWidth=-1; }
     public void screenChanged() {
         cancelFunctionKeyPress();
         hoverFunctionKey(null);

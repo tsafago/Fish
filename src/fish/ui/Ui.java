@@ -247,25 +247,6 @@ public final class Ui {
         return result;
     }
 
-    public static void dispatchSessionRecord(BooleanSupplier alive, Runnable work) throws InterruptedException {
-        if (!FxBoot.fxStarted || Platform.isFxApplicationThread()) {
-            if (alive.getAsBoolean()) work.run();
-            return;
-        }
-        CountDownLatch done = new CountDownLatch(1);
-        Throwable[] failure = {null};
-        Platform.runLater(() -> {
-            try { if (alive.getAsBoolean()) work.run(); }
-            catch (Throwable t) { failure[0] = t; }
-            finally { done.countDown(); }
-        });
-        while (alive.getAsBoolean() && !done.await(40, TimeUnit.MILLISECONDS)) {
-            // Poll so closing a session never blocks indefinitely if the UI is shutting down.
-        }
-        if (failure[0] instanceof RuntimeException re) throw re;
-        if (failure[0] instanceof Error err) throw err;
-    }
-
     public static void onThemeChanged(Runnable listener) { THEME_LISTENERS.add(listener); }
     public static void removeThemeListener(Runnable listener) { THEME_LISTENERS.remove(listener); }
 
@@ -473,7 +454,6 @@ public final class Ui {
         if (control.getTooltip() != tooltip) control.setTooltip(tooltip);
     }
 
-    public static String stylesheetUri() { return currentStylesheet; }
     public static String activeStylesheetUrl() { return currentStylesheet; }
 
     public static void applyTheme(AppTheme value) { applyTheme(value, null); }

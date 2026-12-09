@@ -57,26 +57,6 @@ public class HostKeys {
         return Arrays.stream(KeyMnemonic.values()).filter(k -> k.ordinal() <= KeyMnemonic.NEW_LINE.ordinal()
                 && k != KeyMnemonic.COPY && k != KeyMnemonic.PASTE && !k.name().startsWith("MARK_")).toList();
     }
-    public static String describeDefaults() {
-        return "F1-F12: F1-F12     Shift+F1-F12: F13-F24\n"
-                + "Enter / Keypad Enter: Enter     Ctrl+Enter: Field Exit\n"
-                + "Keypad +/-: Field +/-     Escape: Attention\n"
-                + "Ctrl+R: Reset     Tab or Enter during a recoverable input error: Reset only\n"
-                + "Shift+Escape: System Request     Pause: Clear\n"
-                + "Ctrl+Backspace: Clear     Alt+F1 / Ctrl+H: Help\n"
-                + "Shift+Insert: Dup     Ctrl+Pause: Host print\n"
-                + "Page Up/Down: Roll     Tab/Shift+Tab: Next/previous field\n"
-                + "Ctrl+C/V: Copy/paste     Ctrl+Tab / Ctrl+Shift+Tab: Next/previous pane\n"
-                + "Ctrl+N/W: Add/close pane     Ctrl+0 and Ctrl+plus/minus: Fit/zoom\n"
-                + "Ctrl+,: Settings. Keyboard Shortcuts combines all Fish/host actions.\n\n"
-                + "Select an action; type one chord per line or Record and add.\n"
-                + "ENTER is main; ENTER@numpad is keypad (NUMPAD_ENTER also works).\n"
-                + "Examples: ctrl ENTER, shift F1, ctrl ENTER@numpad.\n"
-                + "Clear all keys removes the shortcuts for an action. Unbound keys disables individual key combinations.\n"
-                + "Custom assignments replace default owners; two custom owners are an error.\n"
-                + "Location is the action key's Java-reported location, not modifier sides.\n"
-                + "NumLock may change the reported action code; record each needed variant.";
-    }
     private static Map<KeyStroke, KeyMnemonic> defaults() {
         Map<KeyStroke, KeyMnemonic> map = new HashMap<>();
         String[][] keys = {{"ENTER","ENTER"},{"ctrl ENTER","FIELD_EXIT"},{"TAB","TAB"},{"shift TAB","BACK_TAB"},

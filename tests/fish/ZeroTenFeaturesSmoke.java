@@ -684,11 +684,22 @@ public final class ZeroTenFeaturesSmoke {
             Files.writeString(testAppData.resolve("Fish").resolve("workspace.xml"), "<properties/>");
             LayoutShortcuts.create(testStartup.resolve("Floor Auto.lnk"), userDest.resolve("Fish.exe"),
                     testAppData.resolve("Fish"), UUID.randomUUID());
-            Path extra = Files.writeString(userDest.resolve("app").resolve("notes.txt"), "keep");
-            runPowerShellExpect(false, env, "-File", Path.of("Install-Fish.ps1").toAbsolutePath().toString(),
+            // Whatever an earlier Fish left in its own folder is replaced with it; Fish settings kept there are not.
+            Path extra = Files.writeString(userDest.resolve("app").resolve("notes.txt"), "left behind");
+            Path portable = Files.createDirectories(userDest.resolve("portable"));
+            Files.writeString(portable.resolve("workspace.xml"), "<properties/>");
+            Set<Path> besideBefore;
+            try (var siblings = Files.list(userDest.getParent())) { besideBefore = siblings.collect(java.util.stream.Collectors.toSet()); }
+            runPowerShell(env, "-File", Path.of("Install-Fish.ps1").toAbsolutePath().toString(),
                     "-Source", fakeSource.toString(), "-Destination", userDest.toString(), "-Quiet");
-            check(Files.isRegularFile(userDest.resolve("Fish.exe")) && Files.readString(extra).equals("keep"),
-                    "Rerun refuses mixed destination without changing it");
+            check(Files.isRegularFile(userDest.resolve("Fish.exe")) && !Files.exists(extra)
+                            && Files.readString(portable.resolve("workspace.xml")).equals("<properties/>"),
+                    "Rerun replaces a mixed destination instead of refusing it, and keeps Fish settings found inside");
+            try (var siblings = Files.list(userDest.getParent())) {
+                check(siblings.collect(java.util.stream.Collectors.toSet()).equals(besideBefore),
+                        "Rerun leaves no set-aside copy of the earlier installation");
+            }
+            Files.writeString(extra, "keep"); // The uninstaller, unchanged, still leaves what it does not own.
             Files.delete(userDest.resolve("Fish.exe")); // An incomplete image must still uninstall.
 
             runPowerShell(env, "-File", userDest.resolve("Uninstall-Fish.ps1").toAbsolutePath().toString(), "-Quiet");
@@ -1029,7 +1040,7 @@ public final class ZeroTenFeaturesSmoke {
             return;
         }
         Ui.install();
-        check("0.10.9".equals(Main.VERSION), "Main.VERSION is 0.10.9: " + Main.VERSION);
+        check("0.10.10".equals(Main.VERSION), "Main.VERSION is 0.10.10: " + Main.VERSION);
         Path root = Files.createTempDirectory(Path.of("build"), "zero-ten-smoke-");
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders")); DemoHost host = new DemoHost()) {
             verifyScrollBindingsAndRecorder(root);

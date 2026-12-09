@@ -469,14 +469,6 @@ public final class SessionPane extends BorderPane {
         });
     }
 
-    public void replaceTerminalView(TerminalView replacement) {
-        if (view!=null) view.dispose();
-        view=replacement;
-        wireScrollViewport();
-        scroll.setContent(view);
-        updateHeader();
-    }
-
     public UUID id() { return id; }
     Workspace workspace() { return workspace; }
     void moveTo(Workspace owner) {
@@ -509,7 +501,6 @@ public final class SessionPane extends BorderPane {
     public Label zoomHudLabel() { return zoomHud; }
     public ComboBox<Profile> presetsCombo() { return presets; }
     public Label titleLabel() { return title; }
-    public Label oiaLabel() { return oia; }
     public TransientNotice noticeOverlay() { return noticeOverlay; }
     public String shownCard() { return shownCard; }
 
@@ -1571,8 +1562,6 @@ public final class SessionPane extends BorderPane {
             });
         }
     }
-
-    public void clearPreview() { workspace.clearPreviews(); }
 
     private void showHeaderMenu(Node owner,double x,double y) {
         if (!workspace.popupAt(owner)) workspace.showPopup(workspace.paneMenu(this),owner,x,y);

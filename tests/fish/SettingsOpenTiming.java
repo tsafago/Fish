@@ -12,31 +12,10 @@ public final class SettingsOpenTiming {
     public static void main(String[] args) throws Exception {
         String category=args.length>0 ? args[0] : "Appearance";
         int rounds=args.length>1 ? Integer.parseInt(args[1]) : 4;
-        Ui.install();
-        Path root=Files.createTempDirectory(Path.of("build"),"settings-timing-");
-        try (DemoHost host=new DemoHost()) {
-            StateStore store=new StateStore(root);
-            List<Profile> profiles=new ArrayList<>();
-            for (int i=0;i<6;i++) profiles.add(new Profile(UUID.randomUUID(),"System "+i,"127.0.0.1",host.port(),"DEMOA"+i,"",false,false,"37","Phosphor","None",1,Map.of(),""));
-            Profile first=profiles.getFirst();
-            StateStore.State state=new StateStore.State(profiles,new Layout.Leaf(UUID.randomUUID(),first.id()),1120,760,
-                    AppTheme.Charcoal,first.id(),Map.of(),true,Appearance.defaults(),StateStore.Tutorial.SKIPPED,false,
-                    new UpdateSettings(false,UpdateSettings.Channel.PREVIEW_PATCHES,""));
-            store.save(state);
-            ApplicationWindows app=FxTestSupport.fx(() -> {
-                ApplicationWindows result=new ApplicationWindows(store,root.resolve("absent-credentials.ps1"),false,false,
-                        (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,new Updates(
-                                (uri,target,limit,cancel,progress) -> target.write("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-                                new Updates.Platform() {
-                                    @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
-                                    @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
-                                }),(owner,message) -> false,false),store::save);
-                result.restore(state);
-                FxTestSupport.layout(result.windows().getFirst());
-                return result;
-            });
-            Workspace w=FxTestSupport.fx(() -> app.windows().getFirst());
-            FxTestSupport.await(() -> !app.saving(),"Initial state did not save");
+        try (SettingsFixture fixture=new SettingsFixture("settings-timing",AppTheme.Charcoal,"DEMOA1")) {
+            Workspace w=fixture.window;
+            fixture.addSampleProfiles();
+            fixture.settle("Initial state did not save");
             // Let startup work that is not part of opening Settings finish first.
             Thread.sleep(1500);
             if (args.length>2) for (int round=0;round<3;round++) {
@@ -72,10 +51,6 @@ public final class SettingsOpenTiming {
                 FxTestSupport.fx(() -> { w.tutorialPreferences().forceDispose(); return null; });
                 Thread.sleep(300);
             }
-            FxTestSupport.fx(() -> { app.quit(); return null; });
-        } finally {
-            FxTestSupport.closeAllWindows();
-            try { FxTestSupport.deleteTree(root); } catch (java.io.IOException ignored) {}
         }
         Ui.finishTestRun();
     }

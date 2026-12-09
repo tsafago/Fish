@@ -42,9 +42,7 @@ public final class AppCommand {
     public void setSelected(boolean value) { selected.set(value); }
     public BooleanProperty selectedProperty() { return selected; }
     public String primaryShortcut() { return primaryShortcut.get(); }
-    public ReadOnlyStringProperty primaryShortcutProperty() { return primaryShortcut; }
     public String tooltipText() { return tooltipText.get(); }
-    public ReadOnlyStringProperty tooltipTextProperty() { return tooltipText; }
     public void refresh() { enabled.set(available.getAsBoolean()); }
     void performed(java.util.function.Consumer<String> listener) { performed=listener; }
     public boolean matches(String query) {

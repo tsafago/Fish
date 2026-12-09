@@ -27,7 +27,6 @@ public record KeyChord(int code,int modifiers,int location) {
             throw new IllegalArgumentException("Windows keys, Ctrl+Escape, Alt+F4 and Alt+Space belong to Windows.");
     }
     public static boolean isScrollCode(int code) { return code==VK_SCROLL_UP || code==VK_SCROLL_DOWN; }
-    public boolean isScroll() { return isScrollCode(code); }
     public static boolean actionKey(int code) {
         return code!=0 && !List.of(KeyEvent.VK_CONTROL,KeyEvent.VK_SHIFT,KeyEvent.VK_ALT,KeyEvent.VK_META,KeyEvent.VK_ALT_GRAPH).contains(code);
     }

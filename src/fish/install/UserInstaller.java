@@ -104,17 +104,4 @@ public final class UserInstaller {
                 "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     }
 
-    public static void launchInstalled(Path executable, Path dataDir) throws IOException {
-        Path exe = executable.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(exe, LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("Installed Fish.exe not found: " + exe);
-        List<String> cmd = new ArrayList<>();
-        cmd.add(exe.toString());
-        if (dataDir != null) {
-            cmd.add("--data-dir");
-            cmd.add(dataDir.toAbsolutePath().normalize().toString());
-        }
-        new ProcessBuilder(cmd).directory(exe.getParent().toFile()).start();
-    }
-
 }

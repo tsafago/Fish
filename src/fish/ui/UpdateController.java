@@ -57,7 +57,6 @@ public final class UpdateController implements AutoCloseable {
     }
 
     public TransientNotice noticeBanner() { return notice; }
-    public Stage attachedDialog() { return dialog; }
 
     void startup() { if (!closed) startupTimer.playFromStart(); }
 

@@ -78,6 +78,7 @@ notes. The original workspace is not migrated on disk until apply or a normal ap
 save. Older binaries (including 0.9.0) cannot read version 21: restore a pre-upgrade backup for a downgrade.
 Do not manually relabel old/future data as version 21. When machine-wide Kiosk mode (`HKLM\SOFTWARE\Fish\KioskMode`) is enabled, `--config apply` is blocked so floor configurations remain immutable until an administrator disables Kiosk mode. Interactive startup recovery
 offers both Restore factory settings (with an exact unique backup) and Factory reset (delete config). Offline configuration still rejects bad state without resetting.
+A version-21 workspace with missing, unreadable or unknown entries no longer needs that choice at startup: the app keeps what it can read, uses defaults for the rest, copies the original to `workspace-recovery-<uuid>.xml`, saves the readable result and shows a notice (`repairWarnings=false` silences the notice, never the repair or the copy). Sections are given up only when they cannot be read, the smallest first: one entry, then shortcuts, appearance, pane zoom, extra windows, saved layouts, the pane arrangement, and last a profile's own settings. `--config validate` and `--config apply` stay strict, so a file that needed repair is still reported there.
 Version-8/9 hosts, sign-in
 choices, login references and tutorial status are retained; startup connection
 is off on pre-9 upgrade and preserves the explicit version-9 value. Legacy profiles

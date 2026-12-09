@@ -151,11 +151,8 @@ public final class WindowChrome extends HeaderBar {
         return btn;
     }
 
-    public Button logoButton() { return caption; }
-    public Button minimizeButton() { return minimizeBtn; }
     public Button maximizeButton() { return maximizeBtn; }
     public Button closeButton() { return closeBtn; }
-    public HBox controlsBox() { return controls; }
     public BorderPane dragArea() { return dragArea; }
     public MenuBar menuBar() { return menus; }
     public HBox toolsBox() { return tools; }

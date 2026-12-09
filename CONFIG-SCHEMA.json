@@ -1044,6 +1044,11 @@
       "default": null,
       "type": "comma-separated-uuid-list"
     },
+    "repairWarnings": {
+      "constraints": "Show a notice when the workspace had missing or unreadable entries on opening and their defaults were used. The original file is kept beside it either way.",
+      "default": true,
+      "type": "boolean"
+    },
     "savedLayouts": {
       "constraints": "Ordered, unique stable named-layout IDs, at most 64. Empty means none. Names must be unique ignoring case.",
       "default": "",

@@ -14,10 +14,13 @@ import fish.update.Updates;
 public final class SettingsGallery {
     private static Path out;
     private static double scale;
+    private static Preferences settings;
 
     private static <T> T fx(Callable<T> work) throws Exception { return FxTestSupport.fx(work); }
 
     private static void shot(Stage stage,String name) throws Exception {
+        // The footer reads "Saving..." for a moment after any change; wait for "Saved" so two runs picture the same thing.
+        if (settings!=null) FxTestSupport.await(() -> !fx(settings::saving),"Settings did not settle before "+name);
         fx(() -> {
             // An unshown scene never repaints a ScrollPane's cached viewport bitmap.
             for (Node viewport:stage.getScene().getRoot().lookupAll(".viewport")) viewport.setCache(false);
@@ -40,40 +43,19 @@ public final class SettingsGallery {
         scale=args.length>1 ? Double.parseDouble(args[1]) : 1.0;
         AppTheme theme=args.length>2 ? AppTheme.valueOf(args[2]) : AppTheme.Charcoal;
         Files.createDirectories(out);
-        Ui.install();
-        Path root=Files.createTempDirectory(Path.of("build"),"settings-gallery-");
-        try (DemoHost host=new DemoHost(); ShortcutFixture links=new ShortcutFixture(root)) {
-            StateStore store=new StateStore(root);
-            Profile first=new Profile(UUID.randomUUID(),"Production","127.0.0.1",host.port(),"DEMOA2","",false,false,"37","Phosphor","None",1,Map.of(),"");
-            StateStore.State state=new StateStore.State(List.of(first),new Layout.Leaf(UUID.randomUUID(),first.id()),1120,760,
-                    theme,first.id(),Map.of(),true,Appearance.defaults(),StateStore.Tutorial.SKIPPED,false,
-                    new UpdateSettings(false,UpdateSettings.Channel.PREVIEW_PATCHES,""));
-            store.save(state);
-            ApplicationWindows app=fx(() -> {
-                ApplicationWindows result=new ApplicationWindows(store,root.resolve("absent-credentials.ps1"),false,false,
-                        (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,new Updates(
-                                (uri,target,limit,cancel,progress) -> target.write("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-                                new Updates.Platform() {
-                                    @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
-                                    @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
-                                }),(owner,message) -> false,false),store::save);
-                result.restore(state);
-                FxTestSupport.layout(result.windows().getFirst());
-                return result;
-            });
-            Workspace w=fx(() -> app.windows().getFirst());
+        try (SettingsFixture fixture=new SettingsFixture("settings-gallery",theme,"DEMOA2")) {
+            Workspace w=fixture.window;
+            fixture.addSampleProfiles();
             fx(() -> {
-                w.putProfile(new Profile(UUID.randomUUID(),"Development","dev.example.com",23,"DEVDSP01","QPGMR",true,true,"37","Ice","None",1,Map.of(),""));
-                w.putProfile(Profile.createKerberos("Reporting"));
                 w.clickableFunctionKeys(true);
                 w.active().connectOnStartup();
                 return null;
             });
             FxTestSupport.await(() -> w.active().connected() && w.active().screen().getScreenFields().getSize()>0,"Demo host did not connect");
-            FxTestSupport.await(() -> !app.saving(),"Initial state did not save");
+            fixture.settle("Initial state did not save");
             ShortcutFixture.export(w,"Work panes",true);
             ShortcutFixture.export(w,"Month end",false);
-            FxTestSupport.await(() -> !app.saving(),"Shortcuts did not save");
+            fixture.settle("Shortcuts did not save");
 
             fx(() -> { w.active().view().requestFocus(); return null; });
             fx(() -> { FxTestSupport.writeSnapshot(w.stage().getScene().getRoot(),scale,out.resolve("terminal-function-keys.png")); return null; });
@@ -88,6 +70,7 @@ public final class SettingsGallery {
             System.out.println("wrote terminal-function-keys.png");
 
             Preferences p=fx(() -> { w.preferences("Appearance"); return w.tutorialPreferences(); });
+            settings=p;
             Stage dialog=p.dialog();
             Map<String,List<String>> topics=new LinkedHashMap<>();
             topics.put("Appearance",List.of("Window appearance","Terminal colors","Font and cursor","Panes and motion"));
@@ -180,11 +163,7 @@ public final class SettingsGallery {
             });
             shot(dialog,"01b-appearance-terminal-colors-custom");
             // --- end of interaction states ---
-            FxTestSupport.await(() -> !app.saving(),"Settings did not settle");
-            fx(() -> { p.profiles.discard(); p.forceDispose(); app.quit(); return null; });
-        } finally {
-            FxTestSupport.closeAllWindows();
-            try { FxTestSupport.deleteTree(root); } catch (java.io.IOException ignored) {}
+            fixture.settle("Settings did not settle");
         }
         Ui.finishTestRun();
     }

@@ -32,6 +32,7 @@ public final class TransientNotice extends BorderPane {
         setCenter(text);
         setRight(actions);
         BorderPane.setAlignment(text,Pos.CENTER_LEFT);
+        BorderPane.setMargin(text,new javafx.geometry.Insets(0,10,0,0));
         setVisible(false);
         setManaged(false);
     }
@@ -51,6 +52,9 @@ public final class TransientNotice extends BorderPane {
         actions.getChildren().add(actions.getChildren().size()-1,button);
         return button;
     }
+
+    /** Removes every action button, leaving only Dismiss. */
+    void clearActions() { actions.getChildren().retainAll(close); }
 
     public void showMessage(String value,boolean transientMessage) {
         toastTimer.stop();

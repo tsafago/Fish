@@ -294,13 +294,11 @@ public final class ProfilesEditor extends BorderPane {
     public TextField nameField() { return name; }
     public TextField hostField() { return host; }
     public TextField deviceField() { return device; }
-    public TextField usernameField() { return username; }
     public PasswordField passwordField() { return password; }
     public ComboBox<String> terminalColorCombo() { return terminalColors; }
     public ComboBox<String> terminalEffectCombo() { return terminalEffect; }
     public Slider terminalColorHue() { return terminalHue.hue; }
     public ComboBox<Profile.Authentication> authenticationCombo() { return authentication; }
-    public CheckBox automaticCheck() { return automatic; }
     public CheckBox rememberCheck() { return remember; }
     public Label errorLabel() { return error; }
 
@@ -349,8 +347,6 @@ public final class ProfilesEditor extends BorderPane {
         terminalHue.setColor(Preferences.CUSTOM_COLOR.equals(value) ? customTerminalColor
                 : Profile.formatCustomColor(HostPalette.primaryPreviewRgb(palette)));
     }
-
-    public void focusName() { name.requestFocus(); }
 
     public Node tutorialTarget(String control) {
         return switch (control) {

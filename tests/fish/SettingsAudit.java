@@ -80,34 +80,11 @@ public final class SettingsAudit {
 
     public static void main(String[] args) throws Exception {
         Path report=args.length>0 ? Path.of(args[0]).toAbsolutePath() : null;
-        Ui.install();
-        Path root=Files.createTempDirectory(Path.of("build"),"settings-audit-");
         StringBuilder text=new StringBuilder();
-        try (DemoHost host=new DemoHost()) {
-            StateStore store=new StateStore(root);
-            Profile first=new Profile(UUID.randomUUID(),"Production","127.0.0.1",host.port(),"DEMOA2","",false,false,"37","Phosphor","None",1,Map.of(),"");
-            StateStore.State state=new StateStore.State(List.of(first),new Layout.Leaf(UUID.randomUUID(),first.id()),1120,760,
-                    AppTheme.Charcoal,first.id(),Map.of(),true,Appearance.defaults(),StateStore.Tutorial.SKIPPED,false,
-                    new UpdateSettings(false,UpdateSettings.Channel.PREVIEW_PATCHES,""));
-            store.save(state);
-            ApplicationWindows app=FxTestSupport.fx(() -> {
-                ApplicationWindows result=new ApplicationWindows(store,root.resolve("absent-credentials.ps1"),false,false,
-                        (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,new Updates(
-                                (uri,target,limit,cancel,progress) -> target.write("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-                                new Updates.Platform() {
-                                    @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
-                                    @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
-                                }),(owner,message) -> false,false),store::save);
-                result.restore(state);
-                FxTestSupport.layout(result.windows().getFirst());
-                return result;
-            });
-            Workspace w=FxTestSupport.fx(() -> app.windows().getFirst());
-            FxTestSupport.fx(() -> {
-                w.putProfile(new Profile(UUID.randomUUID(),"Development","dev.example.com",23,"DEVDSP01","QPGMR",true,true,"37","Ice","None",1,Map.of(),""));
-                return null;
-            });
-            FxTestSupport.await(() -> !app.saving(),"Initial state did not save");
+        try (SettingsFixture fixture=new SettingsFixture("settings-audit",AppTheme.Charcoal,"DEMOA2")) {
+            Workspace w=fixture.window;
+            fixture.addSampleProfiles();
+            fixture.settle("Initial state did not save");
             Preferences p=FxTestSupport.fx(() -> { w.preferences("Appearance"); return w.tutorialPreferences(); });
             Stage dialog=p.dialog();
             Map<String,List<String>> topics=new LinkedHashMap<>();
@@ -137,11 +114,7 @@ public final class SettingsAudit {
             }
             text.append("-".repeat(header.length())).append('\n');
             text.append(String.format(Locale.ROOT,"%-38s %8d %8d %10d %8d %12d  %s%n","All pages",total[0],total[1],total[2],total[3],total[4],allEdges));
-            FxTestSupport.await(() -> !app.saving(),"Settings did not settle");
-            FxTestSupport.fx(() -> { p.forceDispose(); app.quit(); return null; });
-        } finally {
-            FxTestSupport.closeAllWindows();
-            try { FxTestSupport.deleteTree(root); } catch (java.io.IOException ignored) {}
+            fixture.settle("Settings did not settle");
         }
         System.out.print(text);
         if (report!=null) Files.writeString(report,text.toString());

@@ -39,9 +39,24 @@ public final class Preferences {
     private final Map<String,TopicPage> topicPages=new HashMap<>();
     private final ComboBox<UpdateSettings.Channel> updateChannel=new ComboBox<>(
             FXCollections.observableArrayList(UpdateSettings.Channel.values()));
-    private final CheckBox startup,skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,window,pane,tint,reducedMotion,checkUpdates,startupPatches;
-    private final CheckBox keyboardBuffering=new CheckBox("Keyboard buffering"),doubleClickEnter=new CheckBox("Double-click to send Enter");
-    private final CheckBox clickableLinks=new CheckBox("Open web links with a click");
+    private final CheckBox startup,window,pane,tint,reducedMotion,checkUpdates,startupPatches;
+    // The on/off choices of StateStore.Options, in its order.
+    private final CheckBox skipQueueNotice=option("Skip the message queue in-use notice","prefs-skip-queue-notice",
+            "Experimental: presses Enter once for this notice. Other program messages stay on screen.");
+    private final CheckBox autoResetTypingErrors=option("Automatically reset local input errors","prefs-auto-reset-typing-errors",
+            "Recovers from local input errors, including Backspace at a field boundary. A failed paste stops at its first rejected character. Host errors aren't reset.");
+    private final CheckBox clickableFunctionKeys=option("Clickable function-key labels (experimental)","prefs-clickable-function-keys",
+            "Click an outlined F1-F24 label in the active terminal to send that host key. Drag to select text instead.");
+    private final CheckBox acsStylePaste=option("Use ACS-style paste","prefs-acs-style-paste",
+            "Overlay clipboard rows onto visible input fields. Text can skip protected cells on the same row.");
+    private final CheckBox keyboardBuffering=option("Keyboard buffering","prefs-keyboard-buffering",
+            "Keep typing while the host is busy. Clipboard pastes are not buffered.");
+    private final CheckBox doubleClickEnter=option("Double-click to send Enter","prefs-double-click-enter",
+            "Move the cursor and send Enter when the host is ready. Function-key buttons keep their own action.");
+    private final CheckBox clickableLinks=option("Open web links with a click","prefs-clickable-links",
+            "Underlines http, https and www addresses under the pointer. Click one to open it in your default browser; drag to select text instead.");
+    private final CheckBox repairWarnings=option("Tell me when settings had to be repaired","prefs-repair-warnings",
+            "If the settings file has missing or unreadable entries, Fish uses their defaults and keeps a copy of the original. This notice says what was changed.");
     private final List<CheckBox> info=new ArrayList<>();
     private final ComboBox<Object> theme=new ComboBox<>();
     private final CheckBox gradients=new CheckBox("Use gradient backgrounds");
@@ -77,12 +92,33 @@ public final class Preferences {
     private record StartupChoice(UUID id,String label) {
         @Override public String toString() { return label; }
     }
-    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks,UpdateSettings updates,Map<String,String> keys) {}
+    private static CheckBox option(String text,String id,String help) {
+        CheckBox box=new CheckBox(text);
+        box.setId(id);
+        box.setAccessibleHelp(help);
+        box.setTooltip(new Tooltip(help));
+        return box;
+    }
+    private StateStore.Options options() {
+        return new StateStore.Options(skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),
+                acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),clickableLinks.isSelected(),repairWarnings.isSelected());
+    }
+    private void showOptions(StateStore.Options value) {
+        skipQueueNotice.setSelected(value.skipQueueNotice());
+        autoResetTypingErrors.setSelected(value.autoResetTypingErrors());
+        clickableFunctionKeys.setSelected(value.clickableFunctionKeys());
+        acsStylePaste.setSelected(value.acsStylePaste());
+        keyboardBuffering.setSelected(value.keyboardBuffering());
+        doubleClickEnter.setSelected(value.doubleClickEnter());
+        clickableLinks.setSelected(value.clickableLinks());
+        repairWarnings.setSelected(value.repairWarnings());
+    }
+    private record Shared(Appearance appearance,AppTheme theme,boolean tint,boolean startup,UUID startupLayout,StateStore.Options options,UpdateSettings updates,Map<String,String> keys) {}
     private Shared currentShared() {
         return new Shared(workspace.appearanceSettings(),Ui.selectedTheme(),workspace.highlightActive(),workspace.connectOnStartup(),
-                workspace.startupLayout(),workspace.skipQueueNotice(),workspace.autoResetTypingErrors(),workspace.clickableFunctionKeys(),workspace.acsStylePaste(),workspace.keyboardBuffering(),workspace.doubleClickEnter(),workspace.clickableLinks(),workspace.updateSettings(),workspace.shortcutOverrides());
+                workspace.startupLayout(),workspace.options(),workspace.updateSettings(),workspace.shortcutOverrides());
     }
-    private record Draft(boolean startup,UUID startupLayout,boolean skipQueueNotice,boolean autoResetTypingErrors,boolean clickableFunctionKeys,boolean acsStylePaste,boolean keyboardBuffering,boolean doubleClickEnter,boolean clickableLinks,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
+    private record Draft(boolean startup,UUID startupLayout,StateStore.Options options,Object theme,Appearance.FontChoice font,boolean window,boolean pane,boolean tint,boolean reducedMotion,Set<AppTheme> flatThemes,
                          Appearance.PaneInfo info,Appearance.CursorStyle cursorStyle,String terminalPalette,boolean faintCursor,UpdateSettings updates,Map<String,String> keys) {}
 
     public Preferences(Workspace workspace,String category) {
@@ -94,34 +130,7 @@ public final class Preferences {
         startup=new CheckBox("Reconnect restored panes when Fish opens"); startup.setSelected(workspace.connectOnStartup());
         loadStartupChoices(workspace.startupLayout());
         startupChoice.setOnAction(e -> { if (!loading && startupChoice.getValue()!=null) edited(false); });
-        skipQueueNotice=new CheckBox("Skip the message queue in-use notice");
-        skipQueueNotice.setId("prefs-skip-queue-notice");
-        skipQueueNotice.setSelected(workspace.skipQueueNotice());
-        skipQueueNotice.setTooltip(new Tooltip("Experimental: presses Enter once for this notice. Other program messages stay on screen."));
-        autoResetTypingErrors=new CheckBox("Automatically reset local input errors");
-        autoResetTypingErrors.setId("prefs-auto-reset-typing-errors");
-        autoResetTypingErrors.setSelected(workspace.autoResetTypingErrors());
-        autoResetTypingErrors.setTooltip(new Tooltip("Recovers from local input errors, including Backspace at a field boundary. A failed paste stops at its first rejected character. Host errors aren't reset."));
-        clickableFunctionKeys=new CheckBox("Clickable function-key labels (experimental)");
-        clickableFunctionKeys.setId("prefs-clickable-function-keys");
-        clickableFunctionKeys.setSelected(workspace.clickableFunctionKeys());
-        clickableFunctionKeys.setTooltip(new Tooltip("Click an outlined F1-F24 label in the active terminal to send that host key. Drag to select text instead."));
-        acsStylePaste=new CheckBox("Use ACS-style paste");
-        acsStylePaste.setId("prefs-acs-style-paste");
-        acsStylePaste.setSelected(workspace.acsStylePaste());
-        acsStylePaste.setTooltip(new Tooltip("Overlay clipboard rows onto visible input fields. Text can skip protected cells on the same row."));
-        keyboardBuffering.setId("prefs-keyboard-buffering");
-        keyboardBuffering.setSelected(workspace.keyboardBuffering());
-        keyboardBuffering.setAccessibleHelp("Keep typing while the host is busy. Clipboard pastes are not buffered.");
-        keyboardBuffering.setTooltip(new Tooltip(keyboardBuffering.getAccessibleHelp()));
-        doubleClickEnter.setId("prefs-double-click-enter");
-        doubleClickEnter.setSelected(workspace.doubleClickEnter());
-        doubleClickEnter.setAccessibleHelp("Move the cursor and send Enter when the host is ready. Function-key buttons keep their own action.");
-        doubleClickEnter.setTooltip(new Tooltip(doubleClickEnter.getAccessibleHelp()));
-        clickableLinks.setId("prefs-clickable-links");
-        clickableLinks.setSelected(workspace.clickableLinks());
-        clickableLinks.setAccessibleHelp("Underlines http, https and www addresses under the pointer. Click one to open it in your default browser; drag to select text instead.");
-        clickableLinks.setTooltip(new Tooltip(clickableLinks.getAccessibleHelp()));
+        showOptions(workspace.options());
         window=new CheckBox("Show a border around the Fish window"); window.setSelected(a.windowOutline());
         pane=new CheckBox("Outline the pane you're using"); pane.setSelected(a.outline());
         tint=new CheckBox("Tint the background of the pane you're using"); tint.setSelected(workspace.highlightActive());
@@ -279,7 +288,7 @@ public final class Preferences {
         startup.selectedProperty().addListener((o,oldV,newV) -> {
             if (!loading) { edited(false); workspace.tutorialAction("startup-changed"); }
         });
-        for (CheckBox cb:List.of(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks,window,pane,tint,reducedMotion,checkUpdates,startupPatches)) {
+        for (CheckBox cb:List.of(skipQueueNotice,autoResetTypingErrors,clickableFunctionKeys,acsStylePaste,keyboardBuffering,doubleClickEnter,clickableLinks,repairWarnings,window,pane,tint,reducedMotion,checkUpdates,startupPatches)) {
             cb.selectedProperty().addListener((o,oldV,newV) -> edited(false));
         }
         for (int idx=0;idx<info.size();idx++) {
@@ -312,19 +321,12 @@ public final class Preferences {
     public TextField primaryHex() { return primaryColor.hex; }
     public ComboBox<Appearance.CursorStyle> cursorStyleCombo() { return cursorStyle; }
     public ComboBox<String> familyCombo() { return family; }
-    public TextField fontPathField() { return fontPath; }
-    public CheckBox startupCheck() { return startup; }
-    public CheckBox windowOutlineCheck() { return window; }
-    public CheckBox paneOutlineCheck() { return pane; }
-    public CheckBox tintCheck() { return tint; }
     public CheckBox reducedMotionCheck() { return reducedMotion; }
     public CheckBox gradientCheck() { return gradients; }
     static String categoryLabel(String category) { return "Shortcuts".equals(category) ? "Desktop Shortcuts" : category; }
     public Label errorLabel() { return error; }
     public Button reloadButton() { return reloadButton; }
     public Button retryButton() { return retryButton; }
-    public boolean hasConflict() { return conflict; }
-    public String validationError() { return validation; }
 
     public void closeSettings() {
         if (!workspace.closing() && !requestClose()) return;
@@ -841,7 +843,8 @@ public final class Preferences {
     private List<Topic> generalTopics() {
         VBox start=new VBox(), input=new VBox(), maintenance=new VBox();
         startupChoice.setMaxWidth(Double.MAX_VALUE);
-        start.getChildren().addAll(SettingRows.row("Default Fish shortcut",startupChoice),SettingRows.toggle(startup),SettingRows.toggle(skipQueueNotice));
+        start.getChildren().addAll(SettingRows.row("Default Fish shortcut",startupChoice),SettingRows.toggle(startup),SettingRows.toggle(skipQueueNotice),
+                SettingRows.toggle(repairWarnings));
         targets.put("startup-layout",startupChoice);
         targets.put("startup",startup);
 
@@ -1019,12 +1022,14 @@ public final class Preferences {
         } finally { loading=wasLoading; }
     }
 
-    private Draft draft() {
-        return new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),clickableLinks.isSelected(),theme.getValue(),fontChoice(),window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
+    private Draft draft() { return draft(fontChoice(),keyboard.draft()); }
+
+    private Draft draft(Appearance.FontChoice font,Map<String,String> keys) {
+        return new Draft(startup.isSelected(),selectedStartupLayout(),options(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
                 new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
                         info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
                 cursorStyle.getValue(),effectivePaletteValue(),faintCursor.isSelected(),
-                updateChoices(),keyboard.draft());
+                updateChoices(),keys);
     }
 
     private boolean dirty() {
@@ -1082,11 +1087,7 @@ public final class Preferences {
             Map<String,String> keys=saved.keys();
             try { keys=keyboard.draft(); }
             catch (IllegalArgumentException e) { validation=e.getMessage(); }
-            Draft next=new Draft(startup.isSelected(),selectedStartupLayout(),skipQueueNotice.isSelected(),autoResetTypingErrors.isSelected(),clickableFunctionKeys.isSelected(),acsStylePaste.isSelected(),keyboardBuffering.isSelected(),doubleClickEnter.isSelected(),clickableLinks.isSelected(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
-                    new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
-                            info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
-                    cursorStyle.getValue(),effectivePaletteValue(),faintCursor.isSelected(),
-                    updateChoices(),keys);
+            Draft next=draft(font,keys);
             applying=true;
             if (!next.equals(saved)) {
                 Appearance previous=workspace.appearanceSettings();
@@ -1100,12 +1101,7 @@ public final class Preferences {
                     if (next.tint()!=workspace.highlightActive()) workspace.highlightActive(next.tint());
                     if (next.startup()!=workspace.connectOnStartup()) workspace.connectOnStartup(next.startup());
                     if (!Objects.equals(next.startupLayout(),workspace.startupLayout())) workspace.startupLayout(next.startupLayout());
-                    if (next.skipQueueNotice()!=workspace.skipQueueNotice()) workspace.skipQueueNotice(next.skipQueueNotice());
-                    if (next.autoResetTypingErrors()!=workspace.autoResetTypingErrors()) workspace.autoResetTypingErrors(next.autoResetTypingErrors());
-                    workspace.clickableFunctionKeys(next.clickableFunctionKeys());
-                    workspace.acsStylePaste(next.acsStylePaste());
-                    workspace.terminalGestures(next.keyboardBuffering(),next.doubleClickEnter());
-                    workspace.clickableLinks(next.clickableLinks());
+                    workspace.options(next.options());
                     if (!next.updates().equals(workspace.updateSettings())) workspace.updateSettings(next.updates());
                 } finally { workspace.endSettings(); }
                 saved=next; baseline=currentShared(); unsaved=true; generation++;
@@ -1159,13 +1155,7 @@ public final class Preferences {
             faintCursor.setSelected(a.faintCursor());
             startup.setSelected(workspace.connectOnStartup()); window.setSelected(a.windowOutline()); pane.setSelected(a.outline());
             loadStartupChoices(workspace.startupLayout());
-            skipQueueNotice.setSelected(workspace.skipQueueNotice());
-            autoResetTypingErrors.setSelected(workspace.autoResetTypingErrors());
-            clickableFunctionKeys.setSelected(workspace.clickableFunctionKeys());
-            acsStylePaste.setSelected(workspace.acsStylePaste());
-            keyboardBuffering.setSelected(workspace.keyboardBuffering());
-            doubleClickEnter.setSelected(workspace.doubleClickEnter());
-            clickableLinks.setSelected(workspace.clickableLinks());
+            showOptions(workspace.options());
             tint.setSelected(workspace.highlightActive()); reducedMotion.setSelected(a.reducedMotion()); checkUpdates.setSelected(workspace.updateSettings().startup());
             startupPatches.setSelected(workspace.updateSettings().startupPatches());
             updateChannel.setValue(workspace.updateSettings().channel());

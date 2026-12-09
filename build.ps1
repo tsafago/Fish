@@ -3,7 +3,9 @@ param(
     [string]$Task = 'Build',
     [string]$Jdk = $env:JAVA_HOME,
     [string]$ImageDirectory = 'dist\Fish',
-    [switch]$DedicatedTestDesktop
+    [switch]$DedicatedTestDesktop,
+    # Run every fixture and list all failures at the end, instead of stopping at the first.
+    [switch]$KeepGoing
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -104,76 +106,72 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     [IO.File]::WriteAllLines((Join-Path $PSScriptRoot 'build\tests.txt'), $testSources, [Text.UTF8Encoding]::new($false))
     & "$Jdk\bin\javac.exe" --release 25 -encoding UTF-8 -Xlint:-deprecation,-removal --module-path $fxLib --add-modules $fxModules -cp build\classes -d build\test-classes '@build\tests.txt'
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Experimental startup queue notice fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.FunctionKeyHintsSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Clickable function-key label fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --overlay-paste-only
-    if ($LASTEXITCODE -ne 0) { throw 'ACS-style paste fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --terminal-input-only
-    if ($LASTEXITCODE -ne 0) { throw 'Terminal keyboard buffering and mouse fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.StartupQueueNoticeSmoke --aid-error-only
-    if ($LASTEXITCODE -ne 0) { throw 'Rejected host key recovery fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.SettingsTerminalPreviewSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Settings preview fixture failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.TerminalLinksSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Clickable web link fixture failed.' }
+    # One fixture class per JVM. A failure stops the run unless -KeepGoing asks for every result.
+    $failures = [Collections.Generic.List[string]]::new()
+    function Fixture([string]$Class,[string]$Failure,[string[]]$Arguments=@(),[string[]]$Jvm=@()) {
+        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @Jvm @fxJvmArgs -cp 'build\classes;build\test-classes' $Class @Arguments
+        if ($LASTEXITCODE -eq 0) { return }
+        if (-not $KeepGoing) { throw $Failure }
+        $failures.Add($Failure)
+        Write-Warning $Failure
+    }
+    function Finish([string]$Summary) {
+        if ($failures.Count) { throw ("{0} fixture(s) failed:`n  {1}" -f $failures.Count,($failures -join "`n  ")) }
+        if ($Summary) { Write-Host $Summary }
+    }
+    Fixture fish.ui.StartupQueueNoticeSmoke 'Experimental startup queue notice fixture failed.'
+    Fixture fish.ui.FunctionKeyHintsSmoke 'Clickable function-key label fixture failed.'
+    Fixture fish.ui.StartupQueueNoticeSmoke 'ACS-style paste fixture failed.' -Arguments '--overlay-paste-only'
+    Fixture fish.ui.StartupQueueNoticeSmoke 'Terminal keyboard buffering and mouse fixture failed.' -Arguments '--terminal-input-only'
+    Fixture fish.ui.StartupQueueNoticeSmoke 'Rejected host key recovery fixture failed.' -Arguments '--aid-error-only'
+    Fixture fish.ui.SettingsTerminalPreviewSmoke 'Settings preview fixture failed.'
+    Fixture fish.ui.TerminalLinksSmoke 'Clickable web link fixture failed.'
     # The profile list shows a row's delete button only under the pointer; setting a hover state offscreen needs this open.
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '--add-opens' 'javafx.graphics/javafx.scene=ALL-UNNAMED' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ProfilesListSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Profiles list fixture failed.' }
+    Fixture fish.ui.ProfilesListSmoke 'Profiles list fixture failed.' -Jvm '--add-opens','javafx.graphics/javafx.scene=ALL-UNNAMED'
+    Fixture fish.model.WorkspaceRepairSmoke 'Workspace repair fixture failed.'
+    Fixture fish.ui.ZeroTenFeaturesSmoke 'Script installer fixture failed.' -Arguments '--install-scripts-only'
+    Fixture fish.ui.RepairNoticeSmoke 'Repaired-settings notice fixture failed.'
     if ($DedicatedTestDesktop) {
-        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '-Dfish.test.kiosk=false' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ShortcutPlacementSmoke
-        if ($LASTEXITCODE -ne 0) { throw 'Native shortcut placement fixture failed.' }
+        Fixture fish.ui.ShortcutPlacementSmoke 'Native shortcut placement fixture failed.' -Jvm '-Dfish.test.kiosk=false'
     }
     if ($Task -eq 'Maintenance') {
         foreach ($fixture in @('fish.Tests','fish.update.MaintenanceSmoke','fish.ui.NoticeSmoke','fish.ui.MaintenanceUiSmoke','fish.ui.KeyboardPreferencesSmoke','fish.ui.SettingsTutorialSmoke','fish.LaunchBrokerSmoke','fish.ui.WindowRevisionSmoke','fish.ui.LayoutFeatureSmoke','fish.ui.ShortcutRefinementSmoke','fish.ui.UsabilityIterationSmoke','fish.ui.SimplePaneSmoke','fish.ui.CursorRenderingSmoke','fish.ui.BetaSettingsSmoke','fish.ui.BetaRecoverySmoke','fish.ui.BetaUiSmoke','fish.ui.ZeroTenFeaturesSmoke')) {
             $fixtureArgs=@()
             if ($fixture -eq 'fish.Tests') { $fixtureArgs+='--protocol-only' }
-            & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' $fixture @fixtureArgs
-            if ($LASTEXITCODE -ne 0) { throw "Noninteractive maintenance fixture failed: $fixture" }
+            Fixture $fixture "Noninteractive maintenance fixture failed: $fixture" -Arguments $fixtureArgs
         }
-        Write-Host 'Maintenance checks complete; no visible windows, clipboard, credentials, real-host connections or installer execution.'
+        Finish 'Maintenance checks complete; no visible windows, clipboard, credentials, real-host connections or installer execution.'
         return
     }
     if ($Task -ne 'Smoke') {
         $testArgs=@()
         if ($Task -eq 'Check') { $testArgs+='--core-only' }
         if ($Task -eq 'Test' -and $DedicatedTestDesktop) { $testArgs+='--desktop-robot' }
-        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.Tests @testArgs
-        if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+        Fixture fish.Tests 'Tests failed.' -Arguments $testArgs
     } else {
-        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.Tests --protocol-only
-        if ($LASTEXITCODE -ne 0) { throw 'Protocol/model fixtures failed.' }
+        Fixture fish.Tests 'Protocol/model fixtures failed.' -Arguments '--protocol-only'
     }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.KerberosSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Kerberos fixture checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.UsabilitySmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Usability smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.FishSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Fish smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.StreamliningSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Streamlining smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.CustomizationSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Customization smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ChromeConsistencySmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Chrome consistency smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.RefinementSmoke
-    if ($LASTEXITCODE -ne 0) { throw 'Interaction refinement smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.DpiAndLatencySmoke
-    if ($LASTEXITCODE -ne 0) { throw 'DPI 1px border and latency smoke checks failed.' }
-    & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.ui.ZeroTenFeaturesSmoke
-    if ($LASTEXITCODE -ne 0) { throw "Fish $version feature and stress checks failed." }
+    Fixture fish.ui.KerberosSmoke 'Kerberos fixture checks failed.'
+    Fixture fish.ui.UsabilitySmoke 'Usability smoke checks failed.'
+    Fixture fish.FishSmoke 'Fish smoke checks failed.'
+    Fixture fish.StreamliningSmoke 'Streamlining smoke checks failed.'
+    Fixture fish.CustomizationSmoke 'Customization smoke checks failed.'
+    Fixture fish.ui.ChromeConsistencySmoke 'Chrome consistency smoke checks failed.'
+    Fixture fish.ui.RefinementSmoke 'Interaction refinement smoke checks failed.'
+    Fixture fish.ui.DpiAndLatencySmoke 'DPI 1px border and latency smoke checks failed.'
+    Fixture fish.ui.ZeroTenFeaturesSmoke "Fish $version feature and stress checks failed."
     if ($Task -eq 'Test') {
-        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.DesktopRendering
-        if ($LASTEXITCODE -ne 0) { throw 'Desktop rendering/window tests failed.' }
-        & "$Jdk\bin\java.exe" -ea '-Dfish.testMode=true' '-Dfish.effect=Soft glow' @fxJvmArgs -cp 'build\classes;build\test-classes' fish.DesktopRendering
-        if ($LASTEXITCODE -ne 0) { throw 'Opt-in effect resize/window tests failed.' }
+        Fixture fish.DesktopRendering 'Desktop rendering/window tests failed.'
+        Fixture fish.DesktopRendering 'Opt-in effect resize/window tests failed.' -Jvm '-Dfish.effect=Soft glow'
     }
+    Finish ''
 }
 if ($Task -eq 'Package') {
     if (Test-Path -LiteralPath $image) { throw 'Application image exists. Close/preserve it first, or use -ImageDirectory dist\Fish-VERSION\Fish for a side-by-side build.' }
     New-Item -ItemType Directory -Force build\package-input | Out-Null
     Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,README.md,MANUAL.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE build\package-input -Force
+    # Debug symbols for the native bridge stay with the build, not in what people install.
+    if (Test-Path -LiteralPath build\package-input\fish-native.pdb) { Move-Item -LiteralPath build\package-input\fish-native.pdb -Destination build\fish-native.pdb -Force }
     & "$Jdk\bin\java.exe" @fxJvmArgs -cp build\classes fish.ui.FishIcon build\Fish.ico
     if ($LASTEXITCODE -ne 0) { throw 'Fish icon generation failed.' }
     New-Item -ItemType Directory -Force (Split-Path -Parent $image) | Out-Null
@@ -182,8 +180,11 @@ if ($Task -eq 'Package') {
     if (Test-Path -LiteralPath build\runtime) { Remove-Item -LiteralPath build\runtime -Recurse -Force }
     & "$Jdk\bin\jlink.exe" --module-path $jmodPath --add-modules $runtimeModules `
         '--add-options=--add-modules=ALL-SYSTEM' `
-        --compress zip-0 --no-header-files --no-man-pages --generate-cds-archive --output build\runtime
+        --compress zip-6 --no-header-files --no-man-pages --generate-cds-archive --output build\runtime
     if ($LASTEXITCODE -ne 0) { throw 'Custom runtime image creation failed.' }
+    # Fish always runs with compressed object pointers, so the second class archive is never read; the import
+    # library is only for building native code against the JVM.
+    Remove-Item -LiteralPath build\runtime\bin\server\classes_nocoops.jsa,build\runtime\lib\jvm.lib -Force -ErrorAction SilentlyContinue
     & "$Jdk\bin\jpackage.exe" --type app-image --name Fish --app-version $version --icon build\Fish.ico `
         --input build\package-input --main-jar Fish.jar --main-class fish.Main `
         --dest (Split-Path -Parent $image) --vendor Fish `

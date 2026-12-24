@@ -34,18 +34,18 @@ public final class ChromeConsistencySmoke {
 
     }
 
+    /** Fields are controls: one flat color whether or not window surfaces use gradients. */
     private static void fieldFaces(boolean gradient) {
         for (Control control:List.of(new TextField(),new PasswordField(),new TextArea(),new ComboBox<>(),
-                new ListView<>(),new MarkdownView("Notes"))) {
+                new ListView<>(),new MarkdownView("Notes"),new Button("Button"))) {
             control.setPrefSize(220,58);
             StackPane root=new StackPane(control);
             Ui.styleScene(new Scene(root,220,58));
             BufferedImage image=FxTestSupport.snapshot(root,1.0);
             int y=image.getHeight()/2;
             int a=image.getRGB(16,y-6),b=image.getRGB(image.getWidth()-32,y+6);
-            int left=(a>>16&255)+(a>>8&255)+(a&255),right=(b>>16&255)+(b>>8&255)+(b&255);
-            check(gradient ? left>right : left==right,control.getClass().getSimpleName()
-                    +" field pixels in "+(gradient?"gradient":"flat")+" mode: "+left+"/"+right);
+            check(a==b,control.getClass().getSimpleName()+" face is not flat with window gradients "
+                    +(gradient?"on":"off")+": "+Integer.toHexString(a)+"/"+Integer.toHexString(b));
         }
     }
 

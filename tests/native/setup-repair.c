@@ -298,7 +298,7 @@ static int rollout(const WCHAR *fixture,const WCHAR *setup) {
     resolve_records(r,1,B,FALSE,CUR,&found);
     REQUIRE(!found.result && !*found.previous && !*found.adopt);
     /* ...unless it is this very package, which Windows Installer would repair where it is registered. */
-    r[0]=on_record(CUR,A,L"0.10.11",FALSE,TRUE);
+    r[0]=on_record(CUR,A,L"0.11.0",FALSE,TRUE);
     resolve_records(r,1,B,FALSE,CUR,&found);
     REQUIRE(!found.result && !wcscmp(found.previous,CUR) && !wcscmp(found.adopt,A));
     /* Two records for one folder: the newer is the one replaced, and the folder is treated as one that is deleted whole. */
@@ -397,7 +397,7 @@ int wmain(int argc,WCHAR **argv) {
     if (argc==2 && !wcscmp(argv[1],L"--wait")) { Sleep(120000); return 0; }
     if (argc==6 && !wcscmp(argv[1],L"--inventory")) return older_inventory(argv[2],argv[3],argv[4],argv[5]);
     if (argc==5 && !wcscmp(argv[1],L"--servicing")) return modern_servicing(argv[2],argv[3],argv[4]);
-    REQUIRE(argc==5);
+    REQUIRE(argc==5 || argc==6);
     WCHAR diagnostic[2000];
     issue_at(L"Check the installation folder",L"C:\\Fish\\name\u202E.txt",ERROR_ACCESS_DENIED);
     setup_result=ERROR_INSTALL_FAILURE;
@@ -419,9 +419,36 @@ int wmain(int argc,WCHAR **argv) {
     REQUIRE(!stage_source(input,pos,&id,fixture,L"Fish-" FISH_VERSION L".msi",msi,&hold)); CloseHandle(hold);
     REQUIRE(wcscmp(blocked,msi) && RemoveDirectoryW(blocked) && RemoveDirectoryW(scratch));
     REQUIRE(!exclude_same_or_newer(msi,fixture,product));
-    REQUIRE(pos>=released_msi.length && !stage_source(input,pos-released_msi.length,&released_msi,fixture,L"Fish-0.10.4.msi",legacy,&hold));
-    REQUIRE(!package_product(legacy,product) && !_wcsicmp(product,RELEASED_PRODUCT));
-    CloseHandle(hold); CloseHandle(input);
+    /* Setup carries its own MSI and no copy of the published 0.10.4 package. */
+    BYTE before[32];
+    REQUIRE(pos<released_msi.length || !fish_hash(input,pos-released_msi.length,released_msi.length,before)
+        || memcmp(before,released_msi.hash,32));
+    CloseHandle(input);
+    /* A file named like the published 0.10.4 installer is used only when it holds the published package. */
+    WCHAR beside[MAX_PATH],named[MAX_PATH]; ULONGLONG at=0;
+    swprintf(beside,MAX_PATH,L"%ls\\beside",fixture); swprintf(named,MAX_PATH,L"%ls\\Fish-0.10.4-setup.exe",beside);
+    REQUIRE(CreateDirectoryW(beside,NULL) && released_beside(beside,&at)==INVALID_HANDLE_VALUE);
+    REQUIRE(CopyFileW(setup,named,TRUE) && released_beside(beside,&at)==INVALID_HANDLE_VALUE && DeleteFileW(named));
+    REQUIRE(CreateDirectoryW(named,NULL) && released_beside(beside,&at)==INVALID_HANDLE_VALUE && RemoveDirectoryW(named));
+    wcscpy(legacy,L"C:\\not-staged\\Fish-0.10.4.msi");
+    if (argc==6) {
+        REQUIRE(CopyFileW(argv[5],named,TRUE));
+        HANDLE published=released_beside(beside,&at);
+        REQUIRE(published!=INVALID_HANDLE_VALUE);
+        REQUIRE(!stage_source(published,at,&released_msi,fixture,L"Fish-0.10.4.msi",legacy,&hold));
+        CloseHandle(published); CloseHandle(hold);
+        REQUIRE(!package_product(legacy,product) && !_wcsicmp(product,RELEASED_PRODUCT));
+        /* One changed byte inside the package, and the copy is no longer the published installer. */
+        HANDLE damaged=CreateFileW(named,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL);
+        LARGE_INTEGER spot; BYTE value; DWORD moved;
+        spot.QuadPart=(LONGLONG)(at+released_msi.length/2);
+        REQUIRE(damaged!=INVALID_HANDLE_VALUE && SetFilePointerEx(damaged,spot,NULL,FILE_BEGIN) && ReadFile(damaged,&value,1,&moved,NULL) && moved==1);
+        value^=0x40;
+        REQUIRE(SetFilePointerEx(damaged,spot,NULL,FILE_BEGIN) && WriteFile(damaged,&value,1,&moved,NULL) && moved==1);
+        CloseHandle(damaged);
+        REQUIRE(released_beside(beside,&at)==INVALID_HANDLE_VALUE && DeleteFileW(named));
+    }
+    REQUIRE(RemoveDirectoryW(beside));
     REQUIRE(startup_intact(image));
     WCHAR cfg[MAX_PATH],backup[MAX_PATH]; swprintf(cfg,MAX_PATH,L"%ls\\app\\Fish.cfg",image);
     swprintf(backup,MAX_PATH,L"%ls\\config.backup",fixture);

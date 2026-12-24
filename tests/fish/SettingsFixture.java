@@ -12,7 +12,7 @@ import fish.update.Updates;
 /**
  * An isolated Fish window on a local demo host that is never shown, for the harnesses that picture, audit or
  * time Settings. Its state lives in a scratch folder under build\ and is removed on close; update checks
- * answer "nothing new" without touching the network.
+ * answer "nothing new" from an empty stand-in for an update folder.
  */
 final class SettingsFixture implements AutoCloseable {
     final Path root;
@@ -24,22 +24,39 @@ final class SettingsFixture implements AutoCloseable {
     final Profile first;
     private final java.util.concurrent.CountDownLatch closed=new java.util.concurrent.CountDownLatch(1);
 
-    /** Opens one pane on {@code device} (DEMOA1 is the menu, DEMOA2 the list with two rows of function keys). */
-    SettingsFixture(String name,AppTheme theme,String device) throws Exception {
+    /**
+     * Opens one pane for each device (DEMOA1 is the menu, DEMOA2 the list with two rows of function keys, DEMOA3
+     * order entry). Two panes sit side by side; a third goes under the second.
+     */
+    SettingsFixture(String name,AppTheme theme,String... devices) throws Exception {
         Ui.install();
         root=Files.createTempDirectory(Path.of("build"),name+"-");
         // Desktop and Startup shortcuts are read from and written to this folder, never the real ones.
         links=new ShortcutFixture(root);
         store=new StateStore(root);
-        first=new Profile(UUID.randomUUID(),"Production","127.0.0.1",host.port(),device,"",false,false,"37","Phosphor","None",1,Map.of(),"");
-        StateStore.State state=new StateStore.State(List.of(first),new Layout.Leaf(UUID.randomUUID(),first.id()),1120,760,
+        String[] names={"Production","Customers","Orders"};
+        List<Profile> profiles=new java.util.ArrayList<>();
+        List<Layout> leaves=new java.util.ArrayList<>();
+        for (int i=0;i<devices.length;i++) {
+            Profile profile=new Profile(UUID.randomUUID(),names[i],"127.0.0.1",host.port(),devices[i],"",false,false,"37","Phosphor","None",1,Map.of(),"");
+            profiles.add(profile);
+            leaves.add(new Layout.Leaf(UUID.randomUUID(),profile.id()));
+        }
+        first=profiles.getFirst();
+        Layout layout=switch (devices.length) {
+            case 1 -> leaves.get(0);
+            case 2 -> new Layout.Split(true,.5,leaves.get(0),leaves.get(1));
+            case 3 -> new Layout.Split(true,.5,leaves.get(0),new Layout.Split(false,.5,leaves.get(1),leaves.get(2)));
+            default -> throw new IllegalArgumentException("One to three panes");
+        };
+        StateStore.State state=new StateStore.State(profiles,layout,devices.length>1 ? 1500 : 1120,devices.length>1 ? 900 : 760,
                 theme,first.id(),Map.of(),true,Appearance.defaults(),StateStore.Tutorial.SKIPPED,false,
                 new UpdateSettings(false,UpdateSettings.Channel.PREVIEW_PATCHES,""));
         store.save(state);
         app=FxTestSupport.fx(() -> {
             ApplicationWindows result=new ApplicationWindows(store,root.resolve("absent-credentials.ps1"),false,false,
                     (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,new Updates(
-                            (uri,target,limit,cancel,progress) -> target.write("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                            fish.update.UpdateShareFixture.empty(),
                             new Updates.Platform() {
                                 @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
                                 @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }

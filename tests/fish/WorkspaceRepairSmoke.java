@@ -149,6 +149,19 @@ public final class WorkspaceRepairSmoke {
         check(StateStore.freshState().repairWarnings() && !StateStore.properties(StateStore.freshState()).containsKey("repairWarnings"),
                 "The notice is on unless it is turned off");
 
+        // Clickable function-key labels are on unless the file says otherwise. A file from 0.10, which wrote the
+        // entry only when it was on, has none and so reads as on; "false" is kept, and "true" is the default again.
+        check(StateStore.freshState().clickableFunctionKeys() && good.clickableFunctionKeys()
+                && !StateStore.properties(good).containsKey("clickableFunctionKeys"),"Function-key labels are on when the file has no entry");
+        Properties optedOut=StateStore.properties(good.withTerminalInput(false,false));
+        check("false".equals(optedOut.getProperty("clickableFunctionKeys")),"Turning function-key labels off is written to the file");
+        state=repaired("function-key labels turned off",List.of(),p -> { p.setProperty("clickableFunctionKeys","false"); p.remove("appTheme"); });
+        check(!state.clickableFunctionKeys() && "false".equals(StateStore.properties(state).getProperty("clickableFunctionKeys")),
+                "An explicit opt-out is read and survives a repair");
+        state=repaired("function-key labels stated as on",List.of(),p -> { p.setProperty("clickableFunctionKeys","true"); p.remove("appTheme"); });
+        check(state.clickableFunctionKeys() && !StateStore.properties(state).containsKey("clickableFunctionKeys"),
+                "An entry a 0.10 workspace wrote for on still reads as on");
+
         check(refused(p -> p.setProperty("version","99")),"A file from a newer Fish is never guessed at");
         check(refused(p -> p.setProperty("version","12")),"An older format keeps its own migration rules and is never guessed at");
 

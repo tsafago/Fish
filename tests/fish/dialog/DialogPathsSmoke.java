@@ -36,8 +36,11 @@ public final class DialogPathsSmoke {
                 new Layout.Leaf(UUID.randomUUID(),p.id())),1030,660);
         var state=new StateStore.State(state0.profiles(),state0.layout(),1030,660,theme,p.id(),Map.of(),false,
                 Appearance.defaults(),StateStore.Tutorial.SKIPPED,false,UpdateSettings.defaults());
-        var updates=new Updates((uri,out,limit,cancel,progress) -> {
-            updateAttempts.incrementAndGet(); throw new IOException("Fixture is offline");
+        var updates=new Updates(new Updates.Source() {
+            private IOException offline() { updateAttempts.incrementAndGet(); return new IOException("Fixture is offline"); }
+            public java.util.List<String> folders() throws IOException { throw offline(); }
+            public long size(String folder,String file) throws IOException { throw offline(); }
+            public void copy(String folder,String file,java.io.OutputStream out,long limit,Updates.Cancel cancel,java.util.function.LongConsumer progress) throws IOException { throw offline(); }
         }, new Updates.Platform() {
             public void inspectAndMark(Path file) { throw new AssertionError("Unexpected install inspection"); }
             public void launch(Path file,String hash,long pid,Path data) { throw new AssertionError("Unexpected install"); }
@@ -233,7 +236,7 @@ public final class DialogPathsSmoke {
             }
         }
         waitFor(() -> updateAttempts.get()>0 && FxTestSupport.children(s).stream().anyMatch(n -> n instanceof Label l
-                && l.getText()!=null && l.getText().startsWith("Update check failed")),"synthetic update failure not surfaced");
+                && l.getText()!=null && l.getText().equals("The update folder cannot be reached.")),"an unreachable update folder is not reported as such");
         expect(fx(() -> button(s,"Update...").isDisabled()),"Update available after refused check");
         run(() -> p.select("Appearance"));
         minimum(s,"Settings"); inside(s,p.navigationList(),"Settings rail");
@@ -280,8 +283,6 @@ public final class DialogPathsSmoke {
         }
         expect(!modal("Cancel fixture",() -> Ui.confirm(w.stage(),"Cancel the synthetic test?","Cancel fixture"),
                 KeyCode.ESCAPE,0),"Escape accepted confirmation");
-        expect(modal("Text fixture",() -> Ui.input(w.stage(),"Text fixture","Synthetic text"),KeyCode.ESCAPE,0)==null,
-                "Escape accepted input");
         modal("Fish",() -> Ui.error(w.stage(),"Synthetic error; nothing was changed."),KeyCode.ENTER,0);
         run(() -> w.executeCommand("Keyboard reference"));
         waitFor(() -> w.tutorialPreferences()!=null && w.tutorialPreferences().category().equals("Keyboard Shortcuts"),
@@ -289,7 +290,6 @@ public final class DialogPathsSmoke {
         var editor=fx(() -> w.tutorialPreferences().dialog());
         dismiss(editor,() -> key(editor,KeyCode.ESCAPE),"Escape");
         run(() -> w.active().problem("Synthetic pane warning"));
-        modal("Last pane notice",() -> w.active().showLastNotice(),KeyCode.ESCAPE,0);
     }
     void forms() throws Exception {
         Layout layout=fx(w::currentLayout);
@@ -505,7 +505,7 @@ public final class DialogPathsSmoke {
                 "pane-relative zoom HUD missing");
         run(() -> {
             var a=w.appearanceSettings();
-            w.appearanceSettings(a.withLayout(a.outline(),new Appearance.PaneInfo(true,false,true,true,true,false,true,true,true,true)));
+            w.appearanceSettings(a.withLayout(a.outline(),new Appearance.PaneInfo(true,false,true,true,true,false,true,true,true)));
             w.active().problem("Synthetic pane error, hidden footer");
         });
         var notice=fx(() -> w.active().noticeOverlay());

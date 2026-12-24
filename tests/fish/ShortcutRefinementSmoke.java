@@ -46,7 +46,7 @@ public final class ShortcutRefinementSmoke {
             store.save(state);
             workspace=edt(() -> {
                 Workspace w=new Workspace(store,state,root.resolve("absent-credentials.ps1"),false,
-                        new Updates((uri,out,limit,cancel,progress) -> { throw new AssertionError("No HTTP"); },new Updates.Platform() {
+                        new Updates(UpdateShareFixture.forbidden("No update check in this fixture"),new Updates.Platform() {
                             @Override public void inspectAndMark(Path file) { throw new AssertionError("No installer"); }
                             @Override public void launch(Path file,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
                         }),(owner,message) -> false);

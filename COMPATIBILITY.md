@@ -263,7 +263,7 @@ physical keyboard/IME-layout acceptance or assistive-technology acceptance.
 ### Retained 0.7.1 maintenance behavior
 
 Retains persistent profile ordering and dependency-safe deletion, atomic active-workspace
-factory reset, bounded public-GitHub update checks/download integrity, native
+factory reset, bounded public-GitHub update checks/download integrity (or, from 0.11.0, a chosen update folder), native
 per-user setup and dismissible bordered notices. Format 11 retains existing
 version-10 Kerberos profiles; older binaries require a pre-upgrade backup.
 The default remains selected Kerberos 10.1.2.3:23 and offline until Connect.

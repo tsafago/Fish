@@ -114,6 +114,8 @@ public class TerminalView extends Region {
     private double cellWidth=9,cellHeight=18,originX=12,originY=10;
     double gridTop() { return originY; }
     private double geometryWidth=-1,geometryHeight=-1,geometryRefW=-1,geometryRefH=-1;
+    /** Corner radius of the selection box, in pixels at 100% scale. */
+    private static final double SELECTION_RADIUS=3;
     private double geometryDpiX=1,geometryDpiY=1,geometryZoom;
     private boolean geometryFit,revealQueued;
     private int surfaceDevX,surfaceDevY;
@@ -751,6 +753,42 @@ public class TerminalView extends Region {
         return visibleText(pane.screen(),anchor,end);
     }
 
+    /**
+     * What this pane displays, for printing; null while it has no host screen. A cell is taken exactly as it is
+     * shown: non-display fields and attribute positions are blank, so nothing hidden on screen reaches paper.
+     */
+    fish.print.ScreenSnapshot printSnapshot() {
+        Screen5250 screen=pane.screen();
+        if (screen==null) return null;
+        char[] text=plane(screen,PLANE_TEXT),colors=plane(screen,PLANE_COLOR);
+        char[] flags=plane(screen,PLANE_EXTENDED),attributes=plane(screen,PLANE_IS_ATTR_PLACE);
+        int rows=screen.getRows(),cols=screen.getColumns(),cells=rows*cols;
+        char[] shown=new char[cells];
+        byte[] ink=new byte[cells],marks=new byte[cells];
+        for (int pos=0;pos<cells;pos++) {
+            boolean hidden=attributes[pos]!=0 || (flags[pos]&EXTENDED_5250_NON_DSP)!=0;
+            int foreground=Math.min(15,colors[pos]&255),background=Math.min(15,colors[pos]>>8&255);
+            // Text in the background's own color cannot be seen on screen either.
+            shown[pos]=hidden || text[pos]<=' ' || (foreground==0 && background==0) ? ' ' : text[pos];
+            ink[pos]=(byte)(background!=0 ? background : foreground);
+            int mark=0;
+            if ((flags[pos]&EXTENDED_5250_UNDERLINE)!=0) mark|=fish.print.ScreenSnapshot.UNDERLINE;
+            if (!hidden && (flags[pos]&EXTENDED_5250_COL_SEP)!=0) mark|=fish.print.ScreenSnapshot.COLUMN_SEPARATOR;
+            if (background!=0) mark|=fish.print.ScreenSnapshot.REVERSE;
+            marks[pos]=(byte)mark;
+        }
+        Color[] palette=HostPalette.paper(pane.terminalPalette());
+        int[] paper=new int[16];
+        for (int i=0;i<16;i++) paper[i]=palette[i].getRGB()&0xffffff;
+        Rectangle2D place=null;
+        if (getScene()!=null && getWidth()>0 && getHeight()>0) {
+            ensureGeometry();
+            var grid=localToScene(new javafx.geometry.BoundingBox(originX,originY,colX(cols)/geometryDpiX,rowY(rows)/geometryDpiY));
+            place=new Rectangle2D.Double(grid.getMinX(),grid.getMinY(),grid.getWidth(),grid.getHeight());
+        }
+        return new fish.print.ScreenSnapshot(pane.profile().name(),rows,cols,shown,ink,marks,paper,face,place);
+    }
+
     public static String visibleText(Screen5250 screen,int anchor,int end) {
         if (screen==null) return "";
         char[] chars=plane(screen,PLANE_TEXT);
@@ -1200,7 +1238,7 @@ public class TerminalView extends Region {
         Color accent=Ui.color(ColorRole.CURSOR);
         Color edge=functionKeyEdge(accent);
         for (var hint:rendered.hints) {
-            if (selected(hint) || (!phase && hint.blinking())) continue;
+            if (!phase && hint.blinking()) continue;
             Rectangle cap=functionKeyCap(hint,cols);
             if (cap.width<4 || cap.height<4) continue;
             boolean pressed=enabled && hint==pressedFunctionKey;
@@ -1263,7 +1301,7 @@ public class TerminalView extends Region {
         LabelInk[] labels=new LabelInk[rendered.hints.size()];
         for (int i=0;i<labels.length;i++) {
             var hint=rendered.hints.get(i);
-            if (selected(hint) || (!visiblePhase && hint.blinking())) continue;
+            if (!visiblePhase && hint.blinking()) continue;
             Rectangle cap=functionKeyCap(hint,cols);
             if (cap.width<4 || cap.height<4) continue;
             int baseline=(int)Math.rint(cap.y+(cap.height-1)/2.0+capital/2.0+.5);
@@ -1652,7 +1690,7 @@ public class TerminalView extends Region {
         ink.setColor(Ui.color(ColorRole.CURSOR));
         ink.setComposite(java.awt.AlphaComposite.SrcOver.derive(FUNCTION_KEY_TINT));
         for (var hint:rendered.hints) {
-            if (selected(hint) || (!visiblePhase && hint.blinking())) continue;
+            if (!visiblePhase && hint.blinking()) continue;
             Rectangle cap=functionKeyCap(hint,cols);
             if (cap.width>=4 && cap.height>=4 && clip.intersects(cap)) {
                 int radius=Math.min(8,cap.height/2);
@@ -1676,10 +1714,16 @@ public class TerminalView extends Region {
             int x0=colX(c0),y0=rowY(r0);
             int width=colX(c1)-x0,height=rowY(r1)-y0;
             Color fill=Ui.color(ColorRole.TERMINAL_SELECTION);
-            cells.setColor(fill);
-            cells.fillRect(x0,y0,width,height);
+            // Lightly rounded: the outline is the outer shape and the fill sits one pixel inside it. Function keys
+            // are painted after this and keep their caps, so a selection passes behind them.
+            int arc=Math.max(4,(int)Math.round(SELECTION_RADIUS*2*geometryDpiY));
+            Object smoothing=cells.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+            cells.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
             cells.setColor(new Color(ColorTheme.mix(fill.getRGB(),Ui.color(ColorRole.CURSOR).getRGB(),.34)));
-            cells.drawRect(x0,y0,width-1,height-1);
+            cells.fillRoundRect(x0,y0,width,height,arc,arc);
+            cells.setColor(fill);
+            cells.fillRoundRect(x0+1,y0+1,width-2,height-2,Math.max(0,arc-2),Math.max(0,arc-2));
+            cells.setRenderingHint(RenderingHints.KEY_ANTIALIASING,smoothing);
         }
     }
 

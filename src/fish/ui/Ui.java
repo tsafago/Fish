@@ -510,8 +510,6 @@ public final class Ui {
                 -fish-bg: %s;
                 -fish-panel: %s;
                 -fish-field: %s;
-                -fish-field-face: __FIELD_SURFACE__;
-                -fish-hover-face: __HOVER_SURFACE__;
                 -fish-dialog: %s;
                 -fish-text: %s;
                 -fish-muted: %s;
@@ -603,7 +601,7 @@ public final class Ui {
                 -fx-text-fill: -fish-text;
             }
             .button, .toggle-button {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
                 -fx-text-fill: -fish-text;
@@ -611,13 +609,13 @@ public final class Ui {
                 -fx-cursor: hand;
             }
             .button:hover, .toggle-button:hover {
-                -fx-background-color: -fish-divider, -fish-hover-face;
+                -fx-background-color: -fish-divider, -fish-hover;
             }
             .button:armed, .toggle-button:armed, .toggle-button:selected {
                 -fx-background-color: -fish-focus, -fish-pressed;
             }
             .button:focused, .toggle-button:focused {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .button:default {
                 -fx-background-color: -fish-focus, -fish-selection;
@@ -635,7 +633,10 @@ public final class Ui {
                 -fx-background-color: transparent;
                 -fx-background-insets: 0;
                 -fx-background-radius: 4;
-                -fx-padding: 4 6 4 6;
+                -fx-border-color: transparent;
+                -fx-border-width: 1;
+                -fx-border-radius: 4;
+                -fx-padding: 3;
             }
             .fish-icon-button:hover {
                 -fx-background-color: -fish-hover;
@@ -643,9 +644,8 @@ public final class Ui {
             .fish-icon-button:armed {
                 -fx-background-color: -fish-pressed;
             }
-            .fish-icon-button:focused {
-                -fx-border-color: transparent transparent -fish-focus transparent;
-                -fx-border-width: 0 0 __PX__ 0;
+            .fish-icon-button:focus-visible {
+                -fx-border-color: -fish-focus;
             }
             .fish-chrome-button {
                 -fx-background-color: transparent;
@@ -669,7 +669,7 @@ public final class Ui {
                 -fx-background-color: -fish-error;
             }
             .text-field, .password-field, .text-area {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
                 -fx-text-fill: -fish-text;
@@ -678,20 +678,20 @@ public final class Ui {
                 -fx-highlight-text-fill: -fish-selection-text;
             }
             .text-field:focused, .password-field:focused, .text-area:focused {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .text-area .content {
                 -fx-background-color: transparent;
                 -fx-background-radius: 3;
             }
             .fish-field-box {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
                 -fx-padding: 0 3 0 8;
             }
             .fish-field-box:focus-within {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .fish-field-box:disabled {
                 -fx-opacity: 0.6;
@@ -708,18 +708,18 @@ public final class Ui {
                 -fx-background-radius: 5, 4;
             }
             .invalid-field {
-                -fx-background-color: -fish-error, -fish-field-face !important;
+                -fx-background-color: -fish-error, -fish-field !important;
             }
             .combo-box-base {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
             }
             .combo-box-base:hover {
-                -fx-background-color: -fish-divider, -fish-hover-face;
+                -fx-background-color: -fish-divider, -fish-hover;
             }
             .combo-box-base:focused {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .combo-box .list-cell {
                 -fx-text-fill: -fish-text;
@@ -727,7 +727,7 @@ public final class Ui {
                 -fx-padding: 4 8 4 8;
             }
             .combo-box-popup .list-view {
-                -fx-background-color: -fish-divider, __MENU_SURFACE__;
+                -fx-background-color: -fish-divider, __MENU__;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 5, 4;
                 -fx-padding: 3;
@@ -931,13 +931,13 @@ public final class Ui {
                 -fx-padding: 5 10 5 10;
             }
             .list-view, .table-view {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
                 -fx-table-cell-border-color: -fish-divider;
             }
             .list-view:focused, .table-view:focused {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .list-cell {
                 -fx-background-color: transparent;
@@ -1039,7 +1039,7 @@ public final class Ui {
                 -fx-font-family: "Segoe UI Semibold";
                 -fx-font-weight: normal;
             }
-            .fish-settings .fish-topic-summary, .fish-settings .fish-profile-address, .fish-settings .fish-shortcut-sign-in {
+            .fish-settings .fish-topic-summary, .fish-settings .fish-shortcut-sign-in {
                 -fx-font-size: 11px;
                 -fx-text-fill: -fish-muted;
             }
@@ -1096,7 +1096,7 @@ public final class Ui {
                 -fx-font-size: 11px;
             }
             .fish-settings .fish-setting-sample {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 6, 5;
                 -fx-padding: 0 10;
@@ -1127,7 +1127,7 @@ public final class Ui {
                 -fx-label-padding: 0;
             }
             .fish-settings .fish-setting-switch > .box {
-                -fx-background-color: -fish-muted, -fish-field-face;
+                -fx-background-color: -fish-muted, -fish-field;
                 -fx-background-insets: 0, 1;
                 -fx-background-radius: 10;
                 -fx-padding: 3 11;
@@ -1211,7 +1211,7 @@ public final class Ui {
                 -fx-text-fill: -fish-selection-text;
             }
             .fish-settings .button.fish-primary-action:hover, .fish-settings .button.fish-primary-action:focused {
-                -fx-background-color: -fish-focus, -fish-hover-face;
+                -fx-background-color: -fish-focus, -fish-hover;
                 -fx-text-fill: -fish-text;
             }
             .fish-settings .button.fish-primary-action:armed {
@@ -1227,11 +1227,11 @@ public final class Ui {
             }
             .fish-spectrum-field {
                 -fx-padding: 5;
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
             }
             .fish-spectrum-field:focus-within {
-                -fx-background-color: -fish-focus, -fish-field-face;
+                -fx-background-color: -fish-focus, -fish-field;
             }
             .fish-spectrum {
                 -fish-primary-ink: -fish-focus;
@@ -1239,7 +1239,7 @@ public final class Ui {
                 -fx-cursor: hand;
                 /* The gradient belongs to the whole strip, so it fills its box edge to edge. Red at both ends
                    covers the half handle width by which SliderSkin insets the 0-360 range. */
-                -fx-background-color: linear-gradient(to right, #ed4242 0%%, #ed4242 1.5%%, #eded42 17.7%%, #42ed42 33.8%%, #42eded 50%%, #4242ed 66.2%%, #ed42ed 82.3%%, #ed4242 98.5%%, #ed4242 100%%);
+                -fx-background-color: linear-gradient(to right, #ff2626 0%%, #ff2626 1.5%%, #ffff26 17.7%%, #26ff26 33.8%%, #26ffff 50%%, #2626ff 66.2%%, #ff26ff 82.3%%, #ff2626 98.5%%, #ff2626 100%%);
                 -fx-background-radius: 3;
             }
             .fish-spectrum .track {
@@ -1258,6 +1258,34 @@ public final class Ui {
             .fish-spectrum:focused .thumb {
                 -fx-background-color: -fish-focus, #29343a, white, -fish-primary-ink;
                 -fx-background-insets: -2, 0, 1, 2;
+            }
+            .fish-key-capture {
+                -fx-background-color: -fish-divider, -fish-field;
+                -fx-background-insets: 0, __PX__;
+                -fx-background-radius: 8, 7;
+                -fx-padding: 14 16;
+                -fx-min-height: 104;
+            }
+            .fish-key-capture:focused {
+                -fx-background-color: -fish-focus, -fish-field;
+            }
+            .fish-key-capture-text {
+                -fx-font-size: 20px;
+                -fx-text-fill: -fish-muted;
+            }
+            .fish-key-capture.recorded .fish-key-capture-text {
+                -fx-font-family: "Segoe UI Semibold";
+                -fx-text-fill: -fish-text;
+            }
+            .fish-print-preview {
+                -fx-background-color: -fish-divider, -fish-panel;
+                -fx-background-insets: 0, __PX__;
+                -fx-background-radius: 6, 5;
+                -fx-padding: 14;
+            }
+            .fish-print-page {
+                -fx-background-color: -fish-divider, white;
+                -fx-background-insets: -__PX__, 0;
             }
             .fish-settings-body > .fish-section-title {
                 -fx-font-size: 14px;
@@ -1322,7 +1350,7 @@ public final class Ui {
                 -fx-background-color: transparent;
             }
             .fish-markdown-view.scroll-pane {
-                -fx-background-color: -fish-divider, -fish-field-face;
+                -fx-background-color: -fish-divider, -fish-field;
                 -fx-background-insets: 0, __PX__;
                 -fx-background-radius: 4, 3;
                 -fx-padding: __PX__;
@@ -1421,9 +1449,8 @@ public final class Ui {
         int pill=pillColor();
         String css = cssTemplate
                 .replace("__SURFACE__",surfacePaint(ColorRole.DIALOG))
-                .replace("__FIELD_SURFACE__",surfacePaint(ColorRole.FIELD))
-                .replace("__HOVER_SURFACE__",surfacePaint(ColorRole.HOVER))
                 .replace("__MENU_SURFACE__",surfacePaint(ColorRole.MENU))
+                .replace("__MENU__",hex(ColorRole.MENU))
                 .replace("__PILL__",rgbHex(pill))
                 .replace("__PILL_JOIN__",rgbHex(ColorTheme.mix(pill,0,.55)))
                 .replace("__RAIL__",surfacePaint(ColorRole.PANEL))
@@ -1451,6 +1478,8 @@ public final class Ui {
 
     private static int shade(int base) { return ColorTheme.mix(base,0,theme.dark ? .22 : .055); }
 
+    /** The paint of a window surface: the dialog body, the Settings rail and menus. Fields, buttons, lists and the
+     *  drop-down of a field are controls and always keep one flat color, so the gradient never runs through them. */
     private static String surfacePaint(ColorRole role) {
         if (!gradients()) return hex(role);
         int base=colors.rgb(role);
@@ -1572,8 +1601,8 @@ public final class Ui {
         b.getStyleClass().add("fish-icon-button");
         b.setTooltip(new Tooltip(accessibleName));
         b.setAccessibleText(accessibleName);
-        b.setMinSize(25, 24);
-        b.setPrefSize(25, 24);
+        b.setMinSize(24, 24);
+        b.setPrefSize(24, 24);
         b.setOnAction(e -> action.run());
         return b;
     }
@@ -1770,19 +1799,6 @@ public final class Ui {
 
     public static void error(Window owner, String message) {
         runOnFx(() -> message(owner, message, "Fish"));
-    }
-
-    public static String input(Window owner, String title, String message) {
-        String[] result = {null};
-        runOnFx(() -> {
-            TextField field = new TextField();
-            field.setPrefColumnCount(28);
-            Label label = new Label(message);
-            label.setLabelFor(field);
-            VBox box = new VBox(10, label, field);
-            if (prompt(owner, title, box, "Send", true)) result[0] = field.getText();
-        });
-        return result[0];
     }
 
     private static Node messageNode(String text) {

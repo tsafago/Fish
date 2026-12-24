@@ -957,20 +957,23 @@ public final class DpiAndLatencySmoke {
         check(!Appearance.defaults().reducedMotion(),
                 "Fresh Appearance.defaults().reducedMotion() is false.");
 
-        // 3a. Updates.select allows cross-minor and cross-major updates cleanly.
-        String sampleReleasesJson = fish.model.ConfigSchema.json(List.of(
-                fish.update.MaintenanceSmoke.release("0.9.0", true),
-                fish.update.MaintenanceSmoke.release("0.10.2", false),
-                fish.update.MaintenanceSmoke.release("1.3.0", false),
-                fish.update.MaintenanceSmoke.release("2.0.0", true)));
-        byte[] sampleBytes = sampleReleasesJson.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        var currentVer = fish.update.Updates.Version.parse("0.9.0");
-        var allSelected = fish.update.Updates.select(sampleBytes, currentVer, fish.model.UpdateSettings.Channel.PREVIEW_PATCHES);
-        check(allSelected.isPresent() && allSelected.get().version().equals(fish.update.Updates.Version.parse("2.0.0")),
-                "PREVIEW_PATCHES ('All releases (including betas)') selects 2.0.0 across major versions.");
-        var stableSelected = fish.update.Updates.select(sampleBytes, currentVer, fish.model.UpdateSettings.Channel.STABLE);
-        check(stableSelected.isPresent() && stableSelected.get().version().equals(fish.update.Updates.Version.parse("1.3.0")),
-                "STABLE ('Stable releases') selects 1.3.0 across major versions while skipping 2.0.0 preview.");
+        // 3a. Updates are offered across minor and major versions, from an update folder.
+        Path share = Files.createDirectory(root.resolve("update-share"));
+        fish.update.UpdateShareFixture.publish(share, "0.9.0", true);
+        fish.update.UpdateShareFixture.publish(share, "0.10.2", false);
+        fish.update.UpdateShareFixture.publish(share, "1.3.0", false);
+        fish.update.UpdateShareFixture.publish(share, "2.0.0", true);
+        try (var service = new fish.update.Updates(fish.update.Updates.at(share), new fish.update.Updates.Platform() {
+            @Override public void inspectAndMark(Path file) { throw new AssertionError("No installer"); }
+            @Override public void launch(Path file, String hash, long pid, Path data) { throw new AssertionError("No installer"); }
+        })) {
+            var allSelected = service.check("0.9.0", fish.model.UpdateSettings.Channel.PREVIEW_PATCHES, new fish.update.Updates.Cancel());
+            check(allSelected.isPresent() && allSelected.get().version().equals(fish.update.Updates.Version.parse("2.0.0")),
+                    "PREVIEW_PATCHES ('All releases (including betas)') selects 2.0.0 across major versions.");
+            var stableSelected = service.check("0.9.0", fish.model.UpdateSettings.Channel.STABLE, new fish.update.Updates.Cancel());
+            check(stableSelected.isPresent() && stableSelected.get().version().equals(fish.update.Updates.Version.parse("1.3.0")),
+                    "STABLE ('Stable releases') selects 1.3.0 across major versions while skipping 2.0.0 preview.");
+        }
 
         // 6a. StateStore format 20 round-trips reducedMotion=true and migrates format 19 cleanly.
         Path rmDir = Files.createDirectory(root.resolve("rm-store"));
@@ -1132,13 +1135,13 @@ public final class DpiAndLatencySmoke {
                 pRoot.applyCss();
                 pRoot.layout();
                 var charcoalFace = notes.getBackground().getFills().getLast().getFill();
-                check(charcoalFace instanceof javafx.scene.paint.LinearGradient && notes.contentBox().getBackground()==null,
-                        "Notes share one uninterrupted Charcoal field gradient.");
+                check(charcoalFace instanceof javafx.scene.paint.Color && notes.contentBox().getBackground()==null,
+                        "Notes share one flat Charcoal field face.");
                 Ui.applyTheme(AppTheme.Paper);
                 pRoot.applyCss();
                 pRoot.layout();
                 var paperFace = notes.getBackground().getFills().getLast().getFill();
-                check(!paperFace.equals(charcoalFace) && paperFace instanceof javafx.scene.paint.LinearGradient,
+                check(!paperFace.equals(charcoalFace) && paperFace instanceof javafx.scene.paint.Color,
                         "Switching to Paper live-themes the release notes surface.");
                 Ui.applyTheme(AppTheme.Charcoal);
                 pRoot.applyCss();

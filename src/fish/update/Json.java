@@ -15,7 +15,7 @@ final class Json {
         return value;
     }
     private void space() { while (index<text.length() && " \r\n\t".indexOf(text.charAt(index))>=0) index++; }
-    private IOException invalid() { return new IOException("Invalid or oversized GitHub release JSON."); }
+    private IOException invalid() { return new IOException("Invalid or oversized release JSON."); }
     private char next() throws IOException { if (index>=text.length()) throw invalid(); return text.charAt(index++); }
     private Object value(int depth) throws IOException {
         if (depth>32 || ++nodes>100_000) throw invalid();

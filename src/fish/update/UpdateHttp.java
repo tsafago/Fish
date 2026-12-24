@@ -10,6 +10,7 @@ import java.util.concurrent.*;
 import java.util.function.LongConsumer;
 import fish.Main;
 
+/** GitHub over HTTPS: the releases feed and the files of one release, and nothing a response could redirect it to. */
 final class UpdateHttp implements Updates.Transport {
     private HttpClient client;
     private boolean closed;
@@ -95,7 +96,7 @@ final class UpdateHttp implements Updates.Transport {
     }
     private static void close(InputStream stream) {
         try { stream.close(); }
-        catch (IOException e) { System.getLogger(UpdateHttp.class.getName()).log(System.Logger.Level.DEBUG,"Cancelled update stream: "+e.getMessage()); }
+        catch (IOException e) { fish.Log.detail(UpdateHttp.class,"Cancelled update stream: "+e.getMessage()); }
     }
     @Override public synchronized void close() { closed=true; deadlines.shutdownNow(); if (client!=null) client.shutdownNow(); }
 }

@@ -3,7 +3,6 @@ package org.tn5250j;
 import java.awt.Toolkit;
 import java.util.Properties;
 import java.util.function.Consumer;
-import fish.ui.Ui;
 import org.tn5250j.framework.tn5250.Screen5250;
 import org.tn5250j.framework.tn5250.tnvt;
 
@@ -38,7 +37,7 @@ public final class Session5250 {
         throw new IllegalStateException("Host command scanning is disabled.");
     }
     public void signalBell() { Toolkit.getDefaultToolkit().beep(); }
-    public String showSystemRequest() {
-        return Ui.input(null,name+" - System Request","System Request (empty sends the host request):");
-    }
+    /** System Request goes to the host at once with no option: the record an empty answer to the former prompt
+     *  sent. Nothing is asked here first; what follows is whatever the host shows. */
+    public String showSystemRequest() { return ""; }
 }

@@ -66,6 +66,16 @@
       "title": "Close pane"
     },
     {
+      "default": "ctrl P",
+      "hostAction": null,
+      "title": "Print active pane..."
+    },
+    {
+      "default": "",
+      "hostAction": null,
+      "title": "Print all panes..."
+    },
+    {
       "default": "ctrl TAB",
       "hostAction": null,
       "title": "Next pane"
@@ -159,11 +169,6 @@
       "default": "",
       "hostAction": null,
       "title": "Connect panes on startup"
-    },
-    {
-      "default": "",
-      "hostAction": null,
-      "title": "Last pane notice..."
     },
     {
       "default": "ctrl alt M",
@@ -931,7 +936,7 @@
     },
     "clickableFunctionKeys": {
       "constraints": "Show experimental mouse targets on standalone F1-F24 labels in visible, protected host text.",
-      "default": false,
+      "default": true,
       "type": "boolean"
     },
     "clickableLinks": {
@@ -970,7 +975,7 @@
       "type": "boolean"
     },
     "info.connection": {
-      "constraints": "true or false; hidden/empty information rows reserve no band.",
+      "constraints": "Retired in 0.11 and written false; the footer's status and info.footerDevice show these once. true in an older file is read as info.footerDevice for device and ignored for connection.",
       "default": false,
       "type": "boolean"
     },
@@ -980,7 +985,7 @@
       "type": "boolean"
     },
     "info.device": {
-      "constraints": "true or false; hidden/empty information rows reserve no band.",
+      "constraints": "Retired in 0.11 and written false; the footer's status and info.footerDevice show these once. true in an older file is read as info.footerDevice for device and ignored for connection.",
       "default": false,
       "type": "boolean"
     },
@@ -995,7 +1000,7 @@
       "type": "boolean"
     },
     "info.footerDevice": {
-      "constraints": "true or false; hidden/empty information rows reserve no band.",
+      "constraints": "true or false; the device name in the footer: the name the host assigned, or the requested name until it does.",
       "default": true,
       "type": "boolean"
     },
@@ -1011,7 +1016,7 @@
     },
     "info.insert": {
       "constraints": "true or false; hidden/empty information rows reserve no band.",
-      "default": false,
+      "default": true,
       "type": "boolean"
     },
     "info.profile": {
@@ -1089,13 +1094,18 @@
         "STABLE"
       ]
     },
+    "updates.folder": {
+      "constraints": "Empty: updates come from GitHub releases. Otherwise the full path of an update folder (C:\\Updates or \\\\server\\share\\Updates) holding one folder per version, each with that version's setup program and release.json. Fish then looks only there and never falls back to GitHub. Omitted from the file when empty.",
+      "default": "",
+      "type": "folder-path-or-empty"
+    },
     "updates.ignoredVersion": {
       "constraints": "Exact X.Y.Z hidden only from startup notices. Manual checks ignore this preference.",
       "default": "",
       "type": "numeric-version-or-empty"
     },
     "updates.startup": {
-      "constraints": "Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent.",
+      "constraints": "Bounded nonblocking check for a newer release: on GitHub, or in updates.folder when that is set. Errors stay quiet on startup. Download/install always requires explicit consent.",
       "default": true,
       "type": "boolean"
     },

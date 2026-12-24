@@ -46,7 +46,8 @@ public final class ProfilesEditor extends BorderPane {
     private final Button retry,discard,add;
     private static final PseudoClass DROP_ABOVE=PseudoClass.getPseudoClass("drop-above"),DROP_BELOW=PseudoClass.getPseudoClass("drop-below");
     private Profile dragged;
-    private final Set<UUID> seedColors=new HashSet<>();
+    /** Profiles whose terminal color was chosen by hand while this page was open; renaming one never changes its color. */
+    private final Set<UUID> handPicked=new HashSet<>();
     private Profile selected,credentialOrigin;
     private boolean loading,dirty,loginChanges,saving,credentialSaving,credentialFailure,passwordModeInitialized;
     private long generation;
@@ -62,22 +63,18 @@ public final class ProfilesEditor extends BorderPane {
         list.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
         list.setAccessibleText("Saved workstation profiles");
         list.getStyleClass().add("fish-profile-list");
-        list.setFixedCellSize(46);
+        list.setFixedCellSize(36);
         list.setMinHeight(96);
         list.setCellFactory(ignored -> new ListCell<>() {
             private final Label label=new Label();
-            private final Label address=new Label();
-            private final VBox identity=new VBox(1,label,address);
             private final Button remove=Ui.iconButton("Delete profile","trash",ColorRole.MUTED,() -> { if (getItem()!=null) delete(getItem()); });
-            private final HBox row=new HBox(6,identity,remove);
+            private final HBox row=new HBox(6,label,remove);
             {
                 row.setAlignment(Pos.CENTER_LEFT);
-                identity.setAlignment(Pos.CENTER_LEFT);
-                identity.setMinWidth(0);
-                identity.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(identity,Priority.ALWAYS);
+                label.setMinWidth(0);
+                label.setMaxWidth(Double.MAX_VALUE);
+                HBox.setHgrow(label,Priority.ALWAYS);
                 label.getStyleClass().add("fish-setting-label");
-                address.getStyleClass().add("fish-profile-address");
                 remove.getStyleClass().add("fish-profile-delete");
                 // Shown for the row under the pointer, and for the keyboard-focused row.
                 remove.visibleProperty().bind(Bindings.createBooleanBinding(() ->
@@ -108,9 +105,8 @@ public final class ProfilesEditor extends BorderPane {
                 setGraphic(empty || value==null ? null : row);
                 if (!empty && value!=null) {
                     label.setText(value.name());
-                    address.setText(value.host().isBlank() ? "No address set" : value.host());
                     remove.setAccessibleText("Delete "+value.name());
-                    setAccessibleText(value.name()+", "+address.getText());
+                    setAccessibleText(value.name());
                 }
             }
         });
@@ -164,7 +160,7 @@ public final class ProfilesEditor extends BorderPane {
 
         terminalColors.valueProperty().addListener((o,old,value) -> {
             if (loading || value==null) return;
-            seedColors.remove(selected.id());
+            handPicked.add(selected.id());
             if (Preferences.CUSTOM_COLOR.equals(value)) {
                 if (customTerminalColor==null) customTerminalColor=Profile.formatCustomColor(
                         HostPalette.primaryPreviewRgb(selected.terminalPalette(workspace.appearanceSettings())));
@@ -334,7 +330,7 @@ public final class ProfilesEditor extends BorderPane {
 
     private void terminalColorChanged(String hex) {
         if (loading) return;
-        seedColors.remove(selected.id());
+        handPicked.add(selected.id());
         customTerminalColor=hex;
         terminalPreview.show(hex,paletteOverridden);
         if (!Preferences.CUSTOM_COLOR.equals(terminalColors.getValue())) {
@@ -490,7 +486,6 @@ public final class ProfilesEditor extends BorderPane {
         try {
             loading=true;
             workspace.putProfile(profile);
-            if (!copy) seedColors.add(profile.id());
             refreshList(profile);
             changed();
             name.requestFocus(); name.selectAll();
@@ -523,14 +518,27 @@ public final class ProfilesEditor extends BorderPane {
     }
 
     private void delete(Profile target) {
-        if (commitLogin() || credentialSaving || !discardChanges()) return;
+        if (credentialSaving) return;
         try {
             workspace.validateDeleteProfile(target.id());
-            if (!Ui.confirm(getScene()==null ? workspace.stage() : getScene().getWindow(),
-                    "Delete \""+target.name()+"\"?\nPanes using it will disconnect and select another profile. Saved passwords are kept.","Delete profile")) return;
+            boolean current=target.id().equals(selected.id());
+            // Edits to the profile being deleted go with it. Deleting another one leaves the open form as it is,
+            // unless that profile took its sign-in from the one deleted and so changed with it.
+            Profile before=current ? null : currentProfile();
             workspace.deleteProfile(target.id());
-            seedColors.remove(target.id());
-            refreshList(currentOrFirst());
+            handPicked.remove(target.id());
+            if (current || !currentProfile().equals(before)) {
+                dirty=loginChanges=false;
+                refreshList(currentOrFirst());
+            } else {
+                loading=true;
+                try {
+                    items.setAll(workspace.profileList());
+                    list.getSelectionModel().select(selected);
+                    loginFrom.getItems().removeIf(source -> source instanceof Profile p && p.id().equals(target.id()));
+                }
+                finally { loading=false; }
+            }
             changed();
             list.requestFocus();
         } catch (IllegalArgumentException e) {
@@ -557,7 +565,10 @@ public final class ProfilesEditor extends BorderPane {
         if (Objects.equals(palette,selected.theme())) palette=p.theme();
         else if (!p.theme().equals(selected.theme()))
             throw new IllegalArgumentException("Terminal colors changed elsewhere. Discard edits to reload this profile.");
-        if (seedColors.contains(p.id()) && p.theme().equals(selected.theme())) palette=Profile.seedPalette(name.getText());
+        // A color named in the profile's name is followed for as long as the color is still the one its name gave it
+        // ("Use default" for a name that names none). A color chosen by hand is someone's decision and stays.
+        if (!handPicked.contains(p.id()) && p.theme().equals(selected.theme()) && p.theme().equals(Profile.seedPalette(p.name())))
+            palette=Profile.seedPalette(name.getText());
         String effect=terminalEffect.getValue();
         if (Objects.equals(effect,selected.effect())) effect=p.effect();
         else if (!p.effect().equals(selected.effect()))

@@ -244,7 +244,7 @@ public final class Workspace {
     private final MenuBar menuBar;
     private ContextMenu openPopup;
     private final HBox toolsBox;
-    private Menu sessionMenu,editMenu,insertsMenu,panesMenu,viewMenu,hostMenu,helpMenu;
+    private Menu sessionMenu,editMenu,insertsMenu,panesMenu,viewMenu,helpMenu;
     private List<MenuItem> normalEditItems=List.of(),kioskEditItems=List.of();
     private MenuItem exitKioskItem;
     private boolean personalKiosk;
@@ -1949,7 +1949,7 @@ public final class Workspace {
             }
         } else {
             editMenu.getItems().setAll(normalEditItems);
-            menuBar.getMenus().setAll(sessionMenu,editMenu,insertsMenu,panesMenu,viewMenu,hostMenu,helpMenu);
+            menuBar.getMenus().setAll(sessionMenu,editMenu,insertsMenu,panesMenu,viewMenu,helpMenu);
             if (toolsBox!=null) {
                 toolsBox.setVisible(true);
                 toolsBox.setManaged(true);
@@ -1963,6 +1963,19 @@ public final class Workspace {
         constrainWindow();
         shell.requestLayout();
     }
+
+    private fish.print.Spooler spooler=fish.print.Spooler.system();
+    private PrintDialog printDialog;
+    /** Fixtures print to a stand-in; nothing they do reaches a Windows printer. */
+    void printWith(fish.print.Spooler value) { spooler=Objects.requireNonNull(value); }
+
+    /** Opens the print options for one pane, or for every pane that shows a host screen. Nothing is printed until Print is chosen there. */
+    void print(SessionPane pane,boolean all) {
+        if (kioskActive() || closing || pane==null) return;
+        if (printDialog!=null && printDialog.stage.isShowing()) { printDialog.stage.toFront(); return; }
+        printDialog=PrintDialog.open(this,pane,all,spooler);
+    }
+    PrintDialog printDialog() { return printDialog; }
 
     private void hostKeys() {
         ComboBox<KeyMnemonic> keys=new ComboBox<>(FXCollections.observableArrayList(Keymap.hostActions()));
@@ -2031,7 +2044,10 @@ public final class Workspace {
         for (KeyMnemonic key:List.of(KeyMnemonic.ENTER,KeyMnemonic.FIELD_EXIT,KeyMnemonic.FIELD_PLUS,KeyMnemonic.FIELD_MINUS,
                 KeyMnemonic.CLEAR,KeyMnemonic.HELP,KeyMnemonic.PAGE_UP,KeyMnemonic.PAGE_DOWN))
             action(inserts,key.name().replace('_',' '),() -> active.send(key)).hostKey=key;
+        // The keys that recover or interrupt a session, and the way to every other host key, share the last section.
         inserts.getItems().add(new SeparatorMenuItem());
+        for (KeyMnemonic key:List.of(KeyMnemonic.RESET,KeyMnemonic.ATTN,KeyMnemonic.SYSREQ))
+            action(inserts,key.name(),() -> active.send(key)).hostKey=key;
         action(inserts,"Send host key...",this::hostKeys);
 
         Menu layoutMenu=menu(bar,"Panes");
@@ -2041,6 +2057,9 @@ public final class Workspace {
         layoutMenu.getItems().add(new SeparatorMenuItem());
         action(layoutMenu,"Next pane",() -> cycle(1));
         action(layoutMenu,"Previous pane",() -> cycle(-1));
+        layoutMenu.getItems().add(new SeparatorMenuItem());
+        action(layoutMenu,"Print active pane...",() -> print(active,false));
+        action(layoutMenu,"Print all panes...",() -> print(active,true));
         // Keep persisted command IDs and custom chords without exposing a layout library.
         action(null,"Save layout to profile",() -> preferences("General"));
         action(null,"Restore profile layout",this::restoreProfileLayout);
@@ -2061,21 +2080,6 @@ public final class Workspace {
                 () -> active!=null && !closing && !KioskMode.isEnabled(),"theme gradient rainbow animated flowing effect");
         commands.add(flux);
 
-        Menu host=menu(bar,"Host");
-        this.hostMenu=host;
-        for (KeyMnemonic key:List.of(KeyMnemonic.RESET,KeyMnemonic.ATTN,KeyMnemonic.SYSREQ)) {
-            action(host,key.name(),() -> active.send(key)).hostKey=key;
-        }
-        host.getItems().add(new SeparatorMenuItem());
-        action(host,"Last pane notice...",() -> active.showLastNotice());
-        if (Boolean.getBoolean(fish.Main.NOTICE_DIAGNOSTICS_PROPERTY)) {
-            MenuItem diagnostic=new MenuItem("Startup notice diagnostic...");
-            diagnostic.setOnAction(event -> {
-                if (active!=null && !closing && !KioskMode.isEnabled()) active.showStartupNoticeDiagnostic();
-            });
-            host.getItems().add(diagnostic);
-        }
-
         Menu help=menu(bar,"Help");
         this.helpMenu=help;
         Menu tutorials=new Menu("Tutorials");
@@ -2090,6 +2094,13 @@ public final class Workspace {
         });
         help.getItems().add(guideCommand.createMenuItem("Quick guide"));
         action(help,"Keyboard reference",() -> preferences("Keyboard Shortcuts"));
+        if (Boolean.getBoolean(fish.Main.NOTICE_DIAGNOSTICS_PROPERTY)) {
+            MenuItem diagnostic=new MenuItem("Startup notice diagnostic...");
+            diagnostic.setOnAction(event -> {
+                if (active!=null && !closing && !KioskMode.isEnabled()) active.showStartupNoticeDiagnostic();
+            });
+            help.getItems().addAll(new SeparatorMenuItem(),diagnostic);
+        }
 
         for (int i=1;i<=24;i++) {
             KeyMnemonic key=KeyMnemonic.valueOf("PF"+i);
@@ -2137,17 +2148,17 @@ public final class Workspace {
             case "Paste into fields" -> "clipboard paste insert text";
             case "RESET" -> "unlock recover input error hung stuck";
             case "Reconnect" -> "retry connect restart session";
+            case "Print active pane...","Print all panes..." -> "printer paper hard copy screen page";
             default -> "";
         };
         AppCommand action=new AppCommand(text,(menu==null ? "Fish" : menu.getText())+" / "+text,Shortcuts.defaultStroke(text),command,() -> {
             if (closing || settingsSaving()) return false;
-            if (kioskActive() && !isAllowedInKiosk(text,null)
-                    && !(menu!=null && (menu.getText().equals("Host") || menu.getText().equals("Inserts")) && !text.equals("Last pane notice...")))
+            if (kioskActive() && !isAllowedInKiosk(text,null) && !(menu!=null && menu.getText().equals("Inserts")))
                 return false;
             if (text.equals("Add pane")) return panes.size()<Layout.MAX_PANES;
             if (List.of("Profiles...","New window","Saved layouts / shortcuts...","Quit","Appearance...","Theme designer...","Fonts...","Pane information...","Window and focus...","Keyboard reference",
                     "Shortcuts...","Full manual / Getting Started",
-                    "Getting started tutorial","Application settings...","Check for updates...","Last pane notice...",Shortcuts.SETTINGS).contains(text)
+                    "Getting started tutorial","Application settings...","Check for updates...",Shortcuts.SETTINGS).contains(text)
                     || text.startsWith("Tutorial:")) return true;
             if (active==null) return false;
             if (text.startsWith("Insert ") && connectionProfile(active.profile()).authentication()==Profile.Authentication.KERBEROS)
@@ -2155,10 +2166,11 @@ public final class Workspace {
             if (text.equals("Insert profile username") && connectionProfile(active.profile()).username().isEmpty()) return false;
             if (text.equals("Insert remembered password") && (!connectionProfile(active.profile()).rememberPassword()
                     || connectionProfile(active.profile()).username().isEmpty())) return false;
-            if (text.equals("Copy selection / screen")) return active.screen()!=null;
+            if (text.equals("Copy selection / screen") || text.equals("Print active pane...")) return active.screen()!=null;
+            if (text.equals("Print all panes...")) return panes.values().stream().anyMatch(pane -> pane.screen()!=null);
             if (List.of("Next pane","Previous pane").contains(text)) return panes.size()>1;
             if (text.equals("Restore profile layout")) return !active.profile().savedLayout().isEmpty();
-            if (menu!=null && (menu.getText().equals("Host") || menu.getText().equals("Inserts")) || text.equals("RESET")
+            if (menu!=null && menu.getText().equals("Inserts") || text.equals("RESET")
                     || text.startsWith("Insert ") || text.startsWith("Paste")) {
                 return active.connected() && (!active.screen().getOIA().isKeyBoardLocked()
                         || List.of("RESET","ATTN","SYSREQ").contains(text) || text.equals("ENTER") && active.recoverableInputError());
@@ -2239,9 +2251,9 @@ public final class Workspace {
         ContextMenu menu=new ContextMenu();
         menu.getItems().addAll(
                 command("Copy selection / screen").createMenuItem("Copy"),
-                command("Paste into fields").createMenuItem("Paste"),
-                new SeparatorMenuItem(),
-                command("RESET").createMenuItem("Reset"));
+                command("Paste into fields").createMenuItem("Paste"));
+        if (!kioskActive()) menu.getItems().add(command("Print active pane...").createMenuItem("Print..."));
+        menu.getItems().addAll(new SeparatorMenuItem(),command("RESET").createMenuItem("Reset"));
         if (!kioskActive()) {
             for (String act:List.of("Connect / disconnect","Add pane","Close pane"))
                 menu.getItems().add(command(act).createMenuItem(act));

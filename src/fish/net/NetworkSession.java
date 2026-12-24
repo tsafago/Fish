@@ -20,7 +20,7 @@ public final class NetworkSession implements AutoCloseable {
     private final Consumer<String> status;
     private volatile boolean closed;
     private volatile boolean connected;
-    private volatile String allocatedDevice="",connectionDetails="";
+    private volatile String allocatedDevice="";
     private Thread reader, writer;
     private byte[] pendingTicket;
     private final OutputStream queued = new OutputStream() {
@@ -55,7 +55,6 @@ public final class NetworkSession implements AutoCloseable {
     public OutputStream output() { return queued; }
     public boolean isConnected() { return connected && !closed; }
     public String allocatedDevice() { return allocatedDevice; }
-    public String connectionDetails() { return connectionDetails; }
     /** Run only while no newer complete record is waiting to reach the terminal. */
     public void ifInboundIdle(Runnable action) {
         synchronized (inboundOrder) {
@@ -93,8 +92,6 @@ public final class NetworkSession implements AutoCloseable {
                     if (closed) return;
                     bufferedInput = new BufferedInputStream(socket.getInputStream(), 16384);
                     prepared=new TelnetCodec(bufferedInput,queued,copy,message -> {
-                        String detail=connectionDetails+(connectionDetails.isEmpty() ? "" : "\n")+message;
-                        connectionDetails=detail.substring(Math.max(0,detail.length()-4096));
                         System.getLogger(NetworkSession.class.getName()).log(System.Logger.Level.DEBUG,message);
                         if (!message.startsWith("Host startup I902")) status.accept(message);
                     },pendingTicket);
@@ -110,14 +107,12 @@ public final class NetworkSession implements AutoCloseable {
                             socket.setSoTimeout(0);
                             connected = true;
                             allocatedDevice=codec.allocatedDevice();
-                            connectionDetails+=(connectionDetails.isEmpty() ? "" : "\n")+"IBM-3477-FC"
-                                    +(allocatedDevice.isEmpty() ? "" : " - device "+allocatedDevice)+codec.authenticationStatus();
                         }
                         enqueueInbound(record);
                         if (first) {
                             status.accept("Connected"); first=false;
                             fish.Log.detail(NetworkSession.class,"First host record from "+host+":"+port+" after "+(System.nanoTime()-began)/1_000_000
-                                    +" ms"+(allocatedDevice.isEmpty() ? "" : ", device "+allocatedDevice));
+                                    +" ms"+(allocatedDevice.isEmpty() ? "" : ", device "+allocatedDevice)+codec.authenticationStatus());
                         }
                     }
                 }

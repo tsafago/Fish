@@ -139,8 +139,6 @@ public final class SessionPane extends BorderPane {
     private Timeline kerberosDeadline;
     private long generation;
     private String notice="Disconnected";
-    private String lastProblem="";
-    private String connectionDetails="";
     private String shownCard="";
     private java.awt.Color surfaceColor=Ui.BACKGROUND;
     private Charset cachedCharset;
@@ -487,6 +485,11 @@ public final class SessionPane extends BorderPane {
     public boolean busy() { return connecting || connected(); }
     public boolean pristine() { return !attempted && !busy() && core==null; }
     public void activate() { workspace.activate(this); }
+    /** A passing message over this pane, for something that worked. */
+    void toast(String message) {
+        noticeOverlay.showToast(message);
+        stage.requestLayout();
+    }
     void showClipboardMenu(double screenX,double screenY) {
         if (!workspace.popupAt(view))
             workspace.showPopup(workspace.clipboardMenu(this),view,screenX,screenY);
@@ -645,11 +648,7 @@ public final class SessionPane extends BorderPane {
                 ? Ui.color(ColorRole.HOST_0) : surfaceColor;
         view.setTerminalBackground(terminalSurface);
 
-        List<String> parts=new ArrayList<>(3);
-        if (info.connection()) parts.add(connecting ? "Connecting" : connected() ? "Connected" : "Disconnected");
-        if (info.host() && !profile.host().isEmpty()) parts.add(profile.host());
-        if (info.device() && !profile.device().isEmpty()) parts.add(profile.device());
-        Ui.setTextIfChanged(connection,String.join("  ",parts));
+        Ui.setTextIfChanged(connection,info.host() ? profile.host() : "");
 
         boolean showHeader=info.header() && (!title.getText().isBlank() || !connection.getText().isBlank());
         if (header.isVisible()!=showHeader) header.setVisible(showHeader);
@@ -717,12 +716,25 @@ public final class SessionPane extends BorderPane {
                 && core.recoverableInputError();
     }
 
+    /**
+     * Enter or Tab clears a recoverable input error. Tab then moves to the next field, once, as it does on a
+     * 5250 display; Enter only clears, so the key that acknowledged an error never submits anything. Tab stays
+     * where it is when the host is still busy after the reset, or when Tab has been given another meaning.
+     */
     boolean resetInputErrorOnKeyPress(KeyEvent event) {
         if ((event.getCode()!=KeyCode.ENTER && event.getCode()!=KeyCode.TAB)
                 || event.isControlDown() || event.isShiftDown() || event.isAltDown() || event.isMetaDown()
                 || !recoverableInputError()) return false;
+        boolean forward=event.getCode()==KeyCode.TAB && keys.lookup(event)==KeyMnemonic.TAB;
         send(KeyMnemonic.RESET);
+        if (forward && readyAfterReset()) send(KeyMnemonic.TAB);
         return true;
+    }
+
+    private boolean readyAfterReset() {
+        if (!connected() || screen()==null || recoverableInputError() || waitingForHostInput() || !typeAhead.isEmpty()) return false;
+        var oia=screen().getOIA();
+        return !oia.isKeyBoardLocked() && !oia.isKeysBuffered() && oia.getInputInhibited()==ScreenOIA.INPUTINHIBITED_NOTINHIBITED;
     }
 
     public void connect() { connect(true); }
@@ -861,7 +873,10 @@ public final class SessionPane extends BorderPane {
         try {
             Map<String,String> environment=connectionProfile.environment(password);
             connecting=true;
-            notice="Connecting to "+connectionProfile.host()+":"+connectionProfile.port()+" - plain TCP";
+            // The header already names the host when it shows the address; the footer then gives only the port.
+            Appearance.PaneInfo shown=workspace.appearanceSettings().info();
+            notice=(shown.header() && shown.host() ? "Connecting on port "+connectionProfile.port()
+                    : "Connecting to "+connectionProfile.host()+":"+connectionProfile.port())+" - plain TCP";
             String label="Pane \""+connectionProfile.name()+"\"";
             fish.Log.info(SessionPane.class,label+" connecting to "+connectionProfile.host()+":"+connectionProfile.port()+", code page "
                     +connectionProfile.codePage()+", "+(kerberosTicket!=null ? "Kerberos" : connectionProfile.automaticSignOn() ? "automatic sign-on" : "manual sign-on")
@@ -875,7 +890,6 @@ public final class SessionPane extends BorderPane {
                 else fish.Log.detail(SessionPane.class,label+": "+text);
                 if (generation==token && !disposed) {
                     notice=text;
-                    if (text.startsWith("Connected") && network!=null) connectionDetails=network.connectionDetails();
                     if (text.startsWith("Connected") || text.startsWith("Disconnected")) connecting=false;
                     if (text.startsWith("Disconnected")) {
                         generation++; disconnectNetwork(); startupGuidance(text+" Reconnect to retry.");
@@ -1076,7 +1090,6 @@ public final class SessionPane extends BorderPane {
         }
         fish.Log.detail(SessionPane.class,"Pane \""+profile.name()+"\" notice: "+message);
         notice=message;
-        lastProblem=message;
         updateOia();
         Ui.setTooltipText(oia,oiaTooltip,message);
         Ui.setStyleIfChanged(oia,"-fx-font-family: 'Consolas'; -fx-font-size: 11px; -fx-text-fill: "+Ui.hex(ColorRole.STATUS_ERROR)+";");
@@ -1088,18 +1101,12 @@ public final class SessionPane extends BorderPane {
     }
 
     private void startupGuidance(String message) {
-        notice=message; lastProblem=message; updateOia();
+        notice=message; updateOia();
         if (!footer.isVisible() || !workspace.appearanceSettings().info().status()) {
             noticeOverlay.setErrorStyle(false);
             noticeOverlay.showMessage(message,false);
             stage.requestLayout();
         }
-    }
-
-    public void showLastNotice() {
-        String details=(lastProblem.isEmpty() ? "No input or connection errors in this pane." : lastProblem)
-                +(connectionDetails.isEmpty() ? "" : "\n\nConnection diagnostics: "+connectionDetails);
-        Ui.message(workspace.stage(),details,"Last pane notice");
     }
 
     void showStartupNoticeDiagnostic() {
@@ -1136,8 +1143,10 @@ public final class SessionPane extends BorderPane {
                 : notice;
         if (screen!=null && screen.getOIA().getInhibitedText()!=null && screen.getOIA().isKeyBoardLocked())
             state+="  "+screen.getOIA().getInhibitedText();
+        // The name the host assigned once there is one; until then the name the profile asks for.
+        String device=network!=null && !network.allocatedDevice().isEmpty() ? network.allocatedDevice() : profile.device();
         String text=(info.status() ? state : "")+dimensions
-                +(info.footerDevice() && network!=null && !network.allocatedDevice().isEmpty() ? "  "+network.allocatedDevice() : "")
+                +(info.device() && !device.isEmpty() ? "  "+device : "")
                 +(screen!=null && info.insert() && screen.getOIA().isInsertMode() ? "  INS" : "");
         Ui.setTextIfChanged(oia,text.strip());
         boolean showFooter=info.footer() && !text.isBlank();
@@ -1381,9 +1390,8 @@ public final class SessionPane extends BorderPane {
     }
 
     private void showAutomaticResetToast(String detail) {
-        lastProblem=detail+" Input reset automatically.";
         updateOia();
-        noticeOverlay.showToast(lastProblem);
+        noticeOverlay.showToast(detail+" Input reset automatically.");
         stage.requestLayout();
     }
 

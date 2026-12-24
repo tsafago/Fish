@@ -29,13 +29,13 @@ public record Appearance(boolean outline,boolean windowOutline,PaneInfo info,Fon
                       Set<String> retiredShortcuts) {
         this(outline,windowOutline,info,font,selectedTheme,themes,retiredShortcuts,CursorStyle.OUTLINE,false);
     }
-    public record PaneInfo(boolean header,boolean footer,boolean profile,boolean connection,
-                           boolean host,boolean device,boolean status,boolean dimensions,boolean cursor,boolean insert,boolean footerDevice) {
-        public PaneInfo(boolean header,boolean footer,boolean profile,boolean connection,boolean host,boolean device,
-                        boolean status,boolean dimensions,boolean cursor,boolean insert) {
-            this(header,footer,profile,connection,host,device,status,dimensions,cursor,insert,false);
-        }
-        public static PaneInfo defaults() { return new PaneInfo(true,true,true,false,false,false,true,true,true,false,true); }
+    /**
+     * What a pane shows about itself. Each fact has one place: the header says which session this is (profile name,
+     * host address) and the footer says what it is doing (status, device name, screen size, cursor, insert mode).
+     */
+    public record PaneInfo(boolean header,boolean footer,boolean profile,boolean host,
+                           boolean status,boolean device,boolean dimensions,boolean cursor,boolean insert) {
+        public static PaneInfo defaults() { return new PaneInfo(true,true,true,false,true,true,true,true,true); }
     }
     public record FontChoice(String family,String file) {
         public FontChoice { Objects.requireNonNull(family); Objects.requireNonNull(file); }

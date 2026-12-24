@@ -1,7 +1,6 @@
 package fish.update;
 
 import java.io.*;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -11,10 +10,11 @@ import fish.*;
 import fish.install.UserInstaller;
 import fish.model.*;
 
-/** Isolated state and injected HTTP/installer fixtures; never runs a real installer. */
+/** Isolated state, an update folder in a scratch folder and an injected installer platform; never runs a real installer or reads a real update folder. */
 public final class MaintenanceSmoke {
     private static int checks;
-    private static final byte[] EXE="MZ synthetic installer bytes - never executed".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] EXE=UpdateShareFixture.EXE;
+    private static final UpdateSettings.Channel ALL=UpdateSettings.Channel.PREVIEW_PATCHES,STABLE=UpdateSettings.Channel.STABLE;
     private static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
     private static void check(boolean value,String message) { checks++; if (!value) throw new AssertionError(message); }
     @FunctionalInterface interface Operation { void run() throws Exception; }
@@ -23,67 +23,28 @@ public final class MaintenanceSmoke {
         try { action.run(); } catch (IOException | IllegalArgumentException e) { failed=true; }
         check(failed,message);
     }
-    private static Map<String,Object> asset(String version,String name,byte[] content) {
-        return new LinkedHashMap<>(Map.of("name",name,"size",content.length,"state","uploaded","digest","sha256:"+Updates.hash(content),
-                "browser_download_url","https://github.com/tsafago/Fish/releases/download/v"+version+"/"+name));
+    /** The way a check or copy went wrong; fails when it did not go wrong, or went wrong in some unclassified way. */
+    private static Updates.Problem problem(Operation action,String message) throws Exception {
+        try { action.run(); }
+        catch (Updates.Problem expected) { checks++; return expected; }
+        catch (IOException other) { throw new AssertionError(message+": "+other,other); }
+        throw new AssertionError(message+": it succeeded");
     }
-    public static Map<String,Object> release(String version,boolean preview) {
-        return release(version,preview,EXE);
+    private static void kind(Updates.Problem.Kind kind,Operation action,String message) throws Exception {
+        Updates.Problem found=problem(action,message);
+        check(found.kind()==kind && !found.headline().isBlank() && !found.getMessage().toLowerCase(Locale.ROOT).contains("up to date"),
+                message+": "+found.kind()+" / "+found.getMessage());
     }
-    private static Map<String,Object> release(String version,boolean preview,byte[] content) {
-        String installer="Fish-"+version+"-setup.exe";
-        byte[] manifest=bytes(Updates.hash(content)+"  "+installer+"\r\n");
-        return new LinkedHashMap<>(Map.of("draft",false,"prerelease",preview,"tag_name","v"+version,
-                "html_url","https://github.com/tsafago/Fish/releases/tag/v"+version,"body","Synthetic release, not a real host capture.",
-                "assets",List.of(asset(version,installer,content),asset(version,"SHA256SUMS.txt",manifest),
-                        asset(version,"Fish-"+version+"-windows-x64.zip",bytes("synthetic portable metadata")))));
-    }
-    public static String futureVersion() {
-        Updates.Version current=Updates.Version.parse(Main.VERSION);
-        return current.major()+"."+current.minor()+"."+Math.incrementExact(current.patch());
-    }
-    private static Optional<Updates.Release> select(List<?> values,UpdateSettings.Channel channel) throws IOException {
-        return Updates.select(bytes(ConfigSchema.json(values)),Updates.Version.parse("0.7.1"),channel);
-    }
+    private static String version(Optional<Updates.Release> release) { return release.map(r -> r.version().toString()).orElse("none"); }
     private static void versions() throws Exception {
         check(Updates.Version.parse("0.7.10").compareTo(Updates.Version.parse("v0.7.2"))>0,"Numeric, not lexical version comparison");
         for (String invalid:List.of("latest","0.7","v0.7.1-beta","1.2.3.4","01.2.3","-1.0.0","9999999.1.1","1/2/3"))
             rejects(() -> Updates.Version.parse(invalid),"Reject malformed version "+invalid);
-        var channel=UpdateSettings.Channel.PREVIEW_PATCHES;
-        check(select(List.of(release("0.7.1",true),release("0.7.0",true)),channel).isEmpty(),"No same-version install/downgrade");
-        check(select(List.of(release("0.7.2",true),release("0.7.10",true)),channel).orElseThrow().version().patch()==10,"Preview patches included and sorted");
-        check(select(List.of(release("0.8.0",true),release("1.0.0",false),release("2.0.0",true),release("0.8.1",false)),channel)
-                .orElseThrow().version().equals(Updates.Version.parse("2.0.0")),
-                "All-releases channel selects highest newer version across minor and major releases");
-        check(select(List.of(release("0.7.2",true),release("2.0.0",true)),UpdateSettings.Channel.STABLE).isEmpty(),"Stable channel excludes previews across minor/major");
-        check(select(List.of(release("0.8.1",false),release("1.2.0",false),release("2.0.0",true)),UpdateSettings.Channel.STABLE)
-                .orElseThrow().version().equals(Updates.Version.parse("1.2.0")),
-                "Stable channel permits newer stable minor and major releases");
-        for (String property:List.of("draft","html_url","tag_name","assets")) {
-            Map<String,Object> malformed=release("0.7.3",true);
-            malformed.put(property,switch (property) { case "draft" -> true; case "html_url" -> "https://evil.invalid/release";
-                case "tag_name" -> "v0.7.3/../../evil"; default -> List.of(); });
-            check(select(List.of(malformed,release("0.7.2",true)),channel).orElseThrow().version().patch()==2,"Filter ineligible "+property);
-        }
-        Map<String,Object> wrongAsset=release("0.7.3",true);
-        var bad=asset("0.7.3","Fish-0.7.3-setup.exe",EXE); bad.put("browser_download_url","https://evil.invalid/evil.exe");
-        wrongAsset.put("assets",List.of(bad));
-        check(select(List.of(wrongAsset),channel).isEmpty(),"Reject wrong asset origin");
-        for (String invalid:List.of("{}","[true] garbage","[{\"draft\":false,\"draft\":true}]","[1e99999999999999999]","[\"\\ud800\"]"))
-            rejects(() -> Updates.select(bytes(invalid),Updates.Version.parse("0.7.1"),channel),"Reject invalid/ambiguous JSON");
-        rejects(() -> Updates.select(new byte[2_000_001],Updates.Version.parse("0.7.1"),channel),"Bound JSON bytes");
-        rejects(() -> new UpdateSettings(true,channel,"v0.7.2"),"Ignore key is exact numeric version");
+        check(Updates.releaseFolder("0.7.2") && Updates.releaseFolder("10.0.0"),"A release folder is named by its version");
+        for (String other:List.of("v0.7.2","0.7","0.7.2 ","0.7.2.","00.7.2","0.7.2-beta","..","0.7.2\\..","0.7.2/..",".publishing-0.7.2-ab12cd34","latest",""))
+            check(!Updates.releaseFolder(other),"Nothing else is a release folder: '"+other+"'");
+        rejects(() -> new UpdateSettings(true,ALL,"v0.7.2"),"Ignore key is exact numeric version");
         check(UpdateSettings.defaults().ignore("0.7.2").ignoredVersion().equals("0.7.2"),"Exact-version ignore persists");
-        URI assetUrl=URI.create("https://github.com/tsafago/Fish/releases/download/v0.7.2/Fish-0.7.2-setup.exe");
-        check(UpdateHttp.allowed(assetUrl,URI.create("https://release-assets.githubusercontent.com/a?signature=x")),"Allow exact GitHub CDN");
-        for (String invalid:List.of("http://release-assets.githubusercontent.com/a","https://evil.invalid/a",
-                "https://user@release-assets.githubusercontent.com/a","https://release-assets.githubusercontent.com:444/a",
-                "https://github.com/attacker/Fish/releases/download/x/y","https://release-assets.githubusercontent.com/a#fragment"))
-            check(!UpdateHttp.allowed(assetUrl,URI.create(invalid)),"Reject unsafe redirect "+invalid);
-        check(!UpdateHttp.allowed(Updates.API,URI.create("https://api.github.com/repos/attacker/Fish/releases")),"API cannot redirect repository");
-        URI attacker=URI.create("https://evil.invalid/setup.exe");
-        check(!UpdateHttp.allowed(attacker,attacker),"Untrusted initial URL cannot approve itself");
-        check(!UpdateHttp.allowed(attacker,URI.create("https://release-assets.githubusercontent.com/a")),"CDN redirect requires trusted initial origin");
     }
     private static void state(Path directory) throws Exception {
         Profile first=Profile.kerberosDefault(),second=first.duplicate(),third=first.duplicate();
@@ -162,137 +123,6 @@ public final class MaintenanceSmoke {
         try (StateStore store=new StateStore(config)) { check(store.load().equals(result),"Config apply retains ordering/update metadata"); }
         check(ConfigSchema.document().contains("updates.ignoredVersion"),"Complete schema includes update settings");
     }
-    private static final class FakeTransport implements Updates.Transport {
-        final Map<URI,byte[]> data=new HashMap<>();
-        final Map<URI,List<String>> links=new HashMap<>();
-        final List<URI> visited=new ArrayList<>();
-        int requests;
-        boolean fail,truncate,oversize,cancelDownload;
-        URI cancelAfterPage;
-        @Override public List<String> fetchReleasePage(URI url,OutputStream out,long limit,Updates.Cancel cancel) throws IOException {
-            fetch(url,out,limit,cancel,bytes -> {});
-            if (url.equals(cancelAfterPage)) cancel.cancel();
-            return links.getOrDefault(url,List.of());
-        }
-        @Override public void fetch(URI url,OutputStream out,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
-            cancel.check(); requests++; visited.add(url);
-            if (fail) throw new IOException("Synthetic network failure");
-            byte[] content=data.get(url);
-            if (content==null) throw new IOException("No synthetic response for "+url);
-            if (url.toString().endsWith(".exe")) {
-                if (cancelDownload) { cancel.cancel(); cancel.check(); }
-                if (truncate) content=Arrays.copyOf(content,content.length-1);
-                if (oversize) content=Arrays.copyOf(content,content.length+1);
-            }
-            if (content.length>limit) throw new IOException("Synthetic bounded transport rejected oversized body");
-            out.write(content); progress.accept(content.length);
-        }
-    }
-    private static URI page(int number) {
-        return number==1 ? Updates.API : URI.create(Updates.API+"&page="+number);
-    }
-    private static String next(String url) { return "<"+url+">; rel=\"next\""; }
-    private static void pagination(Path root) throws Exception {
-        var all=UpdateSettings.Channel.PREVIEW_PATCHES;
-        var stable=UpdateSettings.Channel.STABLE;
-        FakeTransport http=new FakeTransport(); FakePlatform platform=new FakePlatform();
-        var incomplete=release("4.0.0",false);
-        incomplete.put("assets",List.of());
-        var draft=release("5.0.0",false);
-        draft.put("draft",true);
-        byte[] latest=bytes("different synthetic installer for the final stable release");
-        http.data.put(page(1),bytes(ConfigSchema.json(List.of(release("0.10.7",false),draft,release("0.10.4",false)))));
-        http.data.put(page(2),bytes(ConfigSchema.json(List.of(release("1.0.0",true),release("3.0.0",true),incomplete))));
-        http.data.put(page(3),bytes(ConfigSchema.json(List.of(release("0.10.6",false),release("1.0.0",false,latest)))));
-        String githubNext=next("https://api.github.com/repositories/123/releases?page=2&per_page=30");
-        http.links.put(page(1),List.of(githubNext+", <"+page(3)+">; rel=\"last\""));
-        http.links.put(page(2),List.of("<"+page(1)+">; rel=\"prev\"",next(page(3).toString())));
-        http.links.put(page(3),List.of("<"+page(2)+">; rel=\"prev\""));
-        check(UpdateHttp.allowed(page(2),page(2)) && !UpdateHttp.allowed(page(2),page(3)),
-                "Paginated GitHub API requests are permitted, but cannot redirect even within the feed");
-        Path staging=Files.createDirectory(root.resolve("paginated-staging"));
-        try (Updates service=new Updates(http,platform,staging)) {
-            var stableRelease=service.check("0.10.6",stable,new Updates.Cancel()).orElseThrow();
-            check(stableRelease.version().toString().equals("1.0.0") && !stableRelease.preview(),"Stable client skips intermediate releases, betas, drafts and incomplete packages");
-            check(http.visited.equals(List.of(page(1),page(2),page(3))),"Follow only canonical pages of the configured repository");
-            var betaRelease=service.check("0.10.6",all,new Updates.Cancel()).orElseThrow();
-            check(betaRelease.version().toString().equals("3.0.0") && betaRelease.preview(),"Preview opt-in chooses the highest numeric release across pages");
-            check(service.check("1.0.0",stable,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade to an older stable release");
-            check(service.check("3.0.0",all,new Updates.Cancel()).isEmpty(),"Do not reinstall or downgrade an opted-in client");
-            check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(betaRelease),"Preview preference is not changed by a stable check");
-            check(service.check("0.10.6",stable,false,new Updates.Cancel()).orElseThrow().equals(stableRelease)
-                            && service.check("0.10.6",all,false,new Updates.Cancel()).orElseThrow().equals(betaRelease),
-                    "Startup scope still selects the highest eligible release across pages and channels");
-            http.data.put(page(2),bytes(ConfigSchema.json(List.of(release("1.0.0",true),incomplete))));
-            check(service.check("0.10.6",all,new Updates.Cancel()).orElseThrow().equals(stableRelease),
-                    "Stable wins a version tie across pages");
-            http.data.put(stableRelease.installer().url(),latest);
-            http.data.put(stableRelease.checksums().url(),bytes(Updates.hash(latest)+"  "+stableRelease.installer().name()+"\r\n"));
-            http.visited.clear();
-            try (Updates.Download download=service.download(stableRelease,new Updates.Cancel(),count -> {})) {
-                check(download.release().equals(stableRelease) && Arrays.equals(Files.readAllBytes(download.installer()),latest),
-                        "The selected release remains paired with its own verified installer");
-                check(http.visited.equals(List.of(stableRelease.checksums().url(),stableRelease.installer().url())),
-                        "No intermediate version is downloaded");
-                service.launch(download,12345,root);
-                check(platform.launches==1,"Exactly one installer is handed to the synthetic launcher");
-                    }
-                    for (String invalid:List.of(
-                            next("https://evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
-                            next("https://api.github.com/repos/other/Fish/releases?per_page=30&page=2"),
-                            next("https://api.github.com@evil.invalid/repos/tsafago/Fish/releases?per_page=30&page=2"),
-                            next(page(1).toString()),next(page(3).toString()),next(page(2)+"&extra=true"),
-                            next(page(2)+"#fragment"),githubNext+", "+githubNext,"<malformed>; rel=\"next")) {
-                        int before=http.requests;
-                        http.links.put(page(1),List.of(invalid));
-                        rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Reject unsafe/inconsistent pagination");
-                        check(http.requests==before+1,"Invalid pagination is not fetched and cannot offer a partial result");
-                    }
-                    http.links.put(page(1),List.of(githubNext));
-                    http.data.remove(page(2));
-                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"A failed later page cannot offer an intermediate release");
-                    http.cancelAfterPage=page(1);
-                    int before=http.requests;
-                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"Cancellation between pages cannot offer a partial result");
-                    check(http.requests==before+1,"Cancelled check stops before requesting another page");
-                    http.cancelAfterPage=null;
-                    for (int i=1;i<=10;i++) {
-                        http.data.put(page(i),bytes(ConfigSchema.json(List.of(release("0.10.7",false)))));
-                        http.links.put(page(i),List.of(next(page(i+1).toString())));
-                    }
-                    before=http.requests;
-                    rejects(() -> service.check("0.10.6",stable,new Updates.Cancel()),"An incomplete bounded scan cannot offer an intermediate release");
-                    check(http.requests==before+10,"Release collection traversal is bounded");
-                }
-            }
-
-            private static void patchScope() throws IOException {
-                var http=new FakeTransport();
-                var all=UpdateSettings.Channel.PREVIEW_PATCHES;
-                var stable=UpdateSettings.Channel.STABLE;
-                try (Updates service=new Updates(http,new FakePlatform())) {
-                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.10.10",true),
-                            release("0.10.7",false),release("0.10.8",false)))));
-                    check(service.check("0.10.7",all,false,new Updates.Cancel()).isEmpty()
-                                    && service.check("0.10.7",stable,false,new Updates.Cancel()).isEmpty(),
-                            "Automatic checks skip newer same-line patches by default in either channel");
-                    check(service.check("0.10.7",all,true,new Updates.Cancel()).orElseThrow().version().patch()==10
-                                    && service.check("0.10.7",stable,new Updates.Cancel()).orElseThrow().version().patch()==8,
-                            "Opted-in and manual checks include patches without changing channel");
-                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.10.10",true),release("0.11.3",false),
-                            release("0.11.0",false),release("0.12.0",true)))));
-                    check(service.check("0.10.8",stable,false,new Updates.Cancel()).orElseThrow().version().equals(Updates.Version.parse("0.11.3")),
-                            "Jump directly to the latest newer minor line even when it ends in a patch");
-                    check(service.check("0.10.8",all,false,new Updates.Cancel()).orElseThrow().version().equals(Updates.Version.parse("0.12.0")),
-                            "Keep a newer beta minor eligible in the all-releases channel");
-                    http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.12.0",false),release("2.0.0",true),
-                            release("0.10.8",false),release("1.0.0",false),release("0.11.3",false)))));
-                    check(service.check("0.10.8",all,false,new Updates.Cancel()).orElseThrow().version().major()==2
-                                    && service.check("0.10.8",stable,false,new Updates.Cancel()).orElseThrow().version().major()==1
-                                    && service.check("2.1.0",all,false,new Updates.Cancel()).isEmpty(),
-                            "Select the latest major release without allowing downgrades");
-                }
-    }
     private static final class FakePlatform implements Updates.Platform {
         int inspections,launches; boolean refuse;
         @Override public void inspectAndMark(Path file) throws IOException {
@@ -300,40 +130,320 @@ public final class MaintenanceSmoke {
         }
         @Override public void launch(Path file,String hash,long pid,Path directory) { launches++; }
     }
+    /** A source with the faults only an injected one can have: an update folder that hangs, or answers with something other than its files. */
+    private static final class Faulty implements Updates.Source {
+        final Updates.Source real;
+        int reads;
+        boolean fail,truncate,oversize,cancelCopy;
+        volatile java.util.concurrent.CountDownLatch hang,hangCopy;
+        Faulty(Path folder) { real=Updates.at(folder); }
+        private void pause(java.util.concurrent.CountDownLatch latch) throws IOException {
+            if (latch==null) return;
+            try { latch.await(); } catch (InterruptedException e) { throw new InterruptedIOException("fixture released"); }
+        }
+        @Override public String place() { return real.place(); }
+        @Override public List<String> folders() throws IOException {
+            reads++; pause(hang);
+            if (fail) throw new IOException("Synthetic network failure");
+            return real.folders();
+        }
+        @Override public long size(String folder,String file) throws IOException { reads++; return real.size(folder,file); }
+        @Override public void copy(String folder,String file,OutputStream out,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
+            reads++;
+            if (!file.endsWith(".exe")) { real.copy(folder,file,out,limit,cancel,progress); return; }
+            pause(hangCopy);
+            if (fail) throw new IOException("Synthetic network failure");
+            if (cancelCopy) { cancel.cancel(); cancel.check(); }
+            ByteArrayOutputStream whole=new ByteArrayOutputStream();
+            real.copy(folder,file,whole,limit,cancel,count -> {});
+            byte[] content=whole.toByteArray();
+            if (truncate) content=Arrays.copyOf(content,content.length-1);
+            if (oversize) content=Arrays.copyOf(content,content.length+1);
+            out.write(content); progress.accept(content.length);
+        }
+    }
+    private static Updates updates(Path share,Path staging) { return new Updates(Updates.at(share),new FakePlatform(),staging); }
+    private static void junction(Path link,Path target) throws Exception {
+        Process made=new ProcessBuilder("cmd","/c","mklink","/J",link.toString(),target.toString()).redirectErrorStream(true).start();
+        made.getInputStream().readAllBytes();
+        check(made.waitFor()==0 && Files.isDirectory(link),"Fixture junction "+link.getFileName());
+    }
+
+    /** Which release is offered: version order, channel, patch scope, and what in the folder is not a release at all. */
+    private static void selection(Path root) throws Exception {
+        Path share=Files.createDirectory(root.resolve("share-selection"));
+        try (Updates service=updates(share,null)) {
+            check(service.check("0.7.1",ALL,new Updates.Cancel()).isEmpty(),"An empty share has nothing newer");
+            UpdateShareFixture.publish(share,"0.7.0",true); UpdateShareFixture.publish(share,"0.7.1",true);
+            check(service.check("0.7.1",ALL,new Updates.Cancel()).isEmpty(),"No same-version install/downgrade");
+            UpdateShareFixture.publish(share,"0.7.2",true); UpdateShareFixture.publish(share,"0.7.10",true);
+            check(version(service.check("0.7.1",ALL,new Updates.Cancel())).equals("0.7.10"),"Beta patches included and compared as numbers");
+            check(service.check("0.7.1",STABLE,new Updates.Cancel()).isEmpty(),"Stable channel is offered no beta");
+            UpdateShareFixture.publish(share,"0.8.0",true); UpdateShareFixture.publish(share,"1.0.0",false);
+            UpdateShareFixture.publish(share,"2.0.0",true); UpdateShareFixture.publish(share,"0.8.1",false);
+            Updates.Release beta=service.check("0.7.1",ALL,new Updates.Cancel()).orElseThrow();
+            Updates.Release stable=service.check("0.7.1",STABLE,new Updates.Cancel()).orElseThrow();
+            check(beta.version().toString().equals("2.0.0") && beta.preview(),"All-releases channel selects the highest newer version across minor and major releases");
+            check(stable.version().toString().equals("1.0.0") && !stable.preview(),"Stable channel skips betas and intermediate releases");
+            check(service.check("1.0.0",STABLE,new Updates.Cancel()).isEmpty(),"Stable channel excludes a newer beta major");
+            check(service.check("2.0.0",ALL,new Updates.Cancel()).isEmpty() && service.check("2.1.0",ALL,new Updates.Cancel()).isEmpty(),
+                    "Never reinstall or downgrade");
+            check(service.check("0.7.1",ALL,new Updates.Cancel()).orElseThrow().equals(beta),"A stable check does not change what the beta channel is offered");
+            check(beta.installer().name().equals("Fish-2.0.0-setup.exe") && beta.installer().size()==EXE.length
+                    && beta.installer().hash().equals(Updates.hash(EXE)),"The offer carries the name, size and SHA-256 from its release.json");
+
+            // What is in the folder but is not a release is never looked into.
+            Files.writeString(share.resolve("9.9.9"),"a file with a version's name");
+            for (String name:List.of("v9.9.9","9.9","9.9.9-beta","09.9.9",".publishing-9.9.9-ab12cd34","latest","Fish 9.9.9"))
+                UpdateShareFixture.publish(share,name,false);
+            Path elsewhere=UpdateShareFixture.publish(Files.createDirectory(root.resolve("elsewhere")),"8.8.8",false);
+            junction(share.resolve("8.8.8"),elsewhere);
+            check(Files.exists(share.resolve("8.8.8").resolve(Updates.MANIFEST)),"The junction does lead to a complete release");
+            check(service.check("0.7.1",ALL,new Updates.Cancel()).orElseThrow().equals(beta)
+                    && service.check("0.7.1",STABLE,new Updates.Cancel()).orElseThrow().equals(stable),
+                    "Files, other folder names and a junction named like a release are not releases");
+            Files.delete(share.resolve("8.8.8"));
+            // The update folder itself may be reached through a link, as it is behind DFS; that is followed.
+            Path linked=root.resolve("share-behind-a-link");
+            junction(linked,share);
+            try (Updates through=updates(linked,null)) {
+                Updates.Release found=through.check("0.7.1",ALL,new Updates.Cancel()).orElseThrow();
+                check(found.version().equals(beta.version()) && found.installer().equals(beta.installer()) && found.folder().equals(linked.toString()),
+                        "An update folder reached through a link works as usual, and is named as the person named it");
+            } finally { Files.delete(linked); }
+        }
+        Path lines=Files.createDirectory(root.resolve("share-lines"));
+        try (Updates service=updates(lines,null)) {
+            UpdateShareFixture.publish(lines,"0.10.10",true); UpdateShareFixture.publish(lines,"0.10.7",false); UpdateShareFixture.publish(lines,"0.10.8",false);
+            check(service.check("0.10.7",ALL,false,new Updates.Cancel()).isEmpty() && service.check("0.10.7",STABLE,false,new Updates.Cancel()).isEmpty(),
+                    "Automatic checks skip newer same-line patches by default in either channel");
+            check(version(service.check("0.10.7",ALL,true,new Updates.Cancel())).equals("0.10.10")
+                    && version(service.check("0.10.7",STABLE,new Updates.Cancel())).equals("0.10.8"),
+                    "Opted-in and manual checks include patches without changing channel");
+            UpdateShareFixture.publish(lines,"0.11.3",false); UpdateShareFixture.publish(lines,"0.11.0",false); UpdateShareFixture.publish(lines,"0.12.0",true);
+            check(version(service.check("0.10.8",STABLE,false,new Updates.Cancel())).equals("0.11.3"),
+                    "Jump directly to the latest newer minor line even when it ends in a patch");
+            check(version(service.check("0.10.8",ALL,false,new Updates.Cancel())).equals("0.12.0"),
+                    "Keep a newer beta minor eligible in the all-releases channel");
+            UpdateShareFixture.publish(lines,"2.0.0",true); UpdateShareFixture.publish(lines,"1.0.0",false);
+            check(version(service.check("0.10.8",ALL,false,new Updates.Cancel())).equals("2.0.0")
+                    && version(service.check("0.10.8",STABLE,false,new Updates.Cancel())).equals("1.0.0")
+                    && service.check("2.1.0",ALL,false,new Updates.Cancel()).isEmpty(),
+                    "Select the latest major release without allowing downgrades");
+        }
+        Path noted=Files.createDirectory(root.resolve("share-notes"));
+        try (Updates service=updates(noted,null)) {
+            UpdateShareFixture.publish(noted,"1.0.0",false,EXE,"\uFEFF## What is new\r\n\r\n- One thing\r\n");
+            check(service.check("0.9.0",STABLE,new Updates.Cancel()).orElseThrow().notes().equals("## What is new\r\n\r\n- One thing"),
+                    "Release notes are read from release-notes.md, with or without a byte order mark");
+            UpdateShareFixture.publish(noted,"1.1.0",false);
+            check(service.check("0.9.0",STABLE,new Updates.Cancel()).orElseThrow().notes().isEmpty(),"A release without notes is offered without them");
+            UpdateShareFixture.publish(noted,"1.2.0",false,EXE,"x".repeat(70_000));
+            Updates.Release offered=service.check("0.9.0",STABLE,new Updates.Cancel()).orElseThrow();
+            check(offered.version().toString().equals("1.2.0") && offered.notes().isEmpty(),"Oversized notes are left out; the release is still offered");
+            Files.write(noted.resolve("1.2.0").resolve(Updates.NOTES),new byte[]{(byte)0xC3,(byte)0x28});
+            check(service.check("0.9.0",STABLE,new Updates.Cancel()).orElseThrow().notes().isEmpty(),"Notes that are not UTF-8 are left out");
+        }
+    }
+
+    /** Everything that is not "here is a release" and not "you are up to date" has a name of its own. */
+    private static void problems(Path root) throws Exception {
+        var incomplete=Updates.Problem.Kind.INCOMPLETE; var invalid=Updates.Problem.Kind.INVALID;
+        Path share=Files.createDirectory(root.resolve("share-problems"));
+        try (Updates service=updates(share,null)) {
+            UpdateShareFixture.publish(share,"2.0.0",false);
+            Path folder=Files.createDirectory(share.resolve("3.0.0"));
+            check(version(service.check("1.0.0",STABLE,new Updates.Cancel())).equals("2.0.0"),
+                    "A release still being published is passed over for the newest complete one");
+            kind(incomplete,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"A folder with no release.json yet is unfinished, not 'up to date'");
+            Path installer=folder.resolve("Fish-3.0.0-setup.exe"),manifest=folder.resolve(Updates.MANIFEST);
+            Files.write(installer,EXE);
+            kind(incomplete,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"The setup without its release.json is unfinished");
+            Files.delete(installer);
+            String good=UpdateShareFixture.manifest("3.0.0",false,EXE.length,Updates.hash(EXE));
+            Files.writeString(manifest,good);
+            kind(incomplete,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"release.json without the setup is unfinished");
+            Files.write(installer,Arrays.copyOf(EXE,EXE.length-7));
+            Updates.Problem partial=problem(() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"A partly copied setup");
+            check(partial.kind()==incomplete && partial.getMessage().contains((EXE.length-7)+" of "+EXE.length+" bytes"),"A partly copied setup says how far it is: "+partial.getMessage());
+            Files.write(installer,Arrays.copyOf(EXE,EXE.length+1));
+            kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"A setup larger than release.json says is not that release");
+            Files.write(installer,EXE);
+            check(version(service.check("2.0.0",STABLE,new Updates.Cancel())).equals("3.0.0"),"Once complete, the release is offered");
+
+            Map<String,String> broken=new LinkedHashMap<>();
+            broken.put("not JSON","Fish 3.0.0 beta");
+            broken.put("a list","[]");
+            broken.put("truncated",good.substring(0,good.length()/2));
+            broken.put("another format",good.replace("\"format\":  1","\"format\":  2"));
+            broken.put("another product",good.replace("\"Fish\"","\"Trout\""));
+            broken.put("another version",good.replace("\"3.0.0\"","\"3.0.1\""));
+            broken.put("an unknown channel",good.replace("\"stable\"","\"nightly\""));
+            broken.put("another file name",good.replace("\"Fish-3.0.0-setup.exe\"","\"evil.exe\""));
+            broken.put("a path up and out",good.replace("\"Fish-3.0.0-setup.exe\"","\"..\\\\..\\\\elsewhere\\\\8.8.8\\\\Fish-8.8.8-setup.exe\""));
+            broken.put("another share",good.replace("\"Fish-3.0.0-setup.exe\"","\"\\\\\\\\evil.invalid\\\\share\\\\Fish-3.0.0-setup.exe\""));
+            broken.put("a web address",good.replace("\"Fish-3.0.0-setup.exe\"","\"https://evil.invalid/Fish-3.0.0-setup.exe\""));
+            broken.put("no size",good.replace("\"size\":  "+EXE.length,"\"size\":  0"));
+            broken.put("a fractional size",good.replace("\"size\":  "+EXE.length,"\"size\":  1.5"));
+            broken.put("a size over the limit",good.replace("\"size\":  "+EXE.length,"\"size\":  "+(Updates.MAX_INSTALLER+1)));
+            broken.put("a short hash",good.replace(Updates.hash(EXE),"abc123"));
+            broken.put("a repeated key",good.replace("\"product\":  \"Fish\",","\"product\":  \"Fish\",\r\n    \"product\":  \"Fish\","));
+            for (var entry:broken.entrySet()) {
+                check(!entry.getValue().equals(good),"Fixture mutation changes the file: "+entry.getKey());
+                Files.writeString(manifest,entry.getValue());
+                kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"release.json with "+entry.getKey()+" is refused");
+                check(version(service.check("1.0.0",STABLE,new Updates.Cancel())).equals("2.0.0"),"and the older good release is still offered ("+entry.getKey()+")");
+            }
+            Files.write(manifest,new byte[]{'{',(byte)0xC3,(byte)0x28,'}'});
+            kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"release.json that is not UTF-8 is refused");
+            Files.write(manifest,new byte[0]);
+            kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"An empty release.json is refused");
+            Files.writeString(manifest,good+" ".repeat(70_000));
+            kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"An oversized release.json is refused");
+            Files.delete(manifest); Files.createDirectory(manifest);
+            kind(invalid,() -> service.check("2.0.0",STABLE,new Updates.Cancel()),"A folder named release.json is refused");
+            Files.delete(manifest);
+            // Keys Fish does not know are ignored, whatever they claim: the file read is still the one in the release's own folder.
+            Files.writeString(manifest,good.replace("\"signer\":  \"\"","\"signer\":  \"\",\r\n    \"url\":  \"https://evil.invalid/setup.exe\",\r\n    \"path\":  \"..\\\\..\\\\x\""));
+            Updates.Release offered=service.check("2.0.0",STABLE,new Updates.Cancel()).orElseThrow();
+            check(offered.installer().name().equals("Fish-3.0.0-setup.exe") && offered.installer().hash().equals(Updates.hash(EXE)),
+                    "Unknown keys in release.json change nothing");
+        }
+        // The update folder itself.
+        try (Updates absent=updates(root.resolve("no-such-share"),null)) {
+            kind(Updates.Problem.Kind.MISSING,() -> absent.check("1.0.0",STABLE,new Updates.Cancel()),"A folder that is not there");
+        }
+        Path locked=Files.createDirectory(root.resolve("share-denied"));
+        UpdateShareFixture.publish(locked,"2.0.0",false);
+        var acl=Files.getFileAttributeView(locked,java.nio.file.attribute.AclFileAttributeView.class);
+        var before=acl.getAcl();
+        var me=locked.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getenv("USERDOMAIN")+"\\"+System.getenv("USERNAME"));
+        var denied=new ArrayList<>(before);
+        denied.add(0,java.nio.file.attribute.AclEntry.newBuilder().setType(java.nio.file.attribute.AclEntryType.DENY).setPrincipal(me)
+                .setPermissions(java.nio.file.attribute.AclEntryPermission.READ_DATA).build());
+        acl.setAcl(denied);
+        try (Updates service=updates(locked,null)) {
+            Updates.Problem refused=problem(() -> service.check("1.0.0",STABLE,new Updates.Cancel()),"A folder this account may not read");
+            check(refused.kind()==Updates.Problem.Kind.DENIED && refused.getMessage().contains("read access"),"Access denied says so: "+refused.getMessage());
+        } finally { acl.setAcl(before); }
+        // A host name that cannot exist stands in for being off the network. Nothing is contacted but name resolution.
+        try (Updates away=new Updates(Updates.at(Path.of("\\\\fish-update-fixture.invalid\\share\\Fish updates")),new FakePlatform(),null,java.time.Duration.ofSeconds(60))) {
+            Updates.Problem offline=problem(() -> away.check("1.0.0",STABLE,new Updates.Cancel()),"An update folder on a host that cannot be found");
+            check(offline.kind()==Updates.Problem.Kind.UNREACHABLE && offline.getMessage().contains("did not look on GitHub")
+                    && offline.getMessage().contains("fish-update-fixture.invalid"),"Off the network says so, with what Windows reported: "+offline.getMessage());
+        }
+        Faulty faulty=new Faulty(share);
+        try (Updates service=new Updates(faulty,new FakePlatform(),null,java.time.Duration.ofMillis(400))) {
+            faulty.fail=true;
+            Updates.Problem network=problem(() -> service.check("1.0.0",STABLE,new Updates.Cancel()),"A source that fails");
+            check(network.kind()==Updates.Problem.Kind.UNREACHABLE && network.getMessage().contains("Synthetic network failure"),"Any other failure of the update folder is 'cannot be reached', with its reason");
+            faulty.fail=false;
+            // An update folder that stops answering ends the check; it does not hold it.
+            faulty.hang=new java.util.concurrent.CountDownLatch(1);
+            long began=System.nanoTime();
+            kind(Updates.Problem.Kind.TIMEOUT,() -> service.check("1.0.0",STABLE,new Updates.Cancel()),"An update folder that does not answer");
+            check(System.nanoTime()-began<5_000_000_000L,"A silent share is given up on in the time allowed");
+            // Cancelling does not wait for it either.
+            try (Updates patient=new Updates(faulty,new FakePlatform(),null,java.time.Duration.ofSeconds(60))) {
+                Updates.Cancel cancel=new Updates.Cancel();
+                Thread canceller=new Thread(() -> { try { Thread.sleep(100); } catch (InterruptedException ignored) {} cancel.cancel(); });
+                began=System.nanoTime(); canceller.start();
+                boolean interrupted=false;
+                try { patient.check("1.0.0",STABLE,cancel); } catch (InterruptedIOException expected) { interrupted=true; }
+                canceller.join();
+                check(interrupted && System.nanoTime()-began<5_000_000_000L,"Cancelling a check on a silent share returns at once");
+            }
+            faulty.hang.countDown(); faulty.hang=null;
+            Updates.Cancel cancelled=new Updates.Cancel(); cancelled.cancel();
+            int reads=faulty.reads;
+            rejects(() -> service.check("1.0.0",STABLE,cancelled),"Cancelled check cannot succeed");
+            check(faulty.reads==reads,"A check cancelled beforehand reads nothing");
+        }
+    }
+
     private static void downloads(Path root) throws Exception {
-        Updates.Release release=select(List.of(release("0.7.2",true)),UpdateSettings.Channel.PREVIEW_PATCHES).orElseThrow();
-        FakeTransport http=new FakeTransport(); FakePlatform platform=new FakePlatform();
-        http.data.put(Updates.API,bytes(ConfigSchema.json(List.of(release("0.7.2",true)))));
-        http.data.put(release.installer().url(),EXE);
-        http.data.put(release.checksums().url(),bytes(Updates.hash(EXE)+"  "+release.installer().name()+"\r\n"));
+        Path share=Files.createDirectory(root.resolve("share-downloads"));
+        Path published=UpdateShareFixture.publish(share,"0.7.2",true);
+        Path onShare=published.resolve("Fish-0.7.2-setup.exe");
+        Faulty source=new Faulty(share); FakePlatform platform=new FakePlatform();
         Path staging=root.resolve("staging"); Files.createDirectory(staging);
-        try (Updates service=new Updates(http,platform,staging)) {
-            check(service.check("0.7.1",UpdateSettings.Channel.PREVIEW_PATCHES,new Updates.Cancel()).orElseThrow().equals(release),"Production check uses injected public feed");
+        try (Updates service=new Updates(source,platform,staging,java.time.Duration.ofMillis(300))) {
+            Updates.Release release=service.check("0.7.1",ALL,new Updates.Cancel()).orElseThrow();
             AtomicLong progress=new AtomicLong();
             try (Updates.Download download=service.download(release,new Updates.Cancel(),progress::set)) {
                 check(Files.size(download.installer())==EXE.length && progress.get()==EXE.length,"Verified file and progress");
-                check(platform.inspections==1 && platform.launches==0,"Download never launches implicitly");
+                check(download.installer().startsWith(staging) && !download.installer().startsWith(share)
+                        && Arrays.equals(Files.readAllBytes(onShare),EXE),"The setup is copied to this computer; the one on the update folder is only read");
+                check(platform.inspections==1 && platform.launches==0,"Copying never launches implicitly");
                 service.launch(download,12345,root);
                 check(platform.launches==1,"Explicit handoff invokes injected launcher only");
                 Files.writeString(download.installer(),"tampered");
                 rejects(() -> service.launch(download,12345,root),"Launch revalidates staged bytes");
                 check(platform.launches==1,"Tampering never executes");
             }
+            try (var files=Files.list(staging)) { check(files.findAny().isEmpty(),"A closed download leaves nothing staged"); }
             for (int mode=0;mode<5;mode++) {
-                http.fail=mode==0; http.truncate=mode==1; http.oversize=mode==2; http.cancelDownload=mode==3; platform.refuse=mode==4;
-                rejects(() -> service.download(release,new Updates.Cancel(),count -> {}),"Download failure/cancel path "+mode);
+                source.fail=mode==0; source.truncate=mode==1; source.oversize=mode==2; source.cancelCopy=mode==3; platform.refuse=mode==4;
+                rejects(() -> service.download(release,new Updates.Cancel(),count -> {}),"Copy failure/cancel path "+mode);
                 try (var files=Files.list(staging)) { check(files.findAny().isEmpty(),"Failed/cancelled staging is removed"); }
             }
-            http.fail=false; http.truncate=false; http.oversize=false; http.cancelDownload=false; platform.refuse=false;
-            byte[] manifest=http.data.get(release.checksums().url()).clone(); manifest[0]^=1; http.data.put(release.checksums().url(),manifest);
-            rejects(() -> service.download(release,new Updates.Cancel(),count -> {}),"Checksum file hash mismatch is rejected");
-            int before=http.requests;
-            var unsafe=new Updates.Release(release.version(),release.tag(),true,URI.create("https://evil.invalid/"),release.notes(),release.installer(),release.checksums());
-            rejects(() -> service.download(unsafe,new Updates.Cancel(),count -> {}),"Wrong origin is rejected before network");
-            check(http.requests==before,"Invalid release triggers no download");
-            Updates.Cancel cancelled=new Updates.Cancel(); cancelled.cancel();
-            rejects(() -> service.check("0.7.1",UpdateSettings.Channel.PREVIEW_PATCHES,cancelled),"Cancelled check cannot succeed");
+            source.fail=false; source.truncate=false; source.oversize=false; source.cancelCopy=false; platform.refuse=false;
+            int inspected=platform.inspections,launched=platform.launches;
+            // The setup on the update folder is no longer the one release.json described when the release was offered.
+            byte[] other=EXE.clone(); other[other.length-1]^=1;
+            Files.write(onShare,other);
+            kind(Updates.Problem.Kind.INVALID,() -> service.download(release,new Updates.Cancel(),count -> {}),"A setup whose SHA-256 is not the published one");
+            Files.write(onShare,Arrays.copyOf(EXE,EXE.length-5));
+            kind(Updates.Problem.Kind.INCOMPLETE,() -> service.download(release,new Updates.Cancel(),count -> {}),"A setup that is only partly on the update folder");
+            Files.delete(onShare);
+            kind(Updates.Problem.Kind.INCOMPLETE,() -> service.download(release,new Updates.Cancel(),count -> {}),"A setup that has been taken off the update folder");
+            Files.createDirectory(onShare);
+            kind(Updates.Problem.Kind.INVALID,() -> service.download(release,new Updates.Cancel(),count -> {}),"A folder where the setup should be");
+            Files.delete(onShare); Files.write(onShare,EXE);
+            check(platform.inspections==inspected && platform.launches==launched,"None of those was inspected or run");
+            try (var files=Files.list(staging)) { check(files.findAny().isEmpty(),"and none left anything staged"); }
+            // A copy that stops arriving is given up on, and cancelling one that hangs returns at once.
+            source.hangCopy=new java.util.concurrent.CountDownLatch(1);
+            kind(Updates.Problem.Kind.TIMEOUT,() -> service.download(release,new Updates.Cancel(),count -> {}),"A copy that stops arriving");
+            try (Updates patient=new Updates(source,platform,staging,java.time.Duration.ofSeconds(60))) {
+                Updates.Cancel cancel=new Updates.Cancel();
+                Thread canceller=new Thread(() -> { try { Thread.sleep(100); } catch (InterruptedException ignored) {} cancel.cancel(); });
+                long began=System.nanoTime(); canceller.start();
+                boolean interrupted=false;
+                try { patient.download(release,cancel,count -> {}).close(); } catch (InterruptedIOException expected) { interrupted=true; }
+                canceller.join();
+                check(interrupted && System.nanoTime()-began<5_000_000_000L,"Cancelling a hung copy returns at once");
+            }
+            source.hangCopy.countDown(); source.hangCopy=null;
+            try (var files=Files.list(staging)) { check(files.findAny().isEmpty(),"A hung or cancelled copy leaves nothing staged"); }
+            // An offer that names anything but its own version's setup is refused before the update folder is read.
+            int reads=source.reads;
+            for (String name:List.of("evil.exe","..\\..\\evil.exe","\\\\evil.invalid\\share\\Fish-0.7.2-setup.exe","Fish-0.7.3-setup.exe")) {
+                var unsafe=new Updates.Release(release.version(),true,"",new Updates.Asset(name,release.installer().size(),release.installer().hash()),release.folder());
+                rejects(() -> service.download(unsafe,new Updates.Cancel(),count -> {}),"An offer naming "+name+" is refused");
+            }
+            var unhashed=new Updates.Release(release.version(),true,"",new Updates.Asset(release.installer().name(),release.installer().size(),"ABC"),release.folder());
+            rejects(() -> service.download(unhashed,new Updates.Cancel(),count -> {}),"An offer without a SHA-256 is refused");
+            check(source.reads==reads,"A refused offer reads nothing from the update folder");
         }
+        // The update folder reader itself builds every path from a version and a plain file name.
+        Updates.Source reader=Updates.at(share);
+        Files.writeString(root.resolve("outside.txt"),"not in the update folder");
+        for (String[] attempt:new String[][]{{"..","outside.txt"},{"0.7.2","..\\outside.txt"},{"0.7.2","..\\..\\outside.txt"},{"0.7.2\\..","release.json"},
+                {"0.7.2","C:\\Windows\\win.ini"},{"0.7.2","\\\\evil.invalid\\share\\x"},{"0.7.2","release.json:stream"},{"0.7.2","release.json."},{"v0.7.2","release.json"}}) {
+            boolean refused=false;
+            try { reader.size(attempt[0],attempt[1]); } catch (Updates.Refused expected) { refused=true; }
+            check(refused,"The update folder reader refuses "+attempt[0]+" / "+attempt[1]);
+            refused=false;
+            try { reader.copy(attempt[0],attempt[1],OutputStream.nullOutputStream(),1000,new Updates.Cancel(),count -> {}); } catch (Updates.Refused expected) { refused=true; }
+            check(refused,"and will not copy it either");
+        }
+        check(reader.size("0.7.2",Updates.MANIFEST)>0 && reader.size("0.7.2","absent.txt")==-1 && reader.size("7.7.7",Updates.MANIFEST)==-1,
+                "It answers for files that are there and files that are not");
+        boolean tooBig=false;
+        try { reader.copy("0.7.2","Fish-0.7.2-setup.exe",OutputStream.nullOutputStream(),EXE.length-1,new Updates.Cancel(),count -> {}); }
+        catch (Updates.Refused expected) { tooBig=true; }
+        check(tooBig,"It never copies more than it was asked for");
     }
     private static void remove(Path directory) throws IOException {
         try (var paths=Files.walk(directory)) { for (Path path:paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); }
@@ -342,10 +452,10 @@ public final class MaintenanceSmoke {
         Path root=Files.createTempDirectory("Fish-071-fixtures-");
         try {
             versions();
-            patchScope();
             if (!Arrays.asList(args).contains("--updates-only")) state(root);
+            selection(root);
+            problems(root);
             downloads(root);
-            pagination(root);
         }
         finally { remove(root); }
         System.out.println("Fish "+Main.VERSION+" noninteractive maintenance/update checks passed: "+checks);

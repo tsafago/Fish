@@ -1,4 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Distribution,[string[]]$OlderPackages=@(),[string[]]$ServicedPackages=@())
+# -PublishedSetup is the Fish-0.10.4-setup.exe from Fish's releases. With it, the fixture also proves that this
+# copy, and only an unchanged one, is accepted as a local source for a 0.10.4 installation. It is never run.
+param([Parameter(Mandatory=$true)][string]$Distribution,[string[]]$OlderPackages=@(),[string[]]$ServicedPackages=@(),
+    [string]$PublishedSetup)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $dist=(Resolve-Path -LiteralPath $Distribution).Path
@@ -57,7 +60,13 @@ try {
         & $probe --inventory $older $tree $link $olderVersion
         if ($LASTEXITCODE) {throw 'Older package inventory fixture failed'}
     }
-    & $probe $setup (Join-Path $temp 'cache') (Join-Path $temp 'image') $link
+    $published=@()
+    if ($PublishedSetup) {
+        $PublishedSetup=(Resolve-Path -LiteralPath $PublishedSetup).Path
+        if ((Get-FileHash -LiteralPath $PublishedSetup).Hash -ne '002c72c4c9e844e6ea5962c50f77513425e5c94a58cd537033ef11d44863f9d9') { throw 'Not the published Fish 0.10.4 setup.' }
+        $published=@($PublishedSetup)
+    } else { Write-Host 'Published 0.10.4 installer not supplied (-PublishedSetup): its acceptance as a local source was not exercised.' }
+    & $probe $setup (Join-Path $temp 'cache') (Join-Path $temp 'image') $link @published
     if ($LASTEXITCODE) {throw 'Repair fixture failed'}
     if ([IO.File]::ReadAllText($marker) -ne 'unchanged') {throw 'Junction target was modified'}
     # What a rollout relies on. A copy of setup is signed with a throwaway certificate that is made in memory and

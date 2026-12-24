@@ -764,11 +764,16 @@ static DWORD run_msi(void) {
         result=ERROR_BAD_CONFIGURATION; goto done;
     }
     if (*prev) registered_inventory(&prior,destination);
-    if (!_wcsicmp(prev,RELEASED_PRODUCT) && offset>=released_msi.length) {
-        BYTE hash[32];
-        if (fish_hash(input,offset-released_msi.length,released_msi.length,hash) && !memcmp(hash,released_msi.hash,32)) {
+    if (!_wcsicmp(prev,RELEASED_PRODUCT)) {
+        /* Setup does not carry the 0.10.4 installer. The published one, put beside this setup, serves without
+           a download; without it, that installer is fetched only if Windows turns out to have lost its own. */
+        WCHAR folder[MAX_PATH]; ULONGLONG at;
+        wcscpy(folder,self); *wcsrchr(folder,L'\\')=0;
+        HANDLE published=released_beside(folder,&at);
+        if (published!=INVALID_HANDLE_VALUE) {
             issue_at(L"Cache the original Fish 0.10.4 MSI",cache,0);
-            result=stage_source(input,offset-released_msi.length,&released_msi,cache,L"Fish-0.10.4.msi",legacy,&old);
+            result=stage_source(published,at,&released_msi,cache,L"Fish-0.10.4.msi",legacy,&old);
+            CloseHandle(published);
             if (result) goto done;
             released_inventory(&prior,legacy);
         }
@@ -812,6 +817,8 @@ static DWORD run_msi(void) {
             if (window) PostMessageW(window,PHASE,1,0);
             result=transact(run_package,source,FALSE,restored,TRUE);
         } else {
+            if (!_wcsicmp(prev,RELEASED_PRODUCT))
+                setup_log(L"Without a download: put the published Fish-0.10.4-setup.exe in the folder this setup is run from, and run setup again");
             issue_at(L"Find the installer of the Fish being replaced",destination,ERROR_INSTALL_SOURCE_ABSENT);
             result=ERROR_INSTALL_SOURCE_ABSENT;
         }

@@ -1,6 +1,7 @@
 /* Two things only a fresh copy of an installer can settle: this setup arrived damaged, or Windows has lost
    the installer of the Fish it is asked to replace. Both are published at Fish's releases, so setup fetches
-   the one it needs over HTTPS and then checks it exactly as it checks itself. /offline turns this off. */
+   the one it needs over HTTPS and then checks it exactly as it checks itself. /offline turns this off.
+   Setup carries no older installer of its own. */
 #include <winhttp.h>
 #include <wctype.h>
 #define RELEASE_HOST L"github.com"
@@ -76,13 +77,40 @@ static HANDLE fetched_setup(const WCHAR *version,const WCHAR *cache,Footer *foot
     if (!payload(setup,footer,offset)) { CloseHandle(setup); *error=ERROR_CRC; return INVALID_HANDLE_VALUE; }
     return setup;
 }
+/* The published Fish 0.10.4 package is the one older package setup knows byte for byte. */
+static BOOL released_package(const Footer *footer) {
+    return footer->length==released_msi.length && !memcmp(footer->hash,released_msi.hash,32);
+}
+/* Where nothing can be downloaded, a person can put the published Fish-0.10.4-setup.exe in the folder this
+   setup is run from. It is never run. Its MSI is read out of it, and only when that is the published package;
+   any other file with that name is ignored, wherever the folder is. */
+static HANDLE released_beside(const WCHAR *folder,ULONGLONG *offset) {
+    WCHAR file[MAX_PATH]; Footer footer; BY_HANDLE_FILE_INFORMATION info;
+    if (wcslen(folder)+30>=MAX_PATH) return INVALID_HANDLE_VALUE;
+    swprintf(file,MAX_PATH,L"%ls\\Fish-0.10.4-setup.exe",folder);
+    HANDLE setup=CreateFileW(file,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,NULL);
+    if (setup==INVALID_HANDLE_VALUE) return setup;
+    if (GetFileInformationByHandle(setup,&info) && !(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))
+            && payload_footer(setup,&footer,offset) && released_package(&footer) && payload(setup,&footer,offset)) {
+        setup_log(L"The published Fish 0.10.4 installer is beside this setup and is used in place of a download: %ls",file);
+        return setup;
+    }
+    setup_log(L"A file beside this setup is not the published Fish 0.10.4 installer and is ignored: %ls",file);
+    CloseHandle(setup); return INVALID_HANDLE_VALUE;
+}
 /* The installer Windows Installer needs in order to remove `product`. It is used only if it is that very
-   package: the product Windows has on record, built as the package Windows has on record. */
+   package: the product Windows has on record, built as the package Windows has on record, and for the
+   published 0.10.4 the exact bytes as well. */
 static DWORD fetch_original(const WCHAR *product,const WCHAR *version,const WCHAR *cache,WCHAR msi[MAX_PATH],HANDLE *hold) {
     Footer footer; ULONGLONG offset; DWORD result; WCHAR name[64],code[39],registered[39],package[39]; DWORD size=39;
     issue_at(L"Download the installer of the Fish being replaced, which Windows no longer has",cache,0);
     HANDLE setup=fetched_setup(version,cache,&footer,&offset,&result);
     if (setup==INVALID_HANDLE_VALUE) return result;
+    if (!_wcsicmp(product,RELEASED_PRODUCT) && !released_package(&footer)) {
+        issue_at(L"Check that the downloaded installer is the published Fish 0.10.4",cache,ERROR_INSTALL_PACKAGE_INVALID);
+        CloseHandle(setup); return ERROR_INSTALL_PACKAGE_INVALID;
+    }
     swprintf(name,64,L"Fish-%ls.msi",version);
     result=stage_source(setup,offset,&footer,cache,name,msi,hold);
     CloseHandle(setup);

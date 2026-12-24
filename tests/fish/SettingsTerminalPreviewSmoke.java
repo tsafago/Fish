@@ -25,7 +25,7 @@ import javafx.scene.paint.Color;
 import static fish.ui.FxTestSupport.*;
 
 public final class SettingsTerminalPreviewSmoke {
-    private static final String CUSTOM=Profile.formatCustomColor(java.awt.Color.HSBtoRGB(210/360f,.72f,.93f));
+    private static final String CUSTOM=Profile.formatCustomColor(HostPalette.spectrumRgb(210));
     private static void check(boolean pass,String detail) {
         if (!pass) throw new AssertionError(detail);
     }

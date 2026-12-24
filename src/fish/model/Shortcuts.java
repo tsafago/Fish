@@ -28,7 +28,7 @@ public final class Shortcuts {
             {"Connect / disconnect","ctrl alt R"},{"Reconnect","ctrl alt shift R"},{"New window","ctrl shift N"},{"Profiles...","ctrl alt P"},
             {"Switch profile...","ctrl O"},{"Insert profile username","ctrl alt U"},{"Insert remembered password","ctrl alt shift P"},
             {"Quit","ctrl Q"},            {"Copy selection / screen","ctrl C"},{"Paste into fields","ctrl V"},{"Disable Kiosk Mode...",""},{"Shortcuts...",""},
-            {"Add pane","ctrl N"},{"Close pane","ctrl W"},
+            {"Add pane","ctrl N"},{"Close pane","ctrl W"},{"Print active pane...","ctrl P"},{"Print all panes...",""},
             {"Next pane","ctrl TAB"},{"Previous pane","ctrl shift TAB"},
             {"Save layout to profile","ctrl alt S"},{"Restore profile layout","ctrl alt L"},
             {"Saved layouts / shortcuts...",""},
@@ -39,7 +39,7 @@ public final class Shortcuts {
             {"Tutorial: Appearance",""},{"Tutorial: New profile",""},{"Tutorial: Keyboard shortcuts",""},{"Tutorial: Pane tips",""},
             {"Tutorial: Desktop shortcuts",""},
             {"Keyboard reference",""},{"Connect panes on startup",""},
-            {"Application settings...",""},{"Check for updates...",""},{"Last pane notice...",""},
+            {"Application settings...",""},{"Check for updates...",""},
             {"Open menus","ctrl alt M"},{"Window menu","ctrl alt SPACE"},{"Maximize / restore window",""},{"Minimize window",""},
             {"Send host key...","ctrl alt F"}
         };

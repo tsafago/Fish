@@ -460,7 +460,7 @@ public final class ZeroTenFeaturesSmoke {
                         MenuBar bar = w.menuBar();
                         List<String> menuTitles = bar.getMenus().stream().map(Menu::getText).toList();
                         check(menuTitles.equals(List.of("Edit", "Inserts")),
-                                "Kiosk mode hides Session, Panes, View, Host, Help, leaving only [Edit, Inserts]: got " + menuTitles);
+                                "Kiosk mode hides Session, Panes, View, Help, leaving only [Edit, Inserts]: got " + menuTitles);
                         Menu editMenu = bar.getMenus().get(0);
                         List<String> editItemTexts = editMenu.getItems().stream()
                                 .filter(i -> !(i instanceof SeparatorMenuItem))
@@ -518,8 +518,8 @@ public final class ZeroTenFeaturesSmoke {
                         check(changed && !KioskMode.isEnabled(), "Admin unlock disables Kiosk mode");
                         MenuBar bar = w.menuBar();
                         List<String> unlockedMenus = bar.getMenus().stream().map(Menu::getText).toList();
-                        check(unlockedMenus.equals(List.of("Session", "Edit", "Inserts", "Panes", "View", "Host", "Help")),
-                                "Live unlock restores all 7 menus without restart: " + unlockedMenus);
+                        check(unlockedMenus.equals(List.of("Session", "Edit", "Inserts", "Panes", "View", "Help")),
+                                "Live unlock restores every menu without restart: " + unlockedMenus);
                         Node toolsBox = (Node) field(w.chrome(), "tools");
                         check(toolsBox.isVisible() && toolsBox.isManaged(), "Live unlock restores [Profile | +]");
                         return null;
@@ -1041,7 +1041,7 @@ public final class ZeroTenFeaturesSmoke {
             return;
         }
         Ui.install();
-        check("0.10.11".equals(Main.VERSION), "Main.VERSION is 0.10.11: " + Main.VERSION);
+        check("0.11.0".equals(Main.VERSION), "Main.VERSION is 0.11.0: " + Main.VERSION);
         Path root = Files.createTempDirectory(Path.of("build"), "zero-ten-smoke-");
         try (ShortcutFixture ignored=new ShortcutFixture(root.resolve("shell-folders")); DemoHost host = new DemoHost()) {
             verifyScrollBindingsAndRecorder(root);

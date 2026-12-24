@@ -15,7 +15,7 @@ import javafx.stage.Stage;
 import fish.model.*;
 
 /** Validated edit buffer; Settings applies complete, conflict-free bindings automatically.
-    Each action lists its shortcuts as removable chips; new ones are recorded or typed exactly. */
+    Each action lists its key combinations as removable chips; a new one is recorded and added in one step. */
 public final class KeyboardEditor extends BorderPane {
     public static final class ActionBindingRow {
         public final String scope;
@@ -42,12 +42,10 @@ public final class KeyboardEditor extends BorderPane {
             return Math.min(Math.max(inset,natural-getHgap()),inset+getPrefWrapLength());
         }
     };
-    private final Label title=SettingRows.nextSection("Shortcuts");
+    private final Label title=SettingRows.nextSection("Key combinations");
     private final Label status=new Label(" ");
     private final TextField search=new TextField();
-    private final Label recorded=new Label();
-    private final Button record,add,restore,unbind;
-    private KeyChord pending;
+    private final Button record,restore,unbind;
     private final Workspace workspace;
     private KeyboardReference reference;
     private Runnable onDraftChanged=() -> {};
@@ -70,7 +68,7 @@ public final class KeyboardEditor extends BorderPane {
         cAction.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().action));
         cAction.setPrefWidth(220);
 
-        TableColumn<ActionBindingRow,String> cKeys=new TableColumn<>("Shortcuts");
+        TableColumn<ActionBindingRow,String> cKeys=new TableColumn<>("Key combinations");
         cKeys.setCellValueFactory(d -> d.getValue().effective);
         cKeys.setPrefWidth(280);
         cKeys.setCellFactory(column -> new TableCell<>() {
@@ -107,14 +105,14 @@ public final class KeyboardEditor extends BorderPane {
             if (!query.isEmpty()) workspace.tutorialAction("keyboard-search");
         });
 
-        HBox searchInput=Ui.searchBox(search,"Find action or shortcut...");
+        HBox searchInput=Ui.searchBox(search,"Find action or key combination...");
         HBox.setHgrow(searchInput,Priority.ALWAYS);
         Button refBtn=Ui.button("Allowed keys and actions...",() -> {
             if (reference==null) reference=new KeyboardReference(owner(),this::selectAction);
             if (workspace.isShowing()) reference.show();
             workspace.tutorialAction("keyboard-reference");
         });
-        Button migrated=Ui.button("Previous shortcuts...",() ->
+        Button migrated=Ui.button("Previous key combinations...",() ->
                 Ui.message(owner(),KeyboardMigration.report(workspace.keyboardRecovery()),"Keyboard migration"));
         for (Button action:List.of(refBtn,migrated)) action.setMinWidth(Region.USE_PREF_SIZE);
         HBox topRow=new HBox(8,searchInput,refBtn,migrated);
@@ -130,23 +128,11 @@ public final class KeyboardEditor extends BorderPane {
         setCenter(table);
 
         chips.setAlignment(Pos.CENTER_RIGHT);
-        chips.setAccessibleText("Shortcuts for the selected action");
+        chips.setAccessibleText("Key combinations for the selected action");
         chips.getStyleClass().add("fish-key-chips");
 
-        recorded.getStyleClass().add("fish-key-chip");
-        recorded.setAccessibleText("Recorded shortcut");
-        add=Ui.button("Add",() -> {
-            if (pending==null || selected()==null) return;
-            String chord=pending.toString();
-            pending(null);
-            addKeys(chord);
-        });
-        record=Ui.button("Record shortcut...",() -> {
-            if (selected()==null) return;
-            Stage rec=KeyRecorder.dialog(owner(),this::pending);
-            rec.showAndWait();
-            if (pending!=null) add.requestFocus();
-        });
+        // Recording is the whole of adding: the recorder's Add assigns the combination and Settings saves it.
+        record=Ui.button("Record key combination...",this::recordCombination);
         record.setGraphic(Ui.icon("record",ColorRole.SELECTION_TEXT));
         record.getStyleClass().add("fish-primary-action");
         unbind=Ui.button("Remove all",() -> { if (selected()!=null) replaceKeys(""); });
@@ -157,15 +143,13 @@ public final class KeyboardEditor extends BorderPane {
             refreshRows();
             onDraftChanged.run();
         });
-        for (Region action:List.of(recorded,add,record,unbind,restore)) action.setMinWidth(Region.USE_PREF_SIZE);
+        for (Region action:List.of(record,unbind,restore)) action.setMinWidth(Region.USE_PREF_SIZE);
 
         table.getSelectionModel().selectedItemProperty().addListener((o,a,b) -> {
             load();
             if (selected()!=null) workspace.tutorialAction("keyboard-action");
         });
 
-        HBox adding=new HBox(8,recorded,record,add);
-        adding.setAlignment(Pos.CENTER_RIGHT);
         HBox resets=new HBox(8,restore,unbind);
         resets.setAlignment(Pos.CENTER_RIGHT);
         HBox assigned=SettingRows.row(new Label("Assigned"),chips);
@@ -176,7 +160,7 @@ public final class KeyboardEditor extends BorderPane {
         status.setWrapText(true);
         status.getStyleClass().add("fish-setting-note");
 
-        VBox editor=new VBox(title,assigned,SettingRows.action("Add a shortcut",adding),
+        VBox editor=new VBox(title,assigned,SettingRows.action("Add a key combination",record),
                 SettingRows.action("Reset this action",resets),status);
         setBottom(editor);
         BorderPane.setMargin(editor,new Insets(6,0,0,0));
@@ -192,7 +176,7 @@ public final class KeyboardEditor extends BorderPane {
         return selected()==null ? List.of() : text(selected()).lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
     }
 
-    /** Replaces every shortcut of the selected action; one combination per line, empty to unbind. */
+    /** Replaces every key combination of the selected action; one per line, empty to unbind. */
     public void replaceKeys(String text) {
         if (selected()==null) return;
         values.put(selected(),text==null ? "" : text.strip());
@@ -214,28 +198,34 @@ public final class KeyboardEditor extends BorderPane {
         replaceKeys(String.join("\n",next));
     }
 
-    /** Holds what was just recorded, shown beside Record until Add assigns it. */
-    public void pending(KeyChord chord) {
-        pending=chord;
-        String shown="";
-        if (chord!=null) {
-            try { shown=AppCommand.describeStroke(chord.toString()); }
-            catch (IllegalArgumentException e) { shown=chord.toString(); }
-        }
-        recorded.setText(shown);
-        SettingRows.shown(recorded,chord!=null);
-        add.setDisable(chord==null || selected()==null);
-        // One emphasised button at a time: recording comes first, then adding what was recorded.
-        emphasise(add,chord!=null);
-        emphasise(record,chord==null);
+    private void recordCombination() {
+        String action=selected();
+        if (action==null) return;
+        Stage recorder=KeyRecorder.dialog(owner(),action,this::usage,chord -> { if (action.equals(selected())) add(chord); });
+        recorder.showAndWait();
+        record.requestFocus();
     }
 
-    private static void emphasise(Button button,boolean on) {
-        button.getStyleClass().remove("fish-primary-action");
-        if (on) button.getStyleClass().add("fish-primary-action");
+    /** Adds one recorded key combination to the selected action, as the recorder's Add does. */
+    public void add(KeyChord chord) { if (selected()!=null) addKeys(chord.toString()); }
+
+    /** Who has a combination now, said before it is added. Empty when nobody does. */
+    String usage(KeyChord chord) {
+        String action=selected();
+        try {
+            Map<KeyChord,String> effective=KeyBindings.effective(values);
+            String owner=effective.get(chord);
+            if (owner==null) owner=effective.get(chord.standardIfUnknown());
+            if (owner==null || action==null) return "";
+            if (owner.equals(action)) return "Already a key combination for "+plain(action)+".";
+            boolean chosen=values.containsKey(owner) && KeyChord.list(values.get(owner)).contains(chord);
+            return chosen ? "Also assigned to "+plain(owner)+". If you add it here, one of the two has to be removed."
+                    : "Used by "+plain(owner)+". Adding it here moves it to "+plain(action)+".";
+        } catch (IllegalArgumentException e) { return ""; }
     }
 
-    public Button addButton() { return add; }
+    /** A command's name as it reads inside a sentence, without the dots that mark a menu item opening a window. */
+    private static String plain(String command) { return command.endsWith("...") ? command.substring(0,command.length()-3) : command; }
 
     private Node chip(String line) {
         String shown;
@@ -308,16 +298,14 @@ public final class KeyboardEditor extends BorderPane {
 
     private void load() {
         boolean none=selected()==null;
-        title.setText(none ? "Shortcuts" : selected());
+        title.setText(none ? "Key combinations" : selected());
         List<String> current=lines();
         chips.getChildren().clear();
         if (current.isEmpty()) {
-            Label empty=SettingRows.note(none ? "Select an action" : "No shortcut");
+            Label empty=SettingRows.note(none ? "Select an action" : "No key combination");
             chips.getChildren().add(empty);
         } else for (String line:current) chips.getChildren().add(chip(line));
         for (Node control:List.of(record,restore)) control.setDisable(none);
-        // A recording belongs to the action it was made for.
-        pending(null);
         unbind.setDisable(none || current.isEmpty());
         describe();
     }

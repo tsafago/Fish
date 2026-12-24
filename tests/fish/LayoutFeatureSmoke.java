@@ -42,7 +42,7 @@ public final class LayoutFeatureSmoke {
             app=edt(() -> {
                 ApplicationWindows result=new ApplicationWindows(store,directory.resolve("no-credentials.ps1"),false,false,
                         (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,
-                                new Updates((uri,out,limit,cancel,progress) -> { throw new AssertionError("No external HTTP"); },
+                                new Updates(UpdateShareFixture.forbidden("No update check in this fixture"),
                                 new Updates.Platform() {
                                     @Override public void inspectAndMark(Path file) { throw new AssertionError("No installer"); }
                                     @Override public void launch(Path file,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
@@ -238,7 +238,7 @@ public final class LayoutFeatureSmoke {
         try (Fixture fixture=new Fixture(root.resolve("failure"),base(List.of(bad)),null)) {
             Workspace w=fixture.first();
             edt(() -> { w.executeCommand("Add pane"); return null; });
-            await(() -> !w.active().busy() && ((String)field(w.active(),"lastProblem")).contains("Reconnect"),"Connection failure does not expose a concise retry path");
+            await(() -> !w.active().busy() && ((String)field(w.active(),"notice")).contains("Reconnect"),"Connection failure does not expose a concise retry path");
             check(edt(() -> ((Button)field(w.active(),"connectButton")).getAccessibleText().contains("Reconnect")),
                     "Failed pane exposes an accessible Reconnect control");
             try (DemoHost recovered=new DemoHost(port)) {

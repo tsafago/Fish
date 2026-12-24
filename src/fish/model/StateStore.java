@@ -31,13 +31,13 @@ public final class StateStore implements AutoCloseable {
         private static final List<Entry> ENTRIES=List.of(
                 new Entry("skipQueueNotice",true,Options::skipQueueNotice),
                 new Entry("autoResetTypingErrors",false,Options::autoResetTypingErrors),
-                new Entry("clickableFunctionKeys",false,Options::clickableFunctionKeys),
+                new Entry("clickableFunctionKeys",true,Options::clickableFunctionKeys),
                 new Entry("acsStylePaste",false,Options::acsStylePaste),
                 new Entry("keyboardBuffering",true,Options::keyboardBuffering),
                 new Entry("doubleClickEnter",false,Options::doubleClickEnter),
                 new Entry("clickableLinks",true,Options::clickableLinks),
                 new Entry("repairWarnings",true,Options::repairWarnings));
-        public static Options defaults() { return new Options(true,false,false,false,true,false,true,true); }
+        public static Options defaults() { return new Options(true,false,true,false,true,false,true,true); }
         public static List<String> keys() { return ENTRIES.stream().map(Entry::key).toList(); }
         static Options read(Properties values) {
             boolean[] v=new boolean[ENTRIES.size()];
@@ -499,7 +499,7 @@ public final class StateStore implements AutoCloseable {
             String legacyDarkBinding=shortcuts.remove("Theme: Charcoal");
             if (legacyDarkBinding!=null) shortcuts.putIfAbsent("Theme: Dark",legacyDarkBinding);
             var retiredActions=List.of("Increase divider","Decrease divider","Configuration for external tools","Compatibility and connection safety",
-                    "Arrange pane...","Swap panes...","Undo pane arrangement","Detach pane","Tutorial: Non-Kerberos profile");
+                    "Arrange pane...","Swap panes...","Undo pane arrangement","Detach pane","Tutorial: Non-Kerberos profile","Last pane notice...");
             for (String action:retiredActions) if (shortcuts.remove(action)!=null)
                 notice("Removed shortcut for retired action: "+action);
             Appearance appearance=Integer.parseInt(version)>=5 ? readAppearance(properties,version) : Appearance.defaults();
@@ -588,7 +588,8 @@ public final class StateStore implements AutoCloseable {
                     Integer.parseInt(version)>=9 && bool(properties,"connectOnStartup"),
                     Integer.parseInt(version)>=11 ? new UpdateSettings(bool(properties,"updates.startup"),
                             choice(UpdateSettings.Channel.class,properties,"updates.channel"),required(properties,"updates.ignoredVersion"),
-                            properties.containsKey("updates.startupPatches") && bool(properties,"updates.startupPatches"))
+                            properties.containsKey("updates.startupPatches") && bool(properties,"updates.startupPatches"),
+                            properties.getProperty("updates.folder",""))
                             : UpdateSettings.defaults(),recovery,windows,
                     recipes ? uuid(properties,"addProfile") : last,savedLayouts,selectedLayout,
                     recipes ? readDisplays(properties,"",bounded,version) : Map.of(),
@@ -598,6 +599,7 @@ public final class StateStore implements AutoCloseable {
                 throw new IllegalArgumentException("Window dimensions exceed the supported bounds.");
             Properties known=properties(result);
             for (String key:Options.keys()) known.setProperty(key,"");
+            known.setProperty("updates.folder","");
             if (exact) known.setProperty("binding.Theme: Charcoal","");
             for (String action:retiredActions) known.setProperty((exact ? "binding." : "shortcut.")+action,"");
             if (!exact) for (String key:properties.stringPropertyNames()) {
@@ -648,13 +650,20 @@ public final class StateStore implements AutoCloseable {
                 for (ColorRole role:ColorRole.values()) colors.put(role,ColorTheme.parse(required(p,prefix+role.name())));
                 themes.add(new ColorTheme(required(p,prefix+"name"),colors));
             }
+            // Until 0.11 the header could repeat the footer's connection status and show the requested device name
+            // beside the footer's assigned one. Both keys are still read: a device name asked for in either place is
+            // kept, in the footer, and the repeated status is dropped.
+            boolean headerStatus=bool(p,"info.connection"),headerDevice=bool(p,"info.device");
+            boolean footerDevice=Integer.parseInt(version)>=14 && bool(p,"info.footerDevice");
             Appearance.PaneInfo info=new Appearance.PaneInfo(bool(p,"info.header"),bool(p,"info.footer"),
-                    bool(p,"info.profile"),bool(p,"info.connection"),bool(p,"info.host"),bool(p,"info.device"),
-                    bool(p,"info.status"),bool(p,"info.dimensions"),bool(p,"info.cursor"),bool(p,"info.insert"),
-                    Integer.parseInt(version)>=14 && bool(p,"info.footerDevice"));
-            if (Integer.parseInt(version)<14 && info.equals(new Appearance.PaneInfo(true,true,true,true,true,false,true,true,true,true))) {
+                    bool(p,"info.profile"),bool(p,"info.host"),bool(p,"info.status"),footerDevice || headerDevice,
+                    bool(p,"info.dimensions"),bool(p,"info.cursor"),bool(p,"info.insert"));
+            if (Integer.parseInt(version)<14 && headerStatus && !headerDevice
+                    && info.equals(new Appearance.PaneInfo(true,true,true,true,true,false,true,true,true))) {
                 info=Appearance.PaneInfo.defaults();
                 notice("Previous built-in pane information defaults updated: profile header; connection, device, cursor and size footer. Custom/hidden choices retained.");
+            } else if (headerStatus || headerDevice) {
+                notice("The pane header no longer repeats the connection status or the device name; the footer shows each once.");
             }
             Set<String> retired=new HashSet<>();
             for (String value:required(p,"appearance.retired").split("\n")) if (!value.isBlank()) retired.add(value);
@@ -715,6 +724,8 @@ public final class StateStore implements AutoCloseable {
         properties.setProperty("updates.startupPatches",Boolean.toString(state.updates.startupPatches()));
         properties.setProperty("updates.channel",state.updates.channel().name());
         properties.setProperty("updates.ignoredVersion",state.updates.ignoredVersion());
+        // Written only when a person has chosen an update folder; without it Fish updates from GitHub.
+        if (!state.updates.folder().isEmpty()) properties.setProperty("updates.folder",state.updates.folder());
         properties.setProperty("highlightActive",Boolean.toString(state.highlightActive));
         state.shortcuts.forEach((action,stroke) -> properties.setProperty("binding."+action,stroke));
         state.keyboardRecovery.forEach((key,value) -> properties.setProperty("keyboard.legacy."+key,value));
@@ -771,8 +782,9 @@ public final class StateStore implements AutoCloseable {
             theme.colors().forEach((role,rgb) -> properties.setProperty(prefix+role.name(),String.format("#%06X",rgb)));
         }
         Appearance.PaneInfo info=a.info();
-        boolean[] flags={info.header(),info.footer(),info.profile(),info.connection(),info.host(),info.device(),
-                info.status(),info.dimensions(),info.cursor(),info.insert(),info.footerDevice()};
+        // info.connection and info.device are retired and always written false, so earlier versions still read the file.
+        boolean[] flags={info.header(),info.footer(),info.profile(),false,info.host(),false,
+                info.status(),info.dimensions(),info.cursor(),info.insert(),info.device()};
         String[] names={"header","footer","profile","connection","host","device","status","dimensions","cursor","insert","footerDevice"};
         for (int i=0;i<names.length;i++) properties.setProperty("info."+names[i],Boolean.toString(flags[i]));
         for (Profile p : state.profiles) {

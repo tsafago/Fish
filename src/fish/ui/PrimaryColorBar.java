@@ -1,7 +1,6 @@
 package fish.ui;
 
 import fish.model.Profile;
-import java.awt.Color;
 import java.util.function.Consumer;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -29,7 +28,7 @@ final class PrimaryColorBar extends HBox {
         HBox.setHgrow(this,Priority.ALWAYS);
         hue.valueProperty().addListener((o,old,v) -> {
             if (syncing) return;
-            String next=Profile.formatCustomColor(Color.HSBtoRGB(Math.round(v.doubleValue())/360f,.72f,.93f));
+            String next=Profile.formatCustomColor(HostPalette.spectrumRgb(v.doubleValue()));
             if (next.equals(selected)) return;
             update(next,false);
             onPick.accept(next);

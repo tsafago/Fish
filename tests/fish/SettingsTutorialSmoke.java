@@ -46,29 +46,20 @@ public final class SettingsTutorialSmoke {
         try { store.decode(properties); } catch (IOException expected) { checks++; return; } throw new AssertionError(message);
     }
 
-    private static final class Http implements Updates.Transport {
-        final AtomicInteger checks=new AtomicInteger(),downloads=new AtomicInteger();
-        final byte[] metadata;
-        Http() {
-            Map<String,Object> release=MaintenanceSmoke.release(MaintenanceSmoke.futureVersion(),true);
-            release.put("body","## Readable release notes\n\n**Bold**, *emphasis*, and `code`.\n\n- First change\n- Second change\n\n"
-                    +"```text\nnot an executable command\n```\n\n[Project](https://github.com/tsafago/Fish)\n\n"
-                    +"<script>alert('untrusted')</script>\n\n![No remote image](https://example.invalid/private.png)");
-            metadata=ConfigSchema.json(List.of(release)).getBytes(StandardCharsets.UTF_8);
-        }
-        @Override public void fetch(URI uri,OutputStream out,long limit,Updates.Cancel cancel,java.util.function.LongConsumer progress) throws IOException {
-            cancel.check(); if (!uri.equals(Updates.API)) { downloads.incrementAndGet(); throw new AssertionError("Unexpected download"); }
-            checks.incrementAndGet(); out.write(metadata); progress.accept(metadata.length);
-        }
-    }
+    private static final String NOTES="## Readable release notes\n\n**Bold**, *emphasis*, and `code`.\n\n- First change\n- Second change\n\n"
+            +"```text\nnot an executable command\n```\n\n[Project](https://github.com/tsafago/Fish)\n\n"
+            +"<script>alert('untrusted')</script>\n\n![No remote image](https://example.invalid/private.png)";
 
     private static final class Fixture implements AutoCloseable {
         final StateStore store;
         final Workspace workspace;
-        final Http http=new Http();
+        final UpdateShareFixture.Share http;
         final CountDownLatch closed=new CountDownLatch(1);
         Fixture(Path root,String name,boolean incompletePassword) throws Exception {
             Path directory=Files.createDirectory(root.resolve(name)); store=new StateStore(directory);
+            Path share=Files.createDirectory(directory.resolve("update-share"));
+            UpdateShareFixture.publish(share,UpdateShareFixture.futureVersion(),true,UpdateShareFixture.EXE,NOTES);
+            http=new UpdateShareFixture.Share(share);
             Profile first=incompletePassword ? new Profile(UUID.randomUUID(),"Incomplete","127.0.0.1",9,"","",true,true,
                     "37","Phosphor","None",1,Map.of(),"") : new Profile(UUID.randomUUID(),"Synthetic workstation","",23,"","",false,false,
                     "37","Phosphor","None",1,Map.of(),"",null,Profile.Authentication.KERBEROS,"");
@@ -143,7 +134,7 @@ public final class SettingsTutorialSmoke {
         Workspace w=fixture.workspace;
         MenuBar menus=(MenuBar)field(w,"menuBar");
         check(menus.getMenus().stream().map(Menu::getText).toList()
-                .equals(List.of("Session","Edit","Inserts","Panes","View","Host","Help")),"Task-based top-level menus");
+                .equals(List.of("Session","Edit","Inserts","Panes","View","Help")),"Task-based top-level menus");
         for (Menu menu:menus.getMenus()) {
             for (MenuItem entry:menu.getItems()) {
                 if (entry instanceof Menu nested)
@@ -212,7 +203,7 @@ public final class SettingsTutorialSmoke {
         p.paletteCombo().setValue(Preferences.CUSTOM_COLOR);
         p.primaryHue().setValue(262);
         check(w.active().terminalPalette().equals("Mint") && w.appearanceSettings().terminalPalette().equals(
-                Profile.formatCustomColor(java.awt.Color.HSBtoRGB(262/360f,.72f,.93f))),
+                Profile.formatCustomColor(HostPalette.spectrumRgb(262))),
                 "Custom default RGB persists in the shared setting without replacing a profile override");
         profilePalette.setValue("Phosphor");
         p.select("Profiles");
@@ -224,7 +215,7 @@ public final class SettingsTutorialSmoke {
         p.closeSettings();
         UsabilityIterationSmoke.settle(p::ended,"Profile mode edits did not finish saving");
         StateStore.State saved=fixture.store.load();
-        check(saved.appearance().terminalPalette().equals(Profile.formatCustomColor(java.awt.Color.HSBtoRGB(262/360f,.72f,.93f)))
+        check(saved.appearance().terminalPalette().equals(Profile.formatCustomColor(HostPalette.spectrumRgb(262)))
                 && saved.profiles().getFirst().theme().equals("Phosphor")
                 && saved.profiles().getLast().equals(other),"Default RGB and explicit palette round-trip independently");
     }
@@ -385,7 +376,7 @@ public final class SettingsTutorialSmoke {
                             "Actual update pane renders headings, lists, code, emphasis and links: "+html);
                     check(!html.contains("<script>") && !html.contains("<img"),"Untrusted HTML/images are not executable or loaded");
                     check(!MarkdownView.safeLink(URI.create("file:///C:/private")) && !MarkdownView.safeLink(URI.create("https://user:password@example.invalid")),"Unsafe explicit links rejected");
-                    check(fixture.http.downloads.get()==0,"Rendering and guides perform no downloads");
+                    check(fixture.http.copies.get()==0,"Rendering and guides perform no downloads");
                     snapshot(p.dialog(),"updates"); p.forceDispose(); return null;
                 });
             }

@@ -365,6 +365,12 @@ public final class Tests {
         Core systemRequest = fresh(CLASSIC);
         edt(() -> { systemRequest.session.getVT().systemRequest("3"); return null; });
         check(Arrays.equals(reply(systemRequest),hex("000b12a0000004040000f3")),"System Request sends the SRQ flag and EBCDIC option.");
+        // The key itself asks nothing: it sends the request an empty prompt used to send, at once.
+        Core blankRequest = fresh(CLASSIC);
+        edt(() -> { blankRequest.session.getScreen().sendKeys(KeyMnemonic.SYSREQ); return null; });
+        check(Arrays.equals(reply(blankRequest),hex("000a12a0000004040000")),
+                "The System Request key sends the header-only SRQ record without asking for an option.");
+        check(blankRequest.session.showSystemRequest().isEmpty(),"The session answers the engine's System Request with an empty option.");
         for (int i = 1; i <= 24; i++) {
             Core function = fresh(CLASSIC);
             int number = i;

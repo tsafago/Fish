@@ -45,7 +45,7 @@ public final class WindowRevisionSmoke {
             app=edt(() -> {
                 ApplicationWindows result=new ApplicationWindows(store,directory.resolve("absent-credentials.ps1"),false,false,
                         (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,
-                                new Updates((uri,out,limit,cancel,progress) -> { throw new AssertionError("Unexpected update network request"); },
+                                new Updates(UpdateShareFixture.forbidden("Unexpected update check"),
                                 new Updates.Platform() {
                                     @Override public void inspectAndMark(Path file) { throw new AssertionError("No installer"); }
                                     @Override public void launch(Path file,String hash,long pid,Path data) { throw new AssertionError("No installer"); }
@@ -101,7 +101,19 @@ public final class WindowRevisionSmoke {
             check(store.decode(legacy).appearance().info().equals(Appearance.PaneInfo.defaults()),"Exact previous built-in defaults deliberately migrate");
             legacy.setProperty("info.header","false");
             Appearance.PaneInfo hidden=store.decode(legacy).appearance().info();
-            check(!hidden.header() && hidden.connection() && hidden.host() && hidden.insert() && !hidden.footerDevice(),"Hidden/custom choices survive without being reset");
+            check(!hidden.header() && hidden.status() && hidden.host() && hidden.insert() && !hidden.device(),"Hidden/custom choices survive without being reset");
+            // The two header options retired in 0.11: a device name asked for in the header moves to the footer,
+            // and both keys are written false so an earlier version still reads the file.
+            Properties retired=StateStore.properties(StateStore.freshState());
+            retired.setProperty("info.connection","true"); retired.setProperty("info.device","true"); retired.setProperty("info.footerDevice","false");
+            StateStore.State moved=store.decode(retired);
+            check(moved.appearance().info().device() && store.loadNotice().contains("no longer repeats"),"A header device name is kept, in the footer, and says so");
+            Properties rewritten=StateStore.properties(moved);
+            check(rewritten.getProperty("info.connection").equals("false") && rewritten.getProperty("info.device").equals("false")
+                    && rewritten.getProperty("info.footerDevice").equals("true"),"Retired header keys are written false beside the footer device");
+            Properties defaults=StateStore.properties(StateStore.freshState());
+            check(defaults.getProperty("info.insert").equals("true") && defaults.getProperty("info.footerDevice").equals("true")
+                    && defaults.getProperty("info.host").equals("false"),"New installs show the profile name above and status, device, size, cursor and insert below");
             legacy.setProperty("version","14");
             try { store.decode(legacy); throw new AssertionError("Incomplete new format accepted"); } catch (IOException expected) { checks++; }
             StateStore.State base=StateStore.freshState();

@@ -1,7 +1,7 @@
 # Full setup is written next to -Image unless -OutputDirectory is supplied.
 # -BootstrapperOnly builds/tests the UI in build\ without creating an MSI or touching dist\.
 param([string]$Jdk,[string]$Image,[Parameter(Mandatory=$true)][string]$Version,
-    [string]$OutputDirectory,[switch]$BootstrapperOnly,[string]$LegacySetup)
+    [string]$OutputDirectory,[switch]$BootstrapperOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Installer version must be numeric X.Y.Z.' }
@@ -170,20 +170,8 @@ $destination=Join-Path $OutputDirectory "Fish-$Version-setup.exe"
 Copy-Item -LiteralPath $bootstrapper -Destination $destination -Force
 $stream=[IO.File]::Open($destination,[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::None)
 try {
-    # Optional exact offline source for the public 0.10.4 package. It precedes
-    # the normal footer-indexed payload; the bootstrapper pins its MSI hash too.
-    if (!$LegacySetup) {
-        $candidate=Join-Path $root 'dist\Fish-0.10.4-light-release\Fish-0.10.4-setup.exe'
-        if (Test-Path -LiteralPath $candidate) { $LegacySetup=$candidate }
-    }
-    if ($LegacySetup) {
-        if ((Get-FileHash -LiteralPath $LegacySetup).Hash -ne '002c72c4c9e844e6ea5962c50f77513425e5c94a58cd537033ef11d44863f9d9') { throw 'Not the released Fish 0.10.4 setup.' }
-        $old=[IO.File]::OpenRead((Resolve-Path -LiteralPath $LegacySetup).Path)
-        try {
-            $remaining=61710948; $null=$old.Seek(-($remaining+56),[IO.SeekOrigin]::End); $buf=New-Object byte[] 65536
-            while ($remaining -gt 0) { $n=$old.Read($buf,0,[Math]::Min($remaining,$buf.Length)); if (!$n) {throw 'Truncated legacy MSI'}; $stream.Write($buf,0,$n); $remaining-=$n }
-        } finally { $old.Dispose() }
-    }
+    # Setup carries this version's MSI and nothing else. An older installer that Windows has lost is
+    # fetched when it is needed (src\native\fish-setup-fetch.h), never packed into a newer setup.
     $payload=[IO.File]::OpenRead($msi)
     try { $payload.CopyTo($stream) } finally { $payload.Dispose() }
     $stream.Write([Text.Encoding]::ASCII.GetBytes("FishMsiPayload1`0"),0,16)

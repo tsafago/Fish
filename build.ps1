@@ -9,7 +9,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = '0.10.11'
+$version = '0.11.0'
+# Who is offered this release from an update folder: beta = people whose update channel includes betas, stable = everyone.
+$channel = 'beta'
 $image = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ImageDirectory)
 $distribution = Split-Path -Parent $image
 if ((Split-Path -Leaf $image) -ne 'Fish') { throw 'ImageDirectory must end in Fish (the jpackage application name).' }
@@ -44,8 +46,9 @@ if ($Task -eq 'Installer') {
         throw "Application image is not Fish $version. Package first, or select its matching -ImageDirectory."
     }
     & "$PSScriptRoot\scripts\build-installer.ps1" -Jdk $Jdk -Image $image -Version $version
-    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,ADMIN.md $distribution -Force
-    & "$PSScriptRoot\scripts\sign-files.ps1" -Path (Join-Path $distribution 'Install-Fish.ps1'),(Join-Path $distribution 'Uninstall-Fish.ps1')
+    Copy-Item Install-Fish.ps1,Uninstall-Fish.ps1,Publish-FishUpdate.ps1,ADMIN.md $distribution -Force
+    & "$PSScriptRoot\scripts\sign-files.ps1" -Path (Join-Path $distribution 'Install-Fish.ps1'),(Join-Path $distribution 'Uninstall-Fish.ps1'),
+        (Join-Path $distribution 'Publish-FishUpdate.ps1')
     $portable = Join-Path $distribution "Fish-$version-windows-x64.zip"
     $stagedZip = Join-Path $distribution ("Fish-portable-" + [guid]::NewGuid().ToString('N') + '.zip')
     try {
@@ -56,11 +59,18 @@ if ($Task -eq 'Installer') {
     } finally {
         if (Test-Path -LiteralPath $stagedZip) { Remove-Item -LiteralPath $stagedZip -Force }
     }
-    $checksums = foreach ($file in @("Fish-$version-setup.exe","Fish-$version-windows-x64.zip",'Fish-source.zip','Install-Fish.ps1','Uninstall-Fish.ps1')) {
+    $checksums = foreach ($file in @("Fish-$version-setup.exe","Fish-$version-windows-x64.zip",'Fish-source.zip','Install-Fish.ps1','Uninstall-Fish.ps1','Publish-FishUpdate.ps1')) {
         (Get-FileHash (Join-Path $distribution $file) -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $file
     }
     [IO.File]::WriteAllLines((Join-Path $distribution 'SHA256SUMS.txt'),$checksums,[Text.UTF8Encoding]::new($false))
-    Write-Host "Fish $version installer, per-user installation script, and portable ZIP ready."
+    # For anyone who serves updates from a folder instead of GitHub: this release as that folder holds it,
+    # made from the finished (and, with a certificate, signed) setup.
+    $drop = Join-Path $distribution 'update-share'
+    if (Test-Path -LiteralPath (Join-Path $drop $version)) { Remove-Item -LiteralPath (Join-Path $drop $version) -Recurse -Force }
+    $dropArguments = @{ Setup = (Join-Path $distribution "Fish-$version-setup.exe"); Output = $drop; Channel = $channel }
+    if (Test-Path -LiteralPath RELEASE-NOTES.md) { $dropArguments.Notes = 'RELEASE-NOTES.md' }
+    & "$PSScriptRoot\scripts\new-update-drop.ps1" @dropArguments
+    Write-Host "Fish $version installer, per-user installation script, portable ZIP and update-folder drop ready."
     return
 }
 if (-not (Test-Path 'vendor\tn5250j\src')) {
@@ -133,6 +143,10 @@ if ($Task -eq 'Maintenance' -or $Task -eq 'Smoke' -or $Task -eq 'Test' -or $Task
     Fixture fish.ui.ZeroTenFeaturesSmoke 'Script installer fixture failed.' -Arguments '--install-scripts-only'
     Fixture fish.ui.RepairNoticeSmoke 'Repaired-settings notice fixture failed.'
     Fixture fish.ui.RolloutSmoke 'Log file and settings transfer fixture failed.'
+    Fixture fish.ui.ZeroElevenSmoke 'Menus, Settings history, profile list and pane information fixture failed.'
+    Fixture fish.ui.PrintSmoke 'Print layout, paper and print window fixture failed.'
+    Fixture fish.update.GitHubUpdatesSmoke 'GitHub and update-folder source fixture failed.'
+    Fixture fish.ui.UpdateSourceSmoke 'Update source choice fixture failed.'
     if ($DedicatedTestDesktop) {
         Fixture fish.ui.ShortcutPlacementSmoke 'Native shortcut placement fixture failed.' -Jvm '-Dfish.test.kiosk=false'
     }
@@ -258,7 +272,7 @@ if ($Task -eq 'Package') {
     $source = Join-Path $image 'app\source'
     New-Item -ItemType Directory -Force $source | Out-Null
     Copy-Item src,scripts,tests $source -Recurse
-    Copy-Item build.ps1,Setup-Fish.cmd,Setup-Fish.ps1,Install-Fish.ps1,Uninstall-Fish.ps1,tools.psd1,README.md,MANUAL.md,ADMIN.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE,PRODUCT.md,DESIGN.md $source
+    Copy-Item build.ps1,Setup-Fish.cmd,Setup-Fish.ps1,Install-Fish.ps1,Uninstall-Fish.ps1,Publish-FishUpdate.ps1,RELEASE-NOTES.md,tools.psd1,README.md,MANUAL.md,ADMIN.md,AI-CONFIG.md,CONFIG-SCHEMA.json,COMPATIBILITY.md,LICENSE,NOTICE,PRODUCT.md,DESIGN.md $source
     $coreSource = Join-Path $source 'vendor\tn5250j'
     New-Item -ItemType Directory -Force $coreSource | Out-Null
     Copy-Item vendor\tn5250j\src $coreSource -Recurse

@@ -79,7 +79,7 @@ public final class RefinementSmoke {
 
     private static void dragZone(Workspace w) throws Exception {
         SessionPane pane=w.active();
-        Appearance.PaneInfo hidden=new Appearance.PaneInfo(false,false,false,false,false,false,false,false,false,false);
+        Appearance.PaneInfo hidden=new Appearance.PaneInfo(false,false,false,false,false,false,false,false,false);
         w.appearanceSettings(w.appearanceSettings().withLayout(false,hidden));
         FxTestSupport.layout(w);
         Region stage=(Region)field(pane,"stage");

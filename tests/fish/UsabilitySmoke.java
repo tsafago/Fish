@@ -60,7 +60,7 @@ public final class UsabilitySmoke {
         Layout layout=Layout.bounded(List.of(new Layout.Leaf(UUID.randomUUID(),login.id()),new Layout.Leaf(UUID.randomUUID(),target.id())));
         login=login.withLayout(layout.encode());
         ColorTheme theme=new ColorTheme("Config fixture",ColorTheme.builtin(AppTheme.Lagoon).colors());
-        Appearance a=new Appearance(false,false,new Appearance.PaneInfo(false,true,false,true,false,true,false,true,false,true),
+        Appearance a=new Appearance(false,false,new Appearance.PaneInfo(false,true,false,false,false,true,true,false,true),
                 new Appearance.FontChoice("Automatic",""),theme.name(),List.of(theme),Set.of("ctrl alt K","ctrl alt Y"),
                 Appearance.CursorStyle.OUTLINE,false,Set.of(),"Orchid",false);
         StateStore.State state=new StateStore.State(List.of(login,target),layout,910,610,AppTheme.Afterglow,target.id(),

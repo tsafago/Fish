@@ -26,7 +26,17 @@ public final class HostPalette {
             });
         }
         String key=Ui.theme().name()+"/"+name;
-        return CACHE.computeIfAbsent(key,ignored -> build(name));
+        return CACHE.computeIfAbsent(key,ignored -> build(name,Ui.theme().dark,Ui.BACKGROUND));
+    }
+
+    /** The same palette as it goes on paper: its light-background colors, on white, whatever the window's theme is. */
+    public static Color[] paper(String name) {
+        Color[] colors;
+        if (Profile.isCustomColor(name)) colors=fromPrimaryColor(Profile.parseCustomColor(name),false,Color.WHITE);
+        else if (Ui.customTheme()) colors=colors(name).clone();
+        else colors=build(name,false,Color.WHITE);
+        colors[0]=Color.WHITE;
+        return colors;
     }
 
     public static void clear() { CACHE.clear(); }
@@ -34,6 +44,11 @@ public final class HostPalette {
     public static int primaryPreviewRgb(String theme) {
         Color[] palette=colors(theme);
         return palette[2].getRGB()&0xffffff;
+    }
+
+    /** The color the hue strip offers at a hue: saturated enough that what is picked reads as that color. */
+    public static int spectrumRgb(double hue) {
+        return Color.HSBtoRGB(Math.round(hue)/360f,.85f,1f)&0xffffff;
     }
 
     public static Color[] fromPrimaryColor(int primaryRgb,boolean dark) {
@@ -51,16 +66,16 @@ public final class HostPalette {
             values[2]=solveContrastColor(hue,sat,dark ? 8.2 : 5.8,dark ? 10.4 : 7.4,dark ? 0.80 : 0.26,bgRgb,dark);
             values[10]=solveContrastColor(hue,sat*0.6,dark ? 11.4 : 7.8,dark ? 14.8 : 10.6,dark ? 0.92 : 0.16,bgRgb,dark);
         } else {
-            double pSat=Math.max(0.52,Math.min(0.86,sat));
-            double lSat=Math.max(0.58,Math.min(0.88,sat));
-            values[2]=solveContrastColor(hue,dark ? pSat : lSat,dark ? 7.4 : 5.4,dark ? 10.0 : 7.0,dark ? 0.72 : 0.30,bgRgb,dark);
+            double pSat=Math.max(0.52,Math.min(1.0,sat));
+            double lSat=Math.max(0.58,Math.min(1.0,sat));
+            values[2]=truePrimary(primaryRgb,hue,dark ? pSat : lSat,hsl[2],bgRgb,dark);
             double baseContrast=contrastRatio(values[2],bgRgb);
             if (dark) {
-                double hiMin=Math.min(13.5,baseContrast+1.9);
-                values[10]=solveContrastColor(hue,Math.max(0.42,pSat*0.86),hiMin,Math.min(15.6,hiMin+2.2),0.85,bgRgb,true);
+                double hiMin=Math.min(contrastRatio(0xffffff,bgRgb)-0.8,baseContrast+1.6);
+                values[10]=solveContrastColor(hue,Math.max(0.42,pSat*0.86),hiMin,hiMin+2.2,0.85,bgRgb,true);
             } else {
-                double hiMin=Math.min(10.5,baseContrast+1.4);
-                values[10]=solveContrastColor(hue,Math.min(0.90,lSat*1.04),hiMin,Math.min(13.2,hiMin+2.0),0.20,bgRgb,false);
+                double hiMin=Math.min(11.5,baseContrast+1.4);
+                values[10]=solveContrastColor(hue,Math.min(0.90,lSat*1.04),hiMin,Math.min(14.5,hiMin+2.0),0.20,bgRgb,false);
             }
 
             double errHue=0.0;
@@ -99,6 +114,22 @@ public final class HostPalette {
         Color[] colors=new Color[16];
         for (int i=0;i<16;i++) colors[i]=new Color(values[i]&0xffffff);
         return colors;
+    }
+
+    /** Body text must clear WCAG AA (4.5:1) with a margin; the ceiling leaves room for the intensified slot above it. */
+    static final double PRIMARY_MIN=4.6,PRIMARY_MAX_DARK=15.0,PRIMARY_MAX_LIGHT=10.0;
+
+    /**
+     * The chosen color itself when it is readable on this background. Otherwise the same hue, moved in lightness only
+     * as far as readability needs; where that means lightening it, saturation is raised too, because a red that is
+     * simply lightened turns pink.
+     */
+    private static int truePrimary(int picked,double hue,double sat,double light,int bgRgb,boolean dark) {
+        double min=PRIMARY_MIN,max=dark ? Math.min(PRIMARY_MAX_DARK,contrastRatio(0xffffff,bgRgb)-2.4) : PRIMARY_MAX_LIGHT;
+        double contrast=contrastRatio(picked,bgRgb);
+        if (contrast>=min && contrast<=max) return picked&0xffffff;
+        boolean lightened=dark && contrast<min;
+        return atContrast(hue,lightened ? Math.min(1.0,sat*1.18) : sat,contrast<min ? min+0.12 : max-0.12,contrast<min,light,bgRgb,dark);
     }
 
     private static void synthesizePair(int[] values,int normalSlot,int brightSlot,double hue,double darkSat,double lightSat,int bgRgb,boolean dark) {
@@ -151,13 +182,18 @@ public final class HostPalette {
         double target=c<minContrast
                 ? minContrast+0.35*(maxContrast-minContrast)
                 : maxContrast-0.25*(maxContrast-minContrast);
+        return atContrast(hue,sat,target,c<minContrast,preferredLight,bgRgb,dark);
+    }
+
+    /** The lightness of this hue and saturation that meets the target, searched away from where the color started. */
+    private static int atContrast(double hue,double sat,double target,boolean more,double from,int bgRgb,boolean dark) {
         double lo,hi;
         if (dark) {
-            lo=c<minContrast ? preferredLight : 0.18;
-            hi=c<minContrast ? 0.96 : preferredLight;
+            lo=more ? from : 0.18;
+            hi=more ? 0.96 : from;
         } else {
-            lo=c<minContrast ? 0.06 : preferredLight;
-            hi=c<minContrast ? preferredLight : 0.68;
+            lo=more ? 0.06 : from;
+            hi=more ? from : 0.68;
         }
         for (int i=0;i<24;i++) {
             double mid=0.5*(lo+hi);
@@ -217,8 +253,7 @@ public final class HostPalette {
                     0x4d5662,0x234c91,0x245b2a,0x00575a,0x9f2332,0x74288a,0x775200,0x141c24};
     }
 
-    private static Color[] build(String name) {
-        boolean dark=Ui.theme().dark;
+    private static Color[] build(String name,boolean dark,Color background) {
         int[] values=baselineValues(dark);
         switch (name) {
             case "Azure vivid" -> values=dark
@@ -227,10 +262,10 @@ public final class HostPalette {
                     : new int[]{0,0x003cb8,0x005eb8,0x006761,0xb0223e,0x8525a1,0x795500,0x253249,
                         0x4c6077,0x002b84,0x004782,0x004d48,0x82152b,0x611975,0x574000,0x131e30};
             case "Crimson vivid" -> values=dark
-                    ? new int[]{0,0xaeb8ff,0xff97bb,0x83dce4,0xffb18f,0xeab0ff,0xffd889,0xffedf4,
-                        0xcab6c4,0xd0d5ff,0xffc4d8,0xb5f3f7,0xffd2bd,0xf3d0ff,0xffe9b6,0xffffff}
-                    : new int[]{0,0x4236a8,0xb01750,0x006773,0xa83b12,0x852796,0x795500,0x402434,
-                        0x705066,0x30277b,0x820a38,0x004d56,0x7c2a0a,0x621c70,0x574000,0x28131f};
+                    ? new int[]{0,0xaeb8ff,0xff5964,0x83dce4,0xffb18f,0xeab0ff,0xffd889,0xffedf4,
+                        0xcab6c4,0xd0d5ff,0xffa3aa,0xb5f3f7,0xffd2bd,0xf3d0ff,0xffe9b6,0xffffff}
+                    : new int[]{0,0x4236a8,0xc4122f,0x006773,0xa83b12,0x852796,0x795500,0x402434,
+                        0x705066,0x30277b,0x8f0a1f,0x004d56,0x7c2a0a,0x621c70,0x574000,0x28131f};
             case "Cool" -> values[2]=dark ? 0x99d4ba : 0x22634b;
             case "Warm" -> values[2]=dark ? 0xbcd993 : 0x465f22;
             case "Amber" -> values[2]=dark ? 0xffba73 : 0x794700;
@@ -249,7 +284,7 @@ public final class HostPalette {
             }
             default -> {}
         }
-        values[0]=Ui.BACKGROUND.getRGB();
+        values[0]=background.getRGB();
         Color[] colors=new Color[16];
         for (int i=0;i<16;i++) colors[i]=new Color(values[i]);
         return colors;

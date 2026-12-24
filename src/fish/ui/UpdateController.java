@@ -39,6 +39,11 @@ public final class UpdateController implements AutoCloseable {
     private BooleanSupplier dirty=() -> false;
     private Supplier<UpdateSettings.Channel> channel;
     private UpdateSettings.Channel offeredChannel;
+    /** The update folder the open Settings window would check, empty for GitHub, and the one the offer came from. */
+    private Supplier<String> folder=() -> "";
+    private String offeredFolder;
+    private Label sourceNote;
+    private Runnable forget=() -> {};
 
     UpdateController(Workspace workspace) { this(workspace,new Updates()); }
     UpdateController(Workspace workspace,Updates service) {
@@ -57,6 +62,7 @@ public final class UpdateController implements AutoCloseable {
     }
 
     public TransientNotice noticeBanner() { return notice; }
+    Updates service() { return service; }
 
     void startup() { if (!closed) startupTimer.playFromStart(); }
 
@@ -66,7 +72,7 @@ public final class UpdateController implements AutoCloseable {
         cancelStartupCheck();
         startupCancel=new Updates.Cancel(); Updates.Cancel cancel=startupCancel;
         CompletableFuture.supplyAsync(() -> {
-            try { return service.check(Main.VERSION,policy.channel(),policy.startupPatches(),cancel); }
+            try { return service.check(Main.VERSION,policy.channel(),policy.startupPatches(),policy.folder(),cancel); }
             catch (IOException e) { throw new java.io.UncheckedIOException(e); }
         }).whenComplete((result,err) -> Ui.runLater(() -> {
             if (startupCancel!=cancel) return;
@@ -74,7 +80,10 @@ public final class UpdateController implements AutoCloseable {
             UpdateSettings current=workspace.updateSettings();
             if (closed || workspace.closing() || dialog!=null || !current.startup()) return;
             if (err!=null) {
-                fish.Log.detail(UpdateController.class,"Startup update check failed: "+err.getMessage());
+                // Without a connection this is the ordinary case, so it is logged and nothing is shown.
+                Throwable cause=err.getCause()!=null ? err.getCause() : err;
+                if (cause instanceof java.io.UncheckedIOException uio && uio.getCause()!=null) cause=uio.getCause();
+                fish.Log.detail(UpdateController.class,"Startup update check did not finish: "+fish.Log.reason(cause));
                 return;
             }
             fish.Log.detail(UpdateController.class,"Startup update check on the "+policy.channel()+" channel: "
@@ -89,8 +98,15 @@ public final class UpdateController implements AutoCloseable {
     }
 
     void settingsChanged(UpdateSettings previous,UpdateSettings current) {
-        if (startupOffer!=null && !allowsStartupOffer(startupOffer,current)) dismissStartupOffer();
-        if (startupCancel!=null && (!current.startup() || previous.channel()!=current.channel()
+        boolean moved=!previous.folder().equals(current.folder());
+        if (moved) {
+            // Whatever was found came from the other place.
+            fish.Log.info(UpdateController.class,current.folder().isEmpty() ? "Updates now come from GitHub releases"
+                    : "Updates now come only from the update folder "+current.folder());
+            forget.run();
+        }
+        if (startupOffer!=null && (moved || !allowsStartupOffer(startupOffer,current))) dismissStartupOffer();
+        if (startupCancel!=null && (moved || !current.startup() || previous.channel()!=current.channel()
                 || previous.startupPatches()!=current.startupPatches())) {
             cancelStartupCheck();
             if (current.startup()) checkStartup();
@@ -130,22 +146,30 @@ public final class UpdateController implements AutoCloseable {
 
     void refreshAvailability() {
         if (updateButton==null) return;
-        boolean current=offered!=null && offeredChannel==channel.get();
+        String place=folder.get();
+        boolean current=offered!=null && offeredChannel==channel.get() && place.equals(offeredFolder);
         updateButton.setDisable(!current || busy || dirty.getAsBoolean() || workspace.closing());
         updateButton.setTooltip(dirty.getAsBoolean() ? new Tooltip("Wait for settings to save, or repair the marked edits before updating.")
                 : !current ? new Tooltip("Check for updates in the selected channel first.") : null);
+        // Said only when it is not the usual place, so nobody is left wondering why GitHub's releases are not offered.
+        sourceNote.setText(place.isEmpty() ? "" : "Updates come only from the folder "+place+", not from GitHub.");
+        SettingRows.shown(sourceNote,!place.isEmpty());
     }
 
     void detach(Stage window) {
         if (dialog!=window) return;
         if (dialogCancel!=null) dialogCancel.cancel();
         if (download!=null && !handedOff) { cleanup(download); download=null; }
-        dialog=null; updateButton=null; checked=false; busy=false;
+        dialog=null; updateButton=null; sourceNote=null; forget=() -> {}; checked=false; busy=false;
     }
 
-    BorderPane panel(Stage window,BooleanSupplier dirty,Supplier<UpdateSettings.Channel> channel) {
+    /**
+     * @param folder       the update folder the window would check now, empty for GitHub
+     * @param chooseSource opens the choice of update source; it is what holding Check for updates down does
+     */
+    BorderPane panel(Stage window,BooleanSupplier dirty,Supplier<UpdateSettings.Channel> channel,Supplier<String> folder,Runnable chooseSource) {
         if (dialog!=null) detach(dialog);
-        this.dirty=dirty; this.channel=channel; dialog=window; checked=false;
+        this.dirty=dirty; this.channel=channel; this.folder=folder; dialog=window; checked=false;
         Label status=new Label("Fish "+Main.VERSION);
         status.setWrapText(true);
         MarkdownView notes=new MarkdownView("Fish release notes");
@@ -163,6 +187,9 @@ public final class UpdateController implements AutoCloseable {
         updateButton=update;
 
         Button retry=Ui.button("Check for updates",() -> {});
+        PressAndHold.on(retry,PressAndHold.HOLD,chooseSource);
+        Label source=SettingRows.note("");
+        sourceNote=source;
         Button close=Ui.button("Cancel download",() -> {});
         close.setOnAction(e -> {
             if (workspace.closing() && !closed) return;
@@ -178,7 +205,13 @@ public final class UpdateController implements AutoCloseable {
 
         HBox operations=new HBox(8,retry,update,close); operations.setAlignment(Pos.CENTER_RIGHT);
         operations.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
-        VBox top=new VBox(SettingRows.row(status,operations),progress);
+        VBox top=new VBox(SettingRows.row(status,operations),source,progress);
+        forget=() -> {
+            if (busy) return;
+            offered=null; offeredChannel=null; offeredFolder=null;
+            status.setText("Fish "+Main.VERSION);
+            notes.setVisible(false); update.setVisible(false);
+        };
 
         BorderPane body=new BorderPane();
         body.setTop(top);
@@ -192,13 +225,14 @@ public final class UpdateController implements AutoCloseable {
             if (dialogCancel!=null) dialogCancel.cancel();
             Updates.Cancel cancel=new Updates.Cancel(); dialogCancel=cancel;
             UpdateSettings.Channel requestedChannel=channel.get(); offeredChannel=null;
+            String requestedFolder=folder.get(); offeredFolder=null;
             busy=true;
             status.setText("Checking for updates...");
             update.setDisable(true); update.setVisible(false); retry.setDisable(true); notes.setVisible(false);
             progress.setVisible(false); progress.setManaged(false); progress.setProgress(0);
             close.setVisible(false);
             CompletableFuture.supplyAsync(() -> {
-                try { return service.check(Main.VERSION,requestedChannel,cancel); }
+                try { return service.check(Main.VERSION,requestedChannel,true,requestedFolder,cancel); }
                 catch (IOException e) { throw new java.io.UncheckedIOException(e); }
             }).whenComplete((found,err) -> Ui.runLater(() -> {
                 if (closed || dialog!=window || dialogCancel!=cancel) return;
@@ -207,7 +241,8 @@ public final class UpdateController implements AutoCloseable {
                 if (err!=null) {
                     Throwable cause=err.getCause()!=null ? err.getCause() : err;
                     if (cause instanceof java.io.UncheckedIOException uio && uio.getCause()!=null) cause=uio.getCause();
-                    status.setText("Update check failed. Check again to retry.");
+                    // Each way of not reaching a release says so; none of them reads as "up to date".
+                    status.setText(cause instanceof Updates.Problem problem ? problem.headline() : "Update check failed. Check again to retry.");
                     fish.Log.info(UpdateController.class,"Update check failed: "+fish.Log.reason(cause));
                     notes.setVisible(true);
                     notes.markdown(cause.getMessage()==null ? cause.toString() : cause.getMessage());
@@ -215,7 +250,8 @@ public final class UpdateController implements AutoCloseable {
                 }
                 offered=found.orElse(null);
                 offeredChannel=requestedChannel;
-                fish.Log.info(UpdateController.class,"Update check on the "+requestedChannel+" channel: "
+                offeredFolder=requestedFolder;
+                fish.Log.info(UpdateController.class,"Update check "+(requestedFolder.isEmpty() ? "on GitHub" : "in the update folder")+", "+requestedChannel+" channel: "
                         +found.map(release -> "Fish "+release.version()+" is available").orElse("nothing newer than "+Main.VERSION));
                 status.setText(found.isEmpty() ? "Fish "+Main.VERSION+" is up to date."
                         : "Fish "+offered.version()+(offered.preview() ? " beta" : "")+" is available.");
@@ -228,14 +264,15 @@ public final class UpdateController implements AutoCloseable {
         retry.setOnAction(e -> check.run());
         update.setOnAction(e -> {
             Updates.Release release=offered;
-            if (release==null || busy || dirty.getAsBoolean() || offeredChannel!=channel.get()
+            if (release==null || busy || dirty.getAsBoolean() || offeredChannel!=channel.get() || !folder.get().equals(offeredFolder)
                     || !confirm.test(window,"Install Fish "+release.version()+" for this account? All sessions will close. Fish will reopen after the update.")) return;
             Updates.Cancel cancel=new Updates.Cancel(); dialogCancel=cancel;
             busy=true;
             update.setDisable(true); retry.setDisable(true);
             progress.setVisible(true); progress.setManaged(true);
             close.setVisible(true); close.setDisable(false);
-            status.setText("Downloading and verifying Fish "+release.version()+"...");
+            status.setText(release.fromFolder() ? "Copying Fish "+release.version()+" from the update folder and verifying it..."
+                    : "Downloading and verifying Fish "+release.version()+"...");
             CompletableFuture.supplyAsync(() -> {
                 try {
                     return service.download(release,cancel,count -> Ui.runLater(() -> {
@@ -250,7 +287,7 @@ public final class UpdateController implements AutoCloseable {
                         if (cause instanceof java.io.UncheckedIOException uio && uio.getCause()!=null) cause=uio.getCause();
                         busy=false;
                         fish.Log.warn(UpdateController.class,"Update was not installed: "+fish.Log.reason(cause));
-                        status.setText("Update not installed.");
+                        status.setText(cause instanceof Updates.Problem problem ? problem.headline() : "Update not installed.");
                         notes.markdown(cause.getMessage()==null ? cause.toString() : cause.getMessage());
                         retry.setDisable(false);
                         progress.setVisible(false); progress.setManaged(false);
@@ -284,6 +321,7 @@ public final class UpdateController implements AutoCloseable {
                 }
             }));
         });
+        refreshAvailability();
         return body;
     }
 

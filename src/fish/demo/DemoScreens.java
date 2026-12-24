@@ -70,7 +70,7 @@ public final class DemoScreens {
             at(out,21,2,0x20,"Not keys: F2134 F123 F1BL F0 F25 XF18");
             at(out,22,2,0x20,"F1=Help  F5=27x132  F6=24x80  F9-reset  F18 = Review  F22  F24=Menu");
         }
-        at(out,23,2,0x22,result.isBlank() ? "Enable clickable labels in Settings > General > Terminal input."
+        at(out,23,2,0x22,result.isBlank() ? "Click a function-key label to send it (Settings > General > Terminal input)."
                 : result.substring(0,Math.min(result.length(),73)));
         at(out,24,2,0x22,"LOCAL SYNTHETIC HOST - not an IBM i / ACS acceptance session");
         command(out,4,0x42,0,0);

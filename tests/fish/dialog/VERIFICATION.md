@@ -23,7 +23,7 @@ The full Charcoal pass uses the **unmodified monitor scale**. Paper repeats desk
 | Desktop shortcuts in Settings > Shortcuts | Export controls and inline demo restriction; no recipe on refusal | Isolated link creation and UUID reuse are exercised separately by shortcut suites, not on the user's Desktop |
 | `Preferences`, `PrimaryColorBar`, embedded `ProfilesEditor`/`KeyboardEditor`, `UpdateController` | Rail pages, minimum size, close-only caption, theme/palette/effect/cursor/font controls, hue strip, header/footer disclosure, action search, kiosk/reset confirmations cancelled, offline update failure, Escape | Native font picker, actual install buttons and download/restart; not every checkbox or palette combination |
 | `Workspace`, `WindowChrome`, `SessionPane` | Full menubar groups, minimum-size compact menu, Fish system menu/keyboard Move → Escape, pane and clipboard menus (no clipboard access), profile pill and disconnected pane selector, real tooltip, zoom HUD, hidden-footer warning and dismiss | Physical hover, dragging/resizing/snap, shell caption affordances, connected host stream, clipboard contents |
-| `Workspace` forms and `Ui` prompts | Swap, arrange, switch workstation, send-host-key form (offline, cancelled); form selectors, generic confirm both Return choices, input cancellation, message/error close, last pane notice, keyboard reference | No live switches or host keys; interactive sign-on and host-dependent errors not driven here |
+| `Workspace` forms and `Ui` prompts | Swap, arrange, switch workstation, send-host-key form (offline, cancelled); form selectors, generic confirm both Return choices, message/error close, keyboard reference | No live switches or host keys; interactive sign-on and host-dependent errors not driven here |
 | `ManualDialog` | Quick guide, topic search/no results/clear, Ctrl+F, minimum, Escape returns focus to the disconnected pane selector | No external link opening |
 | `TutorialDialog` | Six in-window guides; full and compact Edit menus through live Settings row selection, category and control changes, profile dropdown, focus, first-run skip, Back and Escape cleanup | Uses fixture-local input only; does not complete every external or host action |
 | `KeyboardReference`, `KeyRecorder` | Keys/actions search and selection, minimum, callback, recorded Ctrl+F9 followed by Return, recordable Escape contract | No OS-reserved physical chords or global capture |
@@ -40,7 +40,7 @@ Related existing suites (not counted as passes here): `MaintenanceUiSmoke` cover
   collapsed → expanded → recollapsed window heights were 480 → 725 → 482 px.
   At process-only 200% they were 640 → 946 → 628 px. The last library action
   remained accessible at minimum size.
-* **Keyboard.** Escape is recorded when the shortcut capture field has focus.
+* **Keyboard.** Escape is recorded while the key combination recorder is waiting, wherever the focus is in its window.
   Elsewhere it cancels without applying a destructive change. Return activates
   the focused choice; in a confirmation that initially means Cancel.
 * **First paint.** The desktop probe found no near-white Charcoal caption samples

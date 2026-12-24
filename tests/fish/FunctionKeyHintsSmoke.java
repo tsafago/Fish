@@ -173,7 +173,9 @@ public final class FunctionKeyHintsSmoke {
             capInsets();
             StateStore store=new StateStore(root);
             var state=Main.demoState(host.port());
-            check(!state.clickableFunctionKeys() && !store.load().clickableFunctionKeys(),"Setting must default off");
+            check(state.clickableFunctionKeys() && store.load().clickableFunctionKeys() && StateStore.Options.defaults().clickableFunctionKeys(),
+                    "Setting must default on, for the demo and for a workspace that has never been saved");
+            check(!StateStore.properties(state).containsKey("clickableFunctionKeys"),"The default is not written to the file");
             Workspace w=fx(() -> {
                 var workspace=new Workspace(store,state,Path.of("scripts","credential-store.ps1"),true);
                 workspace.onClosed(closed::countDown);
@@ -190,16 +192,26 @@ public final class FunctionKeyHintsSmoke {
                         "Demo panes did not open");
                 CheckBox setting=fx(() -> {
                     focus(w,first);
-                    click(first,hint(first,"F1=",0.5,0.5));
                     w.preferences("General");
                     var box=(CheckBox)w.tutorialPreferences().dialog().getScene().lookup("#prefs-clickable-function-keys");
-                    check(box!=null && !box.isSelected(),"General setting must be visible and default off");
+                    check(box!=null && box.isSelected() && w.clickableFunctionKeys(),"General setting must be visible and default on");
                     box.fire();
-                    check(w.clickableFunctionKeys(),"Toggle did not apply immediately");
+                    check(!w.clickableFunctionKeys(),"Turning the setting off did not apply immediately");
+                    click(first,hint(first,"F1=",0.5,0.5));
                     return box;
                 });
-                await(() -> store.load().clickableFunctionKeys(),"Opt-in did not persist");
+                // Off is now the choice that differs from the default, so it is the one written down and read back.
+                await(() -> !store.load().clickableFunctionKeys()
+                        && "false".equals(StateStore.readProperties(store.file()).getProperty("clickableFunctionKeys")),
+                        "An explicit opt-out did not persist as clickableFunctionKeys=false");
                 check(host.requestCount()==0,"Disabled mouse click sent an AID");
+                fx(() -> {
+                    setting.fire();
+                    check(w.clickableFunctionKeys(),"Turning the setting back on did not apply immediately");
+                    return null;
+                });
+                await(() -> store.load().clickableFunctionKeys()
+                        && !StateStore.readProperties(store.file()).containsKey("clickableFunctionKeys"),"Opt-in did not persist");
                 fx(() -> {
                     focus(w,first);
                     click(second,hint(second,"Assistant",0.5,0.5));
@@ -227,9 +239,9 @@ public final class FunctionKeyHintsSmoke {
                     click(first,start);
                     first.screen().getOIA().setInputInhibited(ScreenOIA.INPUTINHIBITED_NOTINHIBITED,0);
                     mouse(first,MouseEvent.MOUSE_PRESSED,start);
-                    var menu=(Menu)field(w,"hostMenu");
+                    var menu=(Menu)field(w,"insertsMenu");
                     menu.show();
-                    check(menu.isShowing(),"Host menu fixture did not open");
+                    check(menu.isShowing(),"Inserts menu fixture did not open");
                     menu.hide();
                     mouse(first,MouseEvent.MOUSE_RELEASED,start);
                     mouse(first,MouseEvent.MOUSE_PRESSED,start);
@@ -283,6 +295,26 @@ public final class FunctionKeyHintsSmoke {
                         check(!Arrays.equals(normal.getRGB(0,0,normal.getWidth(),normal.getHeight(),null,0,normal.getWidth()),
                                 hovered.getRGB(0,0,hovered.getWidth(),hovered.getHeight(),null,0,hovered.getWidth())),
                                 "Hover cue did not render");
+                        // A selection passes behind a key, which keeps its cap, and the box has lightly rounded corners.
+                        mouse(first,MouseEvent.MOUSE_MOVED,point(first,20,0,.5,.5));
+                        int columns=first.screen().getColumns();
+                        first.view().setSelectionRange(17*columns+3,21*columns+label+8);
+                        BufferedImage selected=first.view().paintToImage(1.25);
+                        check(selected.getRGB(x,y)==border && selected.getRGB(x,y+1)!=face
+                                        && HostPalette.contrastRatio(selected.getRGB(x,y),selected.getRGB(x,y+1))>=1.6,
+                                "A selected function key keeps its border, over the selection color ("+theme+"): "
+                                        +Integer.toHexString(selected.getRGB(x,y))+"/"+Integer.toHexString(border)+" over "
+                                        +Integer.toHexString(selected.getRGB(x,y+1))+"/"+Integer.toHexString(face));
+                        Point2D corner=point(first,17,3,0,0);
+                        int cx=(int)Math.round(corner.getX()*1.25),cy=(int)Math.round(corner.getY()*1.25);
+                        int top=cy-3,left=cx-3;
+                        while (top<cy+3 && selected.getRGB(cx+12,top)==normal.getRGB(cx+12,top)) top++;
+                        while (left<cx+3 && selected.getRGB(left,cy+12)==normal.getRGB(left,cy+12)) left++;
+                        int outline=selected.getRGB(cx+12,top);
+                        check(selected.getRGB(left,cy+12)==outline && selected.getRGB(left,top)!=outline
+                                        && selected.getRGB(left+6,top)==outline && selected.getRGB(left,top+6)==outline,
+                                "The selection box has an outline with a lightly rounded corner ("+theme+") @"+left+","+top);
+                        first.view().resetSelection();
                         focus(w,second);
                         second.view().setRelativeZoom(1.175,false);
                         second.view().forceSurfaceRender();

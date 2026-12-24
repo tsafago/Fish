@@ -37,6 +37,11 @@ public final class Preferences {
     private final StackPane pages=new StackPane();
     private final Map<String,Node> pageMap=new LinkedHashMap<>();
     private final Map<String,TopicPage> topicPages=new HashMap<>();
+    /** Where Settings has been, as a browser keeps it: going somewhere new drops whatever lay forward of here. */
+    private record Place(String category,String topic) {}
+    private final List<Place> history=new ArrayList<>();
+    private int place=-1;
+    private boolean traversing;
     private final ComboBox<UpdateSettings.Channel> updateChannel=new ComboBox<>(
             FXCollections.observableArrayList(UpdateSettings.Channel.values()));
     private final CheckBox startup,window,pane,tint,reducedMotion,checkUpdates,startupPatches;
@@ -57,7 +62,13 @@ public final class Preferences {
             "Underlines http, https and www addresses under the pointer. Click one to open it in your default browser; drag to select text instead.");
     private final CheckBox repairWarnings=option("Tell me when settings had to be repaired","prefs-repair-warnings",
             "If the settings file has missing or unreadable entries, Fish uses their defaults and keeps a copy of the original. This notice says what was changed.");
+    /** The header switch and its details, then from INFO_FOOTER the footer switch and its details in the order the
+     *  footer shows them; see infoFlags. */
     private final List<CheckBox> info=new ArrayList<>();
+    private static final int INFO_FOOTER=3;
+    private static boolean[] infoFlags(Appearance.PaneInfo i) {
+        return new boolean[]{i.header(),i.profile(),i.host(),i.footer(),i.status(),i.dimensions(),i.cursor(),i.device(),i.insert()};
+    }
     private final ComboBox<Object> theme=new ComboBox<>();
     private final CheckBox gradients=new CheckBox("Use gradient backgrounds");
     private final Set<AppTheme> flatThemes=EnumSet.noneOf(AppTheme.class);
@@ -85,6 +96,9 @@ public final class Preferences {
     private final Stage dialog;
     private Draft saved;
     private Shared baseline;
+    /** The update folder in this window's draft, empty for GitHub. It has no control here: see {@link UpdateSourceDialog}. */
+    private String updateFolder;
+    private UpdateSourceDialog sourceDialog;
 
     private record StartupChoice(UUID id,String label) {
         @Override public String toString() { return label; }
@@ -139,6 +153,7 @@ public final class Preferences {
         startupPatches.disableProperty().bind(checkUpdates.selectedProperty().not());
         updateChannel.setValue(workspace.updateSettings().channel());
         updateChannel.valueProperty().addListener((o,old,value) -> { if (value!=null) edited(false); });
+        updateFolder=workspace.updateSettings().folder();
 
         keyboard=new KeyboardEditor(workspace);
         profiles=new ProfilesEditor(workspace,workspace.active()==null ? workspace.lastProfile() : workspace.active().profile());
@@ -155,7 +170,7 @@ public final class Preferences {
         loadThemes();
         flatThemes.addAll(a.flatThemes());
         syncGradientCheck();
-        gradients.setTooltip(new Tooltip("Use subtle surface gradients across built-in app themes. Terminal ink stays unchanged."));
+        gradients.setTooltip(new Tooltip("Use subtle gradients on window backgrounds and menus in built-in app themes. Fields, buttons and the terminal stay flat."));
         gradients.setOnAction(e -> {
             if (theme.getValue() instanceof AppTheme) {
                 flatThemes.clear();
@@ -199,16 +214,16 @@ public final class Preferences {
         family.valueProperty().addListener((obs,oldV,newV) -> { if (!loading && newV!=null) { edited(false); workspace.tutorialAction("appearance-font"); } });
 
         Appearance.PaneInfo i=a.info();
-        String[] names={"Show pane header","Profile name","Connection status","Host address","Requested device name",
-                "Show pane footer","Connection and input status","Screen rows and columns","Cursor row and column","Insert mode","Assigned device name"};
-        boolean[] flags={i.header(),i.profile(),i.connection(),i.host(),i.device(),i.footer(),i.status(),i.dimensions(),i.cursor(),i.insert(),i.footerDevice()};
+        String[] names={"Show pane header","Profile name","Host address",
+                "Show pane footer","Connection and input status","Screen rows and columns","Cursor row and column","Device name","Insert mode"};
+        boolean[] flags=infoFlags(i);
         for (int n=0;n<names.length;n++) {
             CheckBox cb=new CheckBox(names[n]);
             cb.setSelected(flags[n]);
             info.add(cb);
         }
         info.get(0).selectedProperty().addListener((o,oldV,newV) -> { if (!loading) workspace.tutorialAction("appearance-header"); });
-        info.get(5).selectedProperty().addListener((o,oldV,newV) -> { if (!loading) workspace.tutorialAction("appearance-footer"); });
+        info.get(INFO_FOOTER).selectedProperty().addListener((o,oldV,newV) -> { if (!loading) workspace.tutorialAction("appearance-footer"); });
 
         addTopics("Appearance",appearanceTopics());
         addPage("Profiles",profiles,false);
@@ -250,6 +265,7 @@ public final class Preferences {
             attach(activePage);
             if (oldV!=null && activePage!=null) Ui.animateSubtle(activePage,0.65,0.0,75);
             if (newV.equals("Updates")) workspace.updateController().ensureCheck();
+            visited();
             workspace.tutorialAction("settings-"+newV);
             workspace.tutorialChanged();
         });
@@ -277,6 +293,14 @@ public final class Preferences {
         Ui.decorateSettings(dialog,content,rail,this::closeSettings,980,714);
         dialog.setMinWidth(760);
         dialog.setMinHeight(540);
+        // The side buttons of a mouse step through the pages and topics visited, wherever the pointer is.
+        dialog.getScene().addEventFilter(javafx.scene.input.MouseEvent.ANY,e -> {
+            int step=e.getButton()==javafx.scene.input.MouseButton.BACK ? -1
+                    : e.getButton()==javafx.scene.input.MouseButton.FORWARD ? 1 : 0;
+            if (step==0) return;
+            if (e.getEventType()==javafx.scene.input.MouseEvent.MOUSE_PRESSED) travel(step);
+            e.consume();
+        });
         dialog.setOnShown(e -> { navigation.requestFocus(); workspace.tutorialChanged(); attachRest(250); });
 
         saved=draft();
@@ -293,7 +317,7 @@ public final class Preferences {
             cb.selectedProperty().addListener((o,oldV,newV) -> edited(false));
         }
         fontPath.textProperty().addListener((o,oldV,newV) -> edited(true));
-        keyboard.setOnDraftChanged(() -> edited(true));
+        keyboard.setOnDraftChanged(() -> edited(false));
         profiles.setOnDraftChanged(() -> {
             refresh();
             if (profiles.failedSave()) closeRequested=false;
@@ -366,6 +390,34 @@ public final class Preferences {
         if ("Terminal".equals(category)) openTopic("Appearance","Font and cursor");
         if ("Panes".equals(category)) openTopic("Appearance","Panes and motion");
         if ("Check for updates".equals(category)) openTopic("Updates","Release channel");
+    }
+
+    private void visited() {
+        String category=category();
+        if (traversing || category==null) return;
+        TopicPage page=topicPages.get(category);
+        Place now=new Place(category,page==null ? null : page.active);
+        if (place>=0 && now.equals(history.get(place))) return;
+        history.subList(place+1,history.size()).clear();
+        history.add(now);
+        place=history.size()-1;
+    }
+
+    /** Steps back (-1) or forward (1) through the places visited; false at either end. */
+    boolean travel(int step) {
+        int next=place+step;
+        if (next<0 || next>=history.size()) return false;
+        Place target=history.get(next);
+        traversing=true;
+        try {
+            navigation.getSelectionModel().select(target.category());
+            TopicPage page=topicPages.get(target.category());
+            if (page!=null) {
+                if (target.topic()==null) page.showOverview(false); else page.showTopic(target.topic());
+            }
+        } finally { traversing=false; }
+        place=next;
+        return true;
     }
 
     void openTopic(String category,String topic) {
@@ -711,6 +763,7 @@ public final class Preferences {
             setShown(breadcrumb,active!=null);
             setShown(content.getChildren().getFirst(),active==null);
             views.forEach((name,view) -> setShown(view,name.equals(active)));
+            if (topicPages.get(category())==this) visited();
         }
 
         private void reveal(Node target) {
@@ -835,7 +888,7 @@ public final class Preferences {
         font.getChildren().add(fontStatus);
 
         for (int group=0;group<2;group++) {
-            int start=group*5,end=group==1 ? 11 : 5;
+            int start=group==0 ? 0 : INFO_FOOTER,end=group==0 ? INFO_FOOTER : info.size();
             CheckBox visibility=info.get(start);
             Node[] details=new Node[end-start-1];
             for (int n=start+1;n<end;n++) {
@@ -844,7 +897,7 @@ public final class Preferences {
             }
             panesLook.getChildren().addAll(SettingRows.toggle(visibility),SettingRows.dependents(visibility,details));
         }
-        targets.put("header",info.get(0)); targets.put("footer",info.get(5));
+        targets.put("header",info.get(0)); targets.put("footer",info.get(INFO_FOOTER));
         panesLook.getChildren().addAll(SettingRows.toggle(window),SettingRows.toggle(pane),SettingRows.toggle(tint),SettingRows.toggle(reducedMotion));
         targets.put("outline",window);
         return List.of(new Topic("Window appearance","Choose the window theme and whether it uses gradients.",windowLook),
@@ -992,7 +1045,7 @@ public final class Preferences {
         BorderPane releases=new BorderPane();
         releases.setTop(channel);
         releases.setCenter(workspace.updateController().panel(dialog,() -> dirty() || saving() || profiles.dirty(),
-                updateChannel::getValue));
+                updateChannel::getValue,() -> updateFolder,this::chooseUpdateSource));
         updateChannel.valueProperty().addListener((o,old,value) -> {
             if (!loading) workspace.updateController().refreshAvailability();
         });
@@ -1003,8 +1056,22 @@ public final class Preferences {
 
     private UpdateSettings updateChoices() {
         UpdateSettings policy=workspace.updateSettings();
-        return new UpdateSettings(checkUpdates.isSelected(),updateChannel.getValue(),policy.ignoredVersion(),startupPatches.isSelected());
+        return new UpdateSettings(checkUpdates.isSelected(),updateChannel.getValue(),policy.ignoredVersion(),startupPatches.isSelected(),updateFolder);
     }
+
+    /** What holding Check for updates down opens. The choice is saved like any other setting. */
+    private void chooseUpdateSource() {
+        if (ended || KioskMode.isEnabled()) return;
+        if (sourceDialog!=null && sourceDialog.stage.isShowing()) { sourceDialog.stage.toFront(); return; }
+        sourceDialog=new UpdateSourceDialog(dialog,workspace.updateController().service(),updateFolder,place -> {
+            if (ended || place.equals(updateFolder)) return;
+            updateFolder=place;
+            edited(false);
+            workspace.updateController().refreshAvailability();
+        });
+        if (workspace.isShowing()) sourceDialog.stage.show();
+    }
+    UpdateSourceDialog updateSourceDialog() { return sourceDialog; }
 
     private void loadThemes() {
         List<Object> items=new ArrayList<>(List.of(AppTheme.System,AppTheme.Light,AppTheme.Charcoal));
@@ -1045,8 +1112,8 @@ public final class Preferences {
 
     private Draft draft(Appearance.FontChoice font,Map<String,String> keys) {
         return new Draft(startup.isSelected(),selectedStartupLayout(),options(),theme.getValue(),font,window.isSelected(),pane.isSelected(),tint.isSelected(),reducedMotion.isSelected(),Set.copyOf(flatThemes),
-                new Appearance.PaneInfo(info.get(0).isSelected(),info.get(5).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
-                        info.get(3).isSelected(),info.get(4).isSelected(),info.get(6).isSelected(),info.get(7).isSelected(),info.get(8).isSelected(),info.get(9).isSelected(),info.get(10).isSelected()),
+                new Appearance.PaneInfo(info.get(0).isSelected(),info.get(INFO_FOOTER).isSelected(),info.get(1).isSelected(),info.get(2).isSelected(),
+                        info.get(4).isSelected(),info.get(7).isSelected(),info.get(5).isSelected(),info.get(6).isSelected(),info.get(8).isSelected()),
                 cursorStyle.getValue(),effectivePaletteValue(),faintCursor.isSelected(),
                 updateChoices(),keys);
     }
@@ -1178,11 +1245,12 @@ public final class Preferences {
             tint.setSelected(workspace.highlightActive()); reducedMotion.setSelected(a.reducedMotion()); checkUpdates.setSelected(workspace.updateSettings().startup());
             startupPatches.setSelected(workspace.updateSettings().startupPatches());
             updateChannel.setValue(workspace.updateSettings().channel());
+            updateFolder=workspace.updateSettings().folder();
             loadThemes(); flatThemes.clear(); flatThemes.addAll(a.flatThemes()); syncGradientCheck();
             family.setValue(a.font().family()); fontPath.setText(a.font().file());
             Ui.markInvalid(fontPath,false);
             Appearance.PaneInfo i=a.info();
-            boolean[] flags={i.header(),i.profile(),i.connection(),i.host(),i.device(),i.footer(),i.status(),i.dimensions(),i.cursor(),i.insert(),i.footerDevice()};
+            boolean[] flags=infoFlags(i);
             for (int n=0;n<flags.length;n++) info.get(n).setSelected(flags[n]);
             keyboard.reload(workspace.shortcutOverrides());
             loadPalette(a.terminalPalette()); paletteEnabled();

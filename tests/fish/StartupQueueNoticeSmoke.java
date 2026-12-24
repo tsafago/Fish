@@ -131,7 +131,7 @@ public final class StartupQueueNoticeSmoke {
                 return window;
             });
             try {
-                if (fx(() -> ((Menu)field(w,"hostMenu")).getItems().stream()
+                if (fx(() -> ((Menu)field(w,"helpMenu")).getItems().stream()
                         .anyMatch(item -> "Startup notice diagnostic...".equals(item.getText())))!=diagnose)
                     throw new AssertionError("Diagnostic menu must be opt-in");
                 var panes=fx(() -> w.sessionPanes().stream().toList());
@@ -620,9 +620,11 @@ public final class StartupQueueNoticeSmoke {
                     var settings=w.tutorialPreferences().dialog().getScene();
                     ((CheckBox)settings.lookup("#prefs-double-click-enter")).fire();
                     ((CheckBox)settings.lookup("#prefs-keyboard-buffering")).fire();
-                    ((CheckBox)settings.lookup("#prefs-clickable-function-keys")).fire();
+                    // Clickable function-key labels are on unless turned off.
+                    if (!((CheckBox)settings.lookup("#prefs-clickable-function-keys")).isSelected())
+                        throw new AssertionError("Clickable function-key labels should be on by default");
                     w.closeSettings();
-                    if (!w.doubleClickEnter() || !w.keyboardBuffering()) throw new AssertionError("Input toggles did not apply");
+                    if (!w.doubleClickEnter() || !w.keyboardBuffering() || !w.clickableFunctionKeys()) throw new AssertionError("Input toggles did not apply");
                     w.activate(other);
                     other.view().requestFocus();
                     click(pane,target,target,1,false);
@@ -806,7 +808,7 @@ public final class StartupQueueNoticeSmoke {
             char before=second.screen().getCharacters()[0];
             if (second.type('X') || second.recoverableInputError() || second.screen().getOIA().isKeyBoardLocked()
                     || second.screen().getCharacters()[0]!=before
-                    || !field(second,"lastProblem").toString().contains("Key rejected"))
+                    || !((TransientNotice)field(second,"noticeOverlay")).messageText().contains("Key rejected"))
                 throw new AssertionError("Protected text was mutated or the local keyboard stayed locked");
             for (var key:java.util.List.of(KeyMnemonic.BACK_SPACE,KeyMnemonic.DELETE,KeyMnemonic.ERASE_EOF,
                     KeyMnemonic.ERASE_FIELD,KeyMnemonic.FIELD_EXIT,KeyMnemonic.FIELD_PLUS,KeyMnemonic.END_OF_FIELD)) {

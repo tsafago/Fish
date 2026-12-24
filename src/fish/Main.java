@@ -9,7 +9,7 @@ import fish.ui.*;
 
 public final class Main {
     public static final String NOTICE_DIAGNOSTICS_PROPERTY="fish.diagnoseStartupNotice";
-    public static final String VERSION = "0.10.11";
+    public static final String VERSION = "0.11.0";
     private Main() {}
     public static void main(String[] args) {
         System.setProperty("javafx.enablePreview", "true");
@@ -57,7 +57,7 @@ public final class Main {
                 System.out.println("Fish [--demo] [--data-dir DIRECTORY] [--layout UUID] [--diagnose-startup-notice]\n"
                         + "--layout opens exactly one new auto-connecting window from a named saved layout.\n"
                         + "--demo starts a loopback-only synthetic TN5250 host in a separate temporary workspace.\n"
-                        + "--diagnose-startup-notice adds a shareable, text-free diagnostic to the Host menu.\n"
+                        + "--diagnose-startup-notice adds a shareable, text-free diagnostic to the Help menu.\n"
                         + "Fish --config <command> ... provides offline configuration.\n"+Configuration.HELP);
                 return;
             } else {
@@ -118,7 +118,7 @@ public final class Main {
             StateStore.State savedDemo=demonstration && supplied!=null && Files.isRegularFile(store.file()) ? store.load() : null;
             StateStore.State state=demonstration
                     ? demoState(Objects.requireNonNull(host).port()).withTerminalInput(
-                            savedDemo!=null && savedDemo.clickableFunctionKeys(),savedDemo!=null && savedDemo.acsStylePaste(),
+                            savedDemo==null || savedDemo.clickableFunctionKeys(),savedDemo!=null && savedDemo.acsStylePaste(),
                             savedDemo==null || savedDemo.keyboardBuffering(),savedDemo!=null && savedDemo.doubleClickEnter())
                             .withClickableLinks(savedDemo==null || savedDemo.clickableLinks())
                     : WorkspaceRecovery.load(store);
@@ -246,7 +246,7 @@ public final class Main {
                 Path helper=Path.of("credential-store.ps1").toAbsolutePath();
                 java.util.concurrent.CountDownLatch closed=new java.util.concurrent.CountDownLatch(1);
                 Ui.runAndWait(() -> {
-                    Workspace ws=new Workspace(store,loaded,helper,true,new fish.update.Updates(),(o,m) -> false,false);
+                    Workspace ws=new Workspace(store,loaded,helper,true,fish.update.Updates.detached(),(o,m) -> false,false);
                     ws.onClosed(closed::countDown);
                     try {
                         ws.scene().getRoot().applyCss();

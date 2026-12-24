@@ -91,7 +91,7 @@ public record KeyChord(int code,int modifiers,int location) {
         if (scroll!=null) return scroll;
         KeyStroke key=KeyStroke.getKeyStroke(value);
         if (key==null || key.getKeyCode()==0 || key.isOnKeyRelease())
-            throw new IllegalArgumentException("Invalid chord: "+text+". Try ctrl ENTER@numpad.");
+            throw new IllegalArgumentException("Invalid key combination: "+text+". Try ctrl ENTER@numpad.");
         int code=key.getKeyCode();
         if (location<0) location=intrinsicNumpad(code) ? KeyEvent.KEY_LOCATION_NUMPAD : KeyEvent.KEY_LOCATION_STANDARD;
         return normalized(code,key.getModifiers(),location);
@@ -126,7 +126,7 @@ public record KeyChord(int code,int modifiers,int location) {
         if (!modPrefix.isEmpty()) {
             KeyStroke modCheck=KeyStroke.getKeyStroke(modPrefix+" F1");
             if (modCheck==null || modCheck.getKeyCode()!=KeyEvent.VK_F1 || modCheck.isOnKeyRelease())
-                throw new IllegalArgumentException("Invalid chord: "+originalText+". Try ctrl SCROLL+ or ctrl scroll +.");
+                throw new IllegalArgumentException("Invalid key combination: "+originalText+". Try ctrl SCROLL+ or ctrl scroll +.");
             mods=modCheck.getModifiers();
         }
         return new KeyChord(scrollCode,mods,KeyEvent.KEY_LOCATION_STANDARD);
@@ -141,9 +141,9 @@ public record KeyChord(int code,int modifiers,int location) {
         if (text.isBlank()) return List.of();
         List<KeyChord> result=new ArrayList<>();
         for (String line:text.split("\\R",-1)) {
-            if (line.isBlank()) throw new IllegalArgumentException("Use one chord per line, without empty lines.");
+            if (line.isBlank()) throw new IllegalArgumentException("Use one key combination per line, without empty lines.");
             KeyChord chord=parse(line);
-            if (result.contains(chord)) throw new IllegalArgumentException("Duplicate chord: "+chord);
+            if (result.contains(chord)) throw new IllegalArgumentException("Duplicate key combination: "+chord);
             result.add(chord);
         }
         return List.copyOf(result);

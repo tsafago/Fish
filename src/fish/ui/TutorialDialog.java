@@ -218,9 +218,9 @@ public final class TutorialDialog {
             case KEYBOARD -> List.of(
                     s("Open Keyboard Shortcuts","Open Edit > Settings > Keyboard Shortcuts to customize app and 5250 host keys.","Keyboard Shortcuts","keyboard-search","settings-Keyboard Shortcuts"),
                     s("Filter actions","Type an action name or key in the search box to narrow the list.","Keyboard Shortcuts","keyboard-search","keyboard-search"),
-                    s("Select an action","Click a row in the table to change the shortcuts for that action.","Keyboard Shortcuts","keyboard-table","keyboard-action"),
-                    s("Record or type keys","Click Record shortcut, press the keys, then click Add.","Keyboard Shortcuts","keyboard-keys","keyboard-binding"),
-                    s("Auto-save check","Conflict-free bindings apply automatically and confirm Saved in the footer.","Keyboard Shortcuts","apply","settings-applied"));
+                    s("Select an action","Click a row in the table to change the key combinations for that action.","Keyboard Shortcuts","keyboard-table","keyboard-action"),
+                    s("Record a key combination","Click Record key combination, press the keys, then click Add. It is assigned and saved at once.","Keyboard Shortcuts","keyboard-keys","keyboard-binding"),
+                    s("Auto-save check","A key combination that conflicts with nothing applies at once; the footer confirms Saved.","Keyboard Shortcuts","apply","settings-applied"));
             case PANES -> List.of(
                     s("Add a pane","Pick a profile beside + and click + to open up to eight independent panes.","add","","Add pane"),
                     s("Resize side-by-side","Drag the divider left or right.","divider-horizontal","","divider-horizontal"),

@@ -55,7 +55,7 @@ public final class UsabilityIterationSmoke {
             app=edt(() -> {
                 ApplicationWindows result=new ApplicationWindows(store,directory.resolve("absent-credentials.ps1"),false,false,
                         (s,initial,helper,demo) -> new Workspace(s,initial,helper,demo,new Updates(
-                                (uri,out,limit,cancel,progress) -> { throw new AssertionError("No external HTTP"); },
+                                UpdateShareFixture.forbidden("No update check in this fixture"),
                                 new Updates.Platform() {
                                     @Override public void inspectAndMark(Path path) { throw new AssertionError("No installer"); }
                                     @Override public void launch(Path path,String hash,long pid,Path data) { throw new AssertionError("No installer"); }

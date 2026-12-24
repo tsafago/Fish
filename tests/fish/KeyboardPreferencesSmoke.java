@@ -223,7 +223,7 @@ public final class KeyboardPreferencesSmoke {
                 && recorder.chosen().equals(KeyChord.parse("ctrl ENTER@numpad")),"Production recorder captures exact chord without host dispatch");
         recorder.captureFxEvent(fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ENTER,false,false,false),KeyEvent.KEY_LOCATION_NUMPAD);
         check(recorder.chosen().equals(KeyChord.parse("ctrl ENTER@numpad")),"Repeat cannot replace captured chord after modifiers change");
-        button(recorder,"Clear / record again").fire(); check(recorder.chosen()==null,"Recorder can clear");
+        recorder.againButton().fire(); check(recorder.chosen()==null && !recorder.recorded(),"Recorder can clear");
         check(!recorder.captureFxEvent(fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.F4,false,false,true),KeyEvent.KEY_LOCATION_STANDARD)
                 && recorder.chosen()==null,"Recorder passes reserved Windows controls through");
         rejects(() -> KeyChord.parse("WINDOWS"),"Standalone Windows key cannot be bound");
@@ -239,6 +239,60 @@ public final class KeyboardPreferencesSmoke {
         check(!acceptBtn.isDisabled(),"Releasing action key enables explicit acceptance");
         acceptBtn.fire();
         check(KeyChord.parse("ENTER@numpad").equals(accepted.get()) && !recordingDialog.isShowing(),"Recorder accepts exact chord and closes");
+        check(acceptBtn.getText().equals("Add") && acceptBtn.isDefaultButton(),"The recorder's one final button is Add");
+
+        // Once a combination is recorded the window's own keys work again: Enter is Add, Escape closes.
+        Stage finished=KeyRecorder.dialog(workspace.stage(),accepted::set);
+        KeyRecorder done=(KeyRecorder)finished.getProperties().get("fish.recorder");
+        check(done.againButton().isDisabled() && ((Button)finished.getProperties().get("fish.accept")).isDisabled(),
+                "While waiting there is nothing to add and nothing to record again");
+        var escapePress=fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ESCAPE,true,false,false);
+        var escapeRelease=fxKey(javafx.scene.input.KeyEvent.KEY_RELEASED,KeyCode.ESCAPE,true,false,false);
+        check(done.captureFxEvent(escapePress) && done.captureFxEvent(escapeRelease) && done.recorded()
+                && done.chosen().equals(KeyChord.parse("shift ESCAPE")),"Shift+Escape is recorded, not treated as dismissal");
+        check(!done.captureFxEvent(fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ENTER,false,false,false))
+                && !done.captureFxEvent(fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ESCAPE,false,false,false))
+                && done.chosen().equals(KeyChord.parse("shift ESCAPE")) && !done.againButton().isDisabled(),
+                "A finished recording leaves Enter and Escape to the window");
+        done.againButton().fire();
+        check(!done.recorded() && ((Button)finished.getProperties().get("fish.accept")).isDisabled(),"Record again starts over and disables Add");
+        // Waiting, the whole window listens: a wheel turn or a key lands wherever the pointer and the focus are.
+        javafx.scene.Node elsewhere=button(finished,"Cancel");
+        javafx.event.Event.fireEvent(elsewhere,new javafx.scene.input.ScrollEvent(elsewhere,elsewhere,javafx.scene.input.ScrollEvent.SCROLL,5,5,5,5,
+                false,true,false,false,false,false,0,40,0,40,javafx.scene.input.ScrollEvent.HorizontalTextScrollUnits.NONE,0,
+                javafx.scene.input.ScrollEvent.VerticalTextScrollUnits.NONE,0,0,null));
+        check(done.recorded() && done.chosen().equals(KeyChord.parse("ctrl SCROLL+")),"The wheel is recorded without pointing at the capture area");
+        done.againButton().fire();
+        for (var type:List.of(javafx.scene.input.KeyEvent.KEY_PRESSED,javafx.scene.input.KeyEvent.KEY_RELEASED))
+            javafx.event.Event.fireEvent(elsewhere,new javafx.scene.input.KeyEvent(elsewhere,elsewhere,type,"","",KeyCode.ENTER,false,true,false,false));
+        check(done.recorded() && done.chosen().equals(KeyChord.parse("ctrl ENTER")) && finished.getScene()!=null && accepted.get().equals(KeyChord.parse("ENTER@numpad")),
+                "Ctrl+Enter pressed on a button is recorded, not taken as that button or as Add");
+        String shownText=((javafx.scene.control.Label)done.capture.getChildren().getFirst()).getText();
+        check(shownText.equals(KeyChord.parse("ctrl ENTER").label()),"The recorded combination is shown in full: "+shownText);
+        // With a combination showing, Enter is the window's default button again: Add.
+        javafx.scene.Node capture=done.capture;
+        javafx.event.Event.fireEvent(capture,new javafx.scene.input.KeyEvent(capture,capture,javafx.scene.input.KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));
+        check(KeyChord.parse("ctrl ENTER").equals(accepted.get()),"Enter after recording adds the combination: "+accepted.get());
+        finished.close();
+
+        // The editor's part: the recorder's Add assigns the combination and Settings saves it, with nothing further to press.
+        Preferences oneStep=new Preferences(workspace,"Keyboard Shortcuts");
+        FxTestSupport.layout(oneStep.dialog());
+        oneStep.keyboard.selectAction("Zoom in");
+        KeyChord combination=KeyChord.parse("ctrl shift F9");
+        check(oneStep.keyboard.usage(combination).isEmpty(),"A free key combination needs no note");
+        check(oneStep.keyboard.usage(KeyChord.parse("ctrl P")).contains("Print active pane"),"A taken key combination names its present action");
+        check(buttons(oneStep.keyboard).stream().noneMatch(b -> b.getText().equals("Add")),"No second Add beside the record button");
+        check(oneStep.keyboard.recordButton().getText().equals("Record key combination..."),"The record button names a key combination");
+        oneStep.keyboard.add(combination);
+        check(KeyChord.list(workspace.shortcutOverrides().getOrDefault("Zoom in","")).contains(combination),"Adding applies the key combination at once");
+        check(oneStep.keyboard.usage(combination).startsWith("Already"),"The same key combination is recognised as present");
+        oneStep.keyboard.add(combination);
+        check(KeyChord.list(oneStep.keyboard.keysText()).stream().filter(combination::equals).count()==1,"Adding twice keeps one");
+        javafx.scene.control.Button restoreDefault=buttons(oneStep.keyboard).stream().filter(b -> b.getText().equals("Restore default")).findFirst().orElseThrow();
+        restoreDefault.fire();
+        check(!workspace.shortcutOverrides().containsKey("Zoom in"),"Restore default applies at once too");
+        oneStep.forceDispose();
 
         Stage cancelRecording=KeyRecorder.dialog(workspace.stage(),chord -> { throw new AssertionError("Canceled recording accepted"); });
         KeyRecorder cancelCapture=(KeyRecorder)cancelRecording.getProperties().get("fish.recorder");
@@ -260,6 +314,12 @@ public final class KeyboardPreferencesSmoke {
             }
         }
         render.forceDispose();
+    }
+
+    private static java.util.List<javafx.scene.control.Button> buttons(javafx.scene.Parent root) {
+        java.util.List<javafx.scene.control.Button> found=new java.util.ArrayList<>();
+        for (Node node:root.lookupAll(".button")) if (node instanceof javafx.scene.control.Button b && b.getText()!=null) found.add(b);
+        return found;
     }
 
     private static void snapshot(Stage dialog,Path path) throws IOException {
@@ -327,20 +387,45 @@ public final class KeyboardPreferencesSmoke {
             check(!dispatch.dispatchKey(new TextField(),press) && pane.recoverableInputError(),
                     "Tab outside the terminal does not reset the active pane");
             check(!pane.pasteSequentially("\t") && pane.recoverableInputError(),"Pasted Tab does not reset the pane");
+            // The fixture's two fields start in the same column of rows 2 and 3, so one field forward is one row down.
+            int firstField=position,secondField=position+80;
+            check(pane.screen().getScreenFields().getSize()==2
+                    && pane.screen().getScreenFields().getField(1).startPos()-pane.screen().getScreenFields().getField(0).startPos()==80
+                    && pane.screen().getScreenFields().getCurrentField()==pane.screen().getScreenFields().getField(0),
+                    "The error is at the start of the first of two fields");
             pane.view().fireEvent(press);
             check(!pane.recoverableInputError() && !pane.resetCalloutBox().isVisible()
-                    && pane.screen().getCurrentPos()==position && bytes.size()==0,
-                    "First Tab resets immediately without advancing fields or emitting any host bytes");
+                    && pane.screen().getCurrentPos()==secondField && bytes.size()==0,
+                    "Tab resets the input error and moves to the next field, once, without any host bytes");
             pane.view().fireEvent(press);
-            check(pane.screen().getCurrentPos()==position && bytes.size()==0,"Held recovery Tab is consumed until release");
+            check(pane.screen().getCurrentPos()==secondField && bytes.size()==0,"Held recovery Tab is consumed until release");
             pane.view().fireEvent(release);
             pane.view().fireEvent(press); pane.view().fireEvent(release);
-            check(pane.screen().getCurrentPos()!=position && bytes.size()==0,"Next Tab moves to the next host field normally");
+            check(pane.screen().getCurrentPos()==firstField && bytes.size()==0,"Next Tab moves on to the following host field normally");
+
+            pane.type('X'); bytes.reset();
+            int stay=pane.screen().getCurrentPos();
+            check(pane.recoverableInputError() && stay==firstField,"Enter fixture starts with an input error in the first field");
+            var enterPress=fxKey(javafx.scene.input.KeyEvent.KEY_PRESSED,KeyCode.ENTER,false,false,false);
+            var enterRelease=fxKey(javafx.scene.input.KeyEvent.KEY_RELEASED,KeyCode.ENTER,false,false,false);
+            pane.view().fireEvent(enterPress); pane.view().fireEvent(enterRelease);
+            check(!pane.recoverableInputError() && pane.screen().getCurrentPos()==stay && bytes.size()==0,
+                    "Enter still only resets: the cursor stays and nothing is sent");
+
+            pane.type('X'); bytes.reset();
+            pane.send(org.tn5250j.keyboard.KeyMnemonic.RESET);
+            check(!pane.recoverableInputError() && pane.screen().getCurrentPos()==stay && bytes.size()==0,"Reset still only resets");
+            pane.view().fireEvent(press); pane.view().fireEvent(release);
+            check(pane.screen().getCurrentPos()==secondField,"A healthy Tab moves one field as before");
+            pane.view().fireEvent(press); pane.view().fireEvent(release);
 
             recording.accept(DemoScreens.gds(2,new byte[]{4,0x21,0x20,(byte)0xc5}));
             check(pane.recoverableInputError(),"A host Write Error Code also allows manual recovery");
+            int before=pane.screen().getCurrentPos();
             pane.view().fireEvent(press); pane.view().fireEvent(release);
-            check(!pane.recoverableInputError() && bytes.size()==0,"Tab can manually clear a host Write Error Code without sending an AID");
+            int after=pane.screen().getCurrentPos();
+            check(!pane.recoverableInputError() && bytes.size()==0 && after!=before && (after==firstField || after==secondField),
+                    "Tab clears a host Write Error Code and moves one field without sending an AID");
             recording.accept(DemoScreens.gds(3,new byte[]{4,0x11,0x20,0}));
             pane.view().fireEvent(press); pane.view().fireEvent(release);
             check(pane.screen().getOIA().isKeyBoardLocked() && bytes.size()==0,"Tab does not clear host-busy inhibition");

@@ -50,9 +50,10 @@ unset even when its JavaFX scene has a fill. Dark Settings supplies its dialog
 color for that first native erase, then removes the brush so ordinary resizing
 is painted by JavaFX. Opening Settings does not change window opacity or delay focus.
 Menus, chrome, dialog surfaces and the Settings rail transition from a light upper-left
-corner to a darker lower-right corner. Fields, buttons and lists use the same lighting
-on their own surface color; scrollable text and list rows let the underlying fill show
-through rather than tiling it. The surface gradients toggle persists across built-in themes.
+corner to a darker lower-right corner. That gradient belongs to window surfaces only:
+fields, buttons, lists and the drop-down of a field are controls and keep one flat color
+(`-fish-field`, `-fish-hover`) whether or not gradients are on. The surface gradients toggle
+persists across built-in themes.
 The 5250 grid always has a solid background. Scrollbars sit outside the form gutter.
 
 ## Colors
@@ -61,9 +62,10 @@ The 5250 grid always has a solid background. Scrollbars sit outside the form gut
 OLED Amber, High Contrast, High Contrast Light, Lagoon, Afterglow and Eye Saver token sets;
 `ColorRole` inventories every semantic UI, host, effect and logo RGB role.
 `ColorTheme` supplies complete named maps; `Ui` applies them to every owned UI route.
-**Default terminal color** in **Settings > Appearance** sets the shared palette and always previews the generated ink. The **Custom color** row is always present: its hue slider applies on every movement, not on release, and choosing a hue selects **Custom color**. A color is chosen on the strip alone; there is no hex field, in Appearance or in Profiles. **Settings > Profiles** owns overrides and effects, and shows the same **Terminal preview** (`PalettePreview`) for the selected profile. New profiles inherit unless their name suggests a color; existing explicit palettes remain overrides.
-Every setting in **Settings** is one row built by `SettingRows`: title on the left, a dotted leader, the control on the right edge of one shared content column. On/off settings are switches, never checkboxes; no label sits above its field; settings that only apply while another is on are indented beneath it and shown only then; a search or password field keeps its icon inside the field. A new setting uses `SettingRows.row`, `toggle` or `action` rather than its own layout. Settings pages join the window when first opened, so opening Settings styles one page instead of six.
+**Default terminal color** in **Settings > Appearance** sets the shared palette and always previews the generated ink. The **Custom color** row is always present: its hue slider applies on every movement, not on release, and choosing a hue selects **Custom color**. A color is chosen on the strip alone; there is no hex field, in Appearance or in Profiles. **Settings > Profiles** owns overrides and effects, and shows the same **Terminal preview** (`PalettePreview`) for the selected profile. A profile whose color is still the one its name gives it (`Profile.seedPalette`, "Use default" for a name that names none) follows a rename, at creation and afterwards; a color chosen by hand is never changed by renaming. `HostPalette.fromPrimaryColor` uses a picked color exactly when its contrast on the theme background is within range, and otherwise moves only its lightness (raising saturation when it must lighten on a dark theme, so red does not turn pink) to reach at least 4.6:1, above WCAG AA.
+Every setting in **Settings** is one row built by `SettingRows`: title on the left, a dotted leader, the control on the right edge of one shared content column. On/off settings are switches, never checkboxes; no label sits above its field; settings that only apply while another is on are indented beneath it and shown only then; a search or password field keeps its icon inside the field. A new setting uses `SettingRows.row`, `toggle` or `action` rather than its own layout. An icon button (`Ui.iconButton`) is a 24 px square with one corner radius; hover and pressed fill it evenly, and keyboard focus draws a ring on all four sides that never changes its size. Deleting a profile is immediate; nothing in Settings asks for confirmation of an action that its own controls can redo. Settings keeps a browser-style history of the pages and topics visited, which the back and forward mouse buttons step through. Settings pages join the window when first opened, so opening Settings styles one page instead of six.
 Fish logs through `fish.Log` to a rotating file beside the workspace (five files of 2 MB). `Log.info` is for steps worth seeing in every log, `Log.detail` for the finer grain that makes a hard problem traceable, `Log.warn` and `Log.error` for failures; say what happened and never pass screen contents, typed text, passwords or IBM i user names. Settings travel between computers as one file: `Configuration.snapshot` writes it and `Configuration.candidate` reads and validates it, for the Settings buttons and the `--config import` command alike.
+Fish updates from its GitHub releases unless a person has chosen an update folder (`UpdateSettings.folder`, the `updates.folder` entry); the two are never mixed, and a folder that cannot be reached is reported, not answered from GitHub. The choice has no row in Settings: holding **Check for updates** down for three seconds (`PressAndHold`) opens **Update source** (`UpdateSourceDialog`), which accepts a folder only after reading it. A hold is never also a click, and a click never opens the window. From GitHub, `Updates` follows only the fixed repository's feed and asset addresses. In a folder, a release is a folder named by its version, and `Updates` builds every path from that version, so `release.json` supplies only facts to check (channel, size, SHA-256) and never a location. From either place the setup is staged locally, matched to its published size and SHA-256 and inspected before it is run. `Updates.Problem` names each way a folder check can fail; a failure is never shown as "up to date". Fixtures answer GitHub from memory through `Updates.Transport` and read scratch folders through `Updates.at`; under `-Dfish.testMode=true` the default `Updates()` looks nowhere. Rehearse a folder release end to end with `scripts\test-update-share.ps1`. Setup's own recovery downloads use GitHub only.
 On/off choices that apply to every window live in one record, `StateStore.Options`. Adding one is a component, a default and a table entry there, a switch in `Preferences`, and its effect in `Workspace.options`; reading, writing, the known-key list and sharing between windows follow from the table. Workspace readers name the entry they could not use (`StateStore.Problem`), which is what lets `WorkspaceRepair` fix a damaged file one entry at a time instead of discarding it.
 `Ui` generates live JavaFX CSS stylesheets (`data:text/css;base64,...`) from semantic color tokens for all scenes, controls, popups, scrollbars and split dividers. `HostPalette` defines
 sixteen host colors independently, including darker foregrounds for Paper.
@@ -244,8 +246,9 @@ Profiles dialog. Settings places a single vertical rule between the picker and
 the editor, with a centered, full-width New profile action below the list.
 Only genuinely optional host/device/code-page/Kerberos identity
 fields live under Advanced. Username/password controls appear only in the proper
-mode. Labels and mnemonics accompany controls. Owned forms, confirmations, errors and System Request
-prompts share custom draggable chrome, Escape dismissal and icon-free content.
+mode. Labels and mnemonics accompany controls. Owned forms, confirmations and errors
+share custom draggable chrome, Escape dismissal and icon-free content. System Request
+has no prompt: the key sends the request with no option, at once.
 Valid Settings edits apply and persist after a short coalescing pause; Saved
 acknowledges the disk write, while invalid, stale and failed states stay visible
 with repair/reload/retry controls. Close keeps saved edits; invalid/explicit
@@ -302,6 +305,25 @@ Keyboard Shortcuts pairs concise valid single/modifier examples with a searchabl
 Allowed keys and actions reference derived from KeyChord and the action catalog.
 Reference navigation selects an editor row without assigning a key; complete
 conflict-free binding edits apply and persist automatically.
+One binding is called a key combination everywhere a person reads it. Adding one is a
+single step: Record key combination opens a small window whose capture area fills it,
+the next key press or wheel turn anywhere in that window is the combination, it is shown
+whole with a line saying which action has it now, and Add assigns it and saves. While
+the recorder is waiting it takes Tab, Enter and Escape as keys to record; once it holds
+a combination they are the window's again. There is no second confirmation in Settings.
+
+Printing is a page of text, not a picture of the window. A pane hands over only the
+cells it displays, with their color index and underline, column-separator and reverse
+marks; non-display cells are spaces. fish.print lays those grids out in points with no
+printer and no toolkit (PrintLayout), paints them (PagePainter) and only then meets
+Windows (WindowsSpooler, behind the Spooler interface that fixtures replace). The paper
+is never filled: monochrome is black, color is the pane's light-background palette
+darkened to 4.5:1 on white, and reverse video is an outline around its area. Defaults
+are monochrome, portrait, top left, one pane per page; the print window is Settings
+rows beside a live preview of the exact page, and nothing is sent before Print. The
+choices last for the session and are not persisted. Kiosk mode has no printing.
+A recoverable input error is cleared by Tab, Enter or Reset; Tab alone then moves one
+field forward, as a 5250 display does, and only when the host is not busy.
 
 Directional header targets and shaded pre-drop results follow familiar editor
 docking conventions, constrained to Fish's confirmed simple eight-pane family rather

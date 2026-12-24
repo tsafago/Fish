@@ -81,13 +81,30 @@ public final class CustomizationSmoke {
                 check(slots.length==16 && (slots[0].getRGB()&0xffffff)==bgRgb,"Synthesized IBM palette preserves 16 host slots and theme background.");
                 double normalContrast=HostPalette.contrastRatio(slots[2].getRGB()&0xffffff,bgRgb);
                 double brightContrast=HostPalette.contrastRatio(slots[10].getRGB()&0xffffff,bgRgb);
-                check(normalContrast>=(appTheme.dark ? 6.8 : 4.8),"Primary text slot 2 maintains crisp WCAG contrast on "+appTheme+": "+hex+" -> "+normalContrast);
+                check(normalContrast>=4.5,"Primary text slot 2 meets WCAG AA on "+appTheme+": "+hex+" -> "+normalContrast);
+                if (step<24) check(HostPalette.hueDistance(HostPalette.hueOfRgb(slots[2].getRGB()&0xffffff),step*15.0)<=4.0,
+                        "Primary text keeps the hue that was picked on "+appTheme+": "+hex);
                 check(brightContrast>normalContrast,"Bright primary slot 10 has stronger contrast than normal slot 2 on "+appTheme+": "+hex);
                 for (int slot:new int[]{1,3,4,5,6,7,8,9,11,12,13,14,15}) {
                     double sc=HostPalette.contrastRatio(slots[slot].getRGB()&0xffffff,bgRgb);
                     check(sc>=(slot==8 ? 2.5 : 4.2),"Synthesized IBM slot "+slot+" remains readable on "+appTheme+": "+hex+" -> "+sc);
                 }
             }
+        }
+
+        // A picked red stays red: saturated and at AA contrast, not lightened into pink. A color that is already
+        // readable is used exactly as picked.
+        for (AppTheme appTheme:List.of(AppTheme.Charcoal,AppTheme.OLED,AppTheme.Eye_Saver,AppTheme.Paper)) {
+            int bgRgb=ColorTheme.builtin(appTheme).rgb(ColorRole.HOST_0);
+            for (String red:List.of(Profile.formatCustomColor(HostPalette.spectrumRgb(0)),"#ED4242")) {
+                int primary=HostPalette.fromPrimaryColor(Profile.parseCustomColor(red),appTheme.dark,new Color(bgRgb))[2].getRGB()&0xffffff;
+                float[] hsb=Color.RGBtoHSB(primary>>16&255,primary>>8&255,primary&255,null);
+                check(hsb[1]>=(appTheme.dark ? .65f : .85f) && HostPalette.contrastRatio(primary,bgRgb)>=4.5,
+                        "Red stays a vivid, readable red on "+appTheme+": "+red+" -> "+Integer.toHexString(primary));
+            }
+            int readable=appTheme.dark ? 0x9bdb98 : 0x286033;
+            check((HostPalette.fromPrimaryColor(readable,appTheme.dark,new Color(bgRgb))[2].getRGB()&0xffffff)==readable,
+                    "A readable color is used exactly as picked on "+appTheme);
         }
 
         // 2. Verify automatic hue collision avoidance on Crimson, Royal Blue, Cyan, and Amber primaries
@@ -117,7 +134,7 @@ public final class CustomizationSmoke {
         check(Profile.formatCustomColor(HostPalette.primaryPreviewRgb(savedProfileTheme)).equals(w.active().profile().theme()),
                 "The first custom selection starts from the profile's palette, not a hardcoded hue.");
         hue.setValue(230);
-        String custom=Profile.formatCustomColor(Color.HSBtoRGB(230/360f,.72f,.93f));
+        String custom=Profile.formatCustomColor(HostPalette.spectrumRgb(230));
         check(custom.equals(w.active().profile().theme()),"Picking a hue updates the profile immediately.");
         BufferedImage afterRoyal=paint(pane.view());
         check(different(beforeColor,afterRoyal),"Choosing a primary color repaints terminal ink immediately.");
@@ -194,7 +211,7 @@ public final class CustomizationSmoke {
     }
     private static void paneChecks(Workspace w,DemoHost host) throws Exception {
         SessionPane pane=w.active(); Appearance a=w.appearanceSettings();
-        Appearance.PaneInfo hidden=new Appearance.PaneInfo(false,false,false,false,false,false,false,false,false,false);
+        Appearance.PaneInfo hidden=new Appearance.PaneInfo(false,false,false,false,false,false,false,false,false);
         w.appearanceSettings(a.withLayout(false,hidden)); w.highlightActive(false);
         FxTestSupport.layout(w);
         check(!((Region)field(pane,"header")).isVisible() && !((Region)field(pane,"footer")).isVisible(),
@@ -231,7 +248,7 @@ public final class CustomizationSmoke {
         check(different(first,next),"Custom gradient roles feed genuinely animated Flux ink.");
         check(!view.visibleText().contains("PRIVATE"),"Custom Flux preserves hidden-field secrecy.");
         w.putProfile(pane.profile().withDisplay(pane.profile().theme(),"None"));
-        w.appearanceSettings(w.appearanceSettings().withLayout(false,new Appearance.PaneInfo(true,true,false,false,false,false,false,false,false,false)));
+        w.appearanceSettings(w.appearanceSettings().withLayout(false,new Appearance.PaneInfo(true,true,false,false,false,false,false,false,false)));
         FxTestSupport.layout(w);
         check(!((Region)field(pane,"header")).isVisible() && !((Region)field(pane,"footer")).isVisible(),
                 "Enabled rows with every content item disabled also consume no space.");

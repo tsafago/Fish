@@ -2,7 +2,6 @@ package fish.ui;
 
 import java.io.*;
 import java.lang.reflect.*;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.List;
@@ -35,39 +34,8 @@ public final class MaintenanceUiSmoke {
     private static ButtonBase button(Stage stage,String text) { return FxTestSupport.button(stage,text); }
     private static ButtonBase button(Parent parent,String text) { return FxTestSupport.button(parent,text); }
 
-    private static final class Http implements Updates.Transport {
-        static final String VERSION=MaintenanceSmoke.futureVersion();
-        final byte[] exe="MZ injected test bytes, never executed".getBytes(StandardCharsets.UTF_8);
-        final byte[] manifest=(Updates.hash(exe)+"  Fish-"+VERSION+"-setup.exe\r\n").getBytes(StandardCharsets.UTF_8);
-        final byte[] json;
-        volatile boolean fail,block;
-        final AtomicInteger downloads=new AtomicInteger();
-        Http() {
-            var release=MaintenanceSmoke.release(VERSION,true);
-            List<Map<String,Object>> assets=new ArrayList<>();
-            for (String name:List.of("Fish-"+VERSION+"-setup.exe","SHA256SUMS.txt","Fish-"+VERSION+"-windows-x64.zip")) {
-                byte[] content=name.endsWith(".exe") ? exe : name.endsWith(".txt") ? manifest : new byte[]{1};
-                assets.add(Map.of("name",name,"state","uploaded","size",content.length,"digest","sha256:"+Updates.hash(content),
-                        "browser_download_url","https://github.com/tsafago/Fish/releases/download/v"+VERSION+"/"+name));
-            }
-            release.put("assets",assets); json=ConfigSchema.json(List.of(release)).getBytes(StandardCharsets.UTF_8);
-        }
-        @Override public void fetch(URI url,OutputStream out,long limit,Updates.Cancel cancel,LongConsumer progress) throws IOException {
-            cancel.check();
-            if (fail) throw new IOException("Synthetic network refusal; no real connection was attempted.");
-            if (url.toString().endsWith(".exe")) {
-                downloads.incrementAndGet();
-                for (int count=0;block && count<1000;count++) {
-                    cancel.check();
-                    try { Thread.sleep(10); } catch (InterruptedException e) { Thread.currentThread().interrupt(); cancel.check(); }
-                }
-            }
-            cancel.check();
-            byte[] data=url.equals(Updates.API) ? json : url.toString().endsWith(".txt") ? manifest : exe;
-            if (data.length>limit) throw new IOException("Synthetic size bound.");
-            out.write(data); progress.accept(data.length);
-        }
-    }
+    /** One beta release, newer than this build, in an update folder. */
+    private static final String NEXT=UpdateShareFixture.futureVersion();
     private static final class PlatformImpl implements Updates.Platform {
         volatile boolean refuse;
         final AtomicInteger launches=new AtomicInteger();
@@ -80,13 +48,17 @@ public final class MaintenanceUiSmoke {
     private static final class Fixture implements AutoCloseable {
         final Path directory,staging;
         final StateStore store;
-        final Http http=new Http();
+        final UpdateShareFixture.Share http;
+        final Path share;
         final PlatformImpl platform=new PlatformImpl();
         final CountDownLatch closed=new CountDownLatch(1);
         final AtomicBoolean consent=new AtomicBoolean(true);
         final Workspace workspace;
         Fixture(Path root,String name) throws Exception {
             directory=Files.createDirectory(root.resolve(name)); staging=Files.createDirectory(directory.resolve("staging"));
+            share=Files.createDirectory(directory.resolve("update-share"));
+            UpdateShareFixture.publish(share,NEXT,true,"MZ injected test bytes, never executed".getBytes(StandardCharsets.UTF_8),"Synthetic release, not a real host capture.");
+            http=new UpdateShareFixture.Share(share);
             store=new StateStore(directory);
             Profile offline=new Profile(UUID.randomUUID(),"Synthetic offline","",23,"","",false,false,
                     "37","Phosphor","None",1,Map.of(),"",null,Profile.Authentication.KERBEROS,"");
@@ -185,13 +157,13 @@ public final class MaintenanceUiSmoke {
                 recording.accept(DemoScreens.gds(3,screen.toByteArray()));
                 Appearance appearance=w.appearanceSettings();
                 w.appearanceSettings(appearance.withLayout(appearance.outline(),
-                        new Appearance.PaneInfo(true,false,true,true,true,false,true,true,true,true)));
+                        new Appearance.PaneInfo(true,false,true,true,true,false,true,true,true)));
                 pane.type('X'); bytes.reset(); pane.problem("Numeric input needs Reset.");
                 TransientNotice notice=(TransientNotice)field(pane,"noticeOverlay");
                 check(pane.recoverableInputError() && notice.isVisible(),"Actual numeric error has bordered notice");
                 button(notice,"Dismiss notice").fire();
                 check(!notice.isVisible() && pane.recoverableInputError() && bytes.size()==0,"Notice X never resets, unlocks or submits host input");
-                check(pane.resetCalloutBox().isVisible() && !((String)field(pane,"lastProblem")).isEmpty(),"Recovery and last-notice inspection remain available");
+                check(pane.resetCalloutBox().isVisible() && ((String)field(pane,"notice")).contains("Numeric input"),"Recovery stays available and the status line still says what happened");
                 pane.send(KeyMnemonic.RESET);
                 check(!pane.recoverableInputError() && bytes.size()==0,"Explicit Reset alone recovers the actual input error");
                 SessionPane other=w.sessionPanes().get(1); UUID removed=pane.profile().id();
@@ -201,6 +173,12 @@ public final class MaintenanceUiSmoke {
                 return null;
             });
         }
+    }
+    private static boolean says(Stage stage,String text) {
+        return FxTestSupport.children(stage).stream().anyMatch(n -> n instanceof Label label && label.getText()!=null && label.getText().contains(text));
+    }
+    private static String notes(Stage stage) {
+        return FxTestSupport.children(stage).stream().filter(MarkdownView.class::isInstance).map(n -> ((MarkdownView)n).plainText()).findFirst().orElse("");
     }
     private static void updateUi(Fixture fixture) throws Exception {
         UpdateController controller=fixture.controller();
@@ -237,7 +215,7 @@ public final class MaintenanceUiSmoke {
         await(() -> ((TransientNotice)field(fixture.controller(),"notice")).isVisible(),"Startup notice missing");
         edt(() -> {
             button((Parent)field(fixture.controller(),"notice"),"Hide version").fire();
-            check(fixture.workspace.updateSettings().ignoredVersion().equals(Http.VERSION),"Hide records the exact offered version");
+            check(fixture.workspace.updateSettings().ignoredVersion().equals(NEXT),"Hide records the exact offered version");
             invoke(fixture.controller(),"checkStartup"); return null;
         });
         Thread.sleep(100);
@@ -245,16 +223,41 @@ public final class MaintenanceUiSmoke {
         fixture.manualReady();
         fixture.consent.set(false);
         edt(() -> { button(fixture.dialog(),"Update...").fire(); return null; });
-        check(fixture.http.downloads.get()==0 && fixture.platform.launches.get()==0,"Declined consent downloads and launches nothing");
+        check(fixture.http.copies.get()==0 && fixture.platform.launches.get()==0,"Declined consent downloads and launches nothing");
         fixture.http.fail=true;
         edt(() -> { button(fixture.dialog(),"Check for updates").fire(); return null; });
         await(() -> !button(fixture.dialog(),"Check for updates").isDisabled() && button(fixture.dialog(),"Update...").isDisabled(),"Manual error/retry did not settle");
+        edt(() -> {
+            Stage dialog=fixture.dialog();
+            check(says(dialog,"The update folder cannot be reached.") && !says(dialog,"up to date") && !button(dialog,"Update...").isVisible(),
+                    "A folder that cannot be reached is said to be unreachable, never 'up to date'");
+            String detail=notes(dialog);
+            check(detail.contains(fixture.share.toString()) && detail.contains("did not look on GitHub") && detail.contains("Synthetic network refusal"),
+                    "The detail names the folder as written, that GitHub was not consulted and what was reported: "+detail);
+            return null;
+        });
         fixture.http.fail=false;
+        // A release that is still being copied is neither offered nor mistaken for "up to date".
+        Path manifest=fixture.share.resolve(NEXT).resolve(Updates.MANIFEST),aside=fixture.share.resolve("release.json.aside");
+        Files.move(manifest,aside);
+        edt(() -> { button(fixture.dialog(),"Check for updates").fire(); return null; });
+        await(() -> edt(() -> says(fixture.dialog(),"Fish "+NEXT+" is not completely published yet.")),"An unfinished release is not reported as such");
+        edt(() -> {
+            check(!says(fixture.dialog(),"up to date") && !button(fixture.dialog(),"Update...").isVisible() && !button(fixture.dialog(),"Check for updates").isDisabled(),
+                    "An unfinished release offers nothing and can be checked again");
+            return null;
+        });
+        Files.writeString(manifest,"{ \"format\": 1, \"product\": \"Fish\", \"installer\": \"https://evil.invalid/setup.exe\" }");
+        edt(() -> { button(fixture.dialog(),"Check for updates").fire(); return null; });
+        await(() -> edt(() -> says(fixture.dialog(),"Fish "+NEXT+" in the update folder cannot be used.")),"A damaged release is not reported as such");
+        edt(() -> { check(!says(fixture.dialog(),"up to date") && !button(fixture.dialog(),"Update...").isVisible(),"A damaged release offers nothing"); return null; });
+        check(fixture.http.copies.get()==0 && fixture.platform.launches.get()==0,"None of those copied or ran anything");
+        Files.delete(manifest); Files.move(aside,manifest);
         edt(() -> { button(fixture.dialog(),"Check for updates").fire(); return null; });
         await(() -> !button(fixture.dialog(),"Update...").isDisabled(),"Manual retry failed");
         fixture.consent.set(true); fixture.http.block=true;
         edt(() -> { button(fixture.dialog(),"Update...").fire(); return null; });
-        await(() -> fixture.http.downloads.get()>0,"Injected download did not start");
+        await(() -> fixture.http.copies.get()>0,"Injected download did not start");
         fixture.closeDialog();
         await(() -> { try (var files=Files.list(fixture.staging)) { return files.findAny().isEmpty(); } },"Cancel leaked staging");
         check(fixture.platform.launches.get()==0 && !fixture.workspace.closing(),"Cancel preserves the running app and executes nothing");
@@ -270,7 +273,7 @@ public final class MaintenanceUiSmoke {
         check(fixture.closed.await(10,TimeUnit.SECONDS),"Verified handoff did not save/close cleanly");
         check(fixture.platform.launches.get()==1,"Exactly one injected installer handoff, never a real process");
         try (StateStore reopened=new StateStore(fixture.directory)) {
-            check(reopened.load().updates().ignoredVersion().equals(Http.VERSION),"Handoff saves update choices before closing");
+            check(reopened.load().updates().ignoredVersion().equals(NEXT),"Handoff saves update choices before closing");
             check(reopened.load().updates().startupPatches(),"Opt-in persists alongside the hidden version");
         }
     }

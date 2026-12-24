@@ -159,12 +159,27 @@ public final class SettingsGallery {
                 p.select("Keyboard Shortcuts");
                 p.keyboard.selectAction("Zoom in");
                 p.keyboard.actionTable().scrollTo(0);
-                p.keyboard.pending(KeyChord.from(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,"","",
-                        javafx.scene.input.KeyCode.F9,false,true,true,false)));
                 return null;
             });
-            shot(dialog,"04-keyboard-shortcuts-recorded-not-yet-added");
-            fx(() -> { p.keyboard.pending(null); return null; });
+            // The recorder is a window of its own; pictured waiting, and then holding a combination that is already taken.
+            Stage recorder=fx(() -> KeyRecorder.dialog(dialog,"Zoom in",p.keyboard::usage,chord -> {}));
+            shot(recorder,"04-key-combination-recorder-waiting");
+            fx(() -> {
+                KeyRecorder capture=(KeyRecorder)recorder.getProperties().get("fish.recorder");
+                for (var type:List.of(javafx.scene.input.KeyEvent.KEY_PRESSED,javafx.scene.input.KeyEvent.KEY_RELEASED))
+                    capture.captureFxEvent(new javafx.scene.input.KeyEvent(type,"","",javafx.scene.input.KeyCode.F9,true,true,false,false));
+                return null;
+            });
+            shot(recorder,"04-key-combination-recorder-recorded");
+            fx(() -> {
+                KeyRecorder capture=(KeyRecorder)recorder.getProperties().get("fish.recorder");
+                capture.againButton().fire();
+                for (var type:List.of(javafx.scene.input.KeyEvent.KEY_PRESSED,javafx.scene.input.KeyEvent.KEY_RELEASED))
+                    capture.captureFxEvent(new javafx.scene.input.KeyEvent(type,"","",javafx.scene.input.KeyCode.P,false,true,false,false));
+                return null;
+            });
+            shot(recorder,"04-key-combination-recorder-already-used");
+            fx(() -> { recorder.close(); return null; });
             fx(() -> {
                 p.openTopic("Appearance","Terminal colors");
                 p.primaryHue().setValue(205);

@@ -2,7 +2,7 @@
 
 ## Start here
 
-Fish 0.10.11 beta exposes its complete local configuration without an AI service, network
+Fish 0.11.0 beta exposes its complete local configuration without an AI service, network
 API, special agent or MCP server. An ordinary local tool can export an XML snapshot,
 edit entries, validate it and apply it while Fish is closed. **Never generate a
 partial workspace or replace settings with defaults to fix a parse error.**
@@ -124,7 +124,7 @@ The catalog lists exact field types/defaults/limits and all dynamic prefixes:
 | Terminal cursor | appearance.cursorStyle: OUTLINE (default: outline replace / filled Insert), IBM (underline replace / filled Insert), FILLED (both modes) |
 | Reserved legacy keys | appearance.retired, newline-separated valid shortcut strokes |
 | Tutorial | tutorial.status: NEW, IN_PROGRESS, COMPLETED, SKIPPED |
-| Updates | updates.startup, updates.startupPatches, updates.channel, updates.ignoredVersion |
+| Updates | updates.startup, updates.startupPatches, updates.channel, updates.ignoredVersion, updates.folder (optional) |
 | Export only | config.format=1 and config.baseRevision; never copied into workspace.xml by apply |
 
 `CONFIG-SCHEMA.json` contains the exact action titles, host actions/defaults,
@@ -167,7 +167,12 @@ checks always include patches. `updates.channel` is independent: PREVIEW_PATCHES
 includes betas and STABLE excludes them.
 `updates.ignoredVersion` is empty or exact numeric X.Y.Z, no leading v. It suppresses
 only that startup notice, not manual checks or future versions. The endpoint is
-fixed public tsafago/Fish, not configurable; no executable/download URL hook exists.
+fixed public tsafago/Fish unless `updates.folder` is set; no executable/download URL
+hook exists. `updates.folder` is absent or empty for GitHub, or the full path of an
+update folder on a drive or a network (`C:\Updates`, `\\server\share\Updates`)
+holding one folder per version with that version's setup program and `release.json`.
+While it is set Fish looks only in that folder: an unreachable folder is reported
+and GitHub is not consulted. It is written to the file only when set.
 Export contains no tokens, download state or installation commands.
 Fish selects the highest newer version with compatible release assets in the chosen
 channel, rather than asking users to apply intermediate releases.
@@ -176,10 +181,12 @@ Format 18 retains `windows` (the additional-window count) and complete
 `window.{zero-based-index}.layout/width/height/lastProfile/addProfile` entries. The primary
 window still uses the original unprefixed keys. Preserve every window in a full
 snapshot; each has 1-8 bounded panes. Profiles, themes, fonts, shortcuts and other
-settings are shared, not copied per window. `info.footerDevice` controls actual
-allocated device display, independently of optional requested-device header info.
-Only the exact prior built-in information defaults migrate; custom/hidden flags
-remain unchanged. Back up with all Fish windows closed before upgrading. Older
+settings are shared, not copied per window. `info.footerDevice` shows the device
+name in the footer: the name the host assigned, or the requested name until it does.
+`info.connection` and `info.device` (header copies of the status and device name) were
+retired in 0.11 and are written `false`; `true` in an older file is ignored for
+`connection` and read as `info.footerDevice` for `device`. Only the exact prior built-in
+information defaults migrate; custom/hidden flags remain unchanged. Back up with all Fish windows closed before upgrading. Older
 versions through 0.7.8 cannot read format 18; downgrade by restoring the backup, never relabeling.
 All Settings routes now start at Edit > Settings... (Ctrl+,).
 

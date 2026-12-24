@@ -241,8 +241,7 @@ public final class KerberosSmoke {
                 check(calls.get()==1 && principal.get().equals("krbsvr400/fixture.invalid") && Arrays.equals(token,new byte[token.length]),
                         "One explicit Connect requests the correct service and wipes the returned provider token.");
                 edt(() -> {
-                    check(((String)field(w.active(),"connectionDetails")).contains("not independently verified")
-                            || ((String)field(w.active(),"notice")).contains("Connected"),
+                    check(((String)field(w.active(),"notice")).equals("Connected"),
                             "Connected status does not invent successful IBM i authentication.");
                     w.refreshCommands();
                     check(w.commands().stream().filter(c -> c.title.startsWith("Insert ")).noneMatch(AppCommand::isEnabled),

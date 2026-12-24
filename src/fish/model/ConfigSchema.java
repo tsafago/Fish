@@ -40,16 +40,17 @@ public final class ConfigSchema {
         fields.put("connectOnStartup",field("boolean",true,"Ordinary restored-window startup only. New/factory default on; existing off stays off. Explicit Add, New window, Restore profile layout and --layout connect their intended panes once asynchronously even when off. No automatic retries after failure/disconnect; incomplete login stays offline with Reconnect guidance. Kerberos still requires IBM i/domain setup."));
         fields.put("skipQueueNotice",field("boolean",true,"Experimental: press Enter once per connection for the specific English message-queue-in-use notice. Other program messages are not skipped."));
         fields.put("autoResetTypingErrors",field("boolean",false,"Recover from local 5250 operator errors without submitting or retrying the rejected input. A paste stops at the first rejection. Host errors are not reset."));
-        fields.put("clickableFunctionKeys",field("boolean",false,"Show experimental mouse targets on standalone F1-F24 labels in visible, protected host text."));
+        fields.put("clickableFunctionKeys",field("boolean",true,"Show experimental mouse targets on standalone F1-F24 labels in visible, protected host text."));
         fields.put("acsStylePaste",field("boolean",false,"Overlay clipboard text onto visible input fields within each source row instead of typing it sequentially."));
         fields.put("keyboardBuffering",field("boolean",true,"Keep terminal keystrokes in memory while the host is busy and replay them when it requests input."));
         fields.put("doubleClickEnter",field("boolean",false,"Double-click a terminal cell to position the cursor and send Enter when the host is ready."));
         fields.put("clickableLinks",field("boolean",true,"Underline http, https and www addresses in host text under the pointer and open a clicked one in the default browser."));
         fields.put("repairWarnings",field("boolean",true,"Show a notice when the workspace had missing or unreadable entries on opening and their defaults were used. The original file is kept beside it either way."));
         fields.put("startup.layout",field("uuid-or-empty","","Target saved Desktop shortcut layout for the default Fish shortcut. Empty, stale or missing links restore the last session. Explicit --layout and updater handoffs are unaffected."));
-        fields.put("updates.startup",field("boolean",true,"Bounded nonblocking public GitHub release check. Errors stay quiet on startup. Download/install always requires explicit consent."));
+        fields.put("updates.startup",field("boolean",true,"Bounded nonblocking check for a newer release: on GitHub, or in updates.folder when that is set. Errors stay quiet on startup. Download/install always requires explicit consent."));
         fields.put("updates.startupPatches",field("boolean",false,"Include newer releases with the same major and minor number in startup checks. When false, startup checks only find a newer minor or major version. Manual checks always include patches in the configured channel."));
         fields.put("updates.channel",enumeration("PREVIEW_PATCHES",Arrays.stream(UpdateSettings.Channel.values()).map(Enum::name).toList()));
+        fields.put("updates.folder",field("folder-path-or-empty","","Empty: updates come from GitHub releases. Otherwise the full path of an update folder (C:\\Updates or \\\\server\\share\\Updates) holding one folder per version, each with that version's setup program and release.json. Fish then looks only there and never falls back to GitHub. Omitted from the file when empty."));
         fields.put("updates.ignoredVersion",field("numeric-version-or-empty","","Exact X.Y.Z hidden only from startup notices. Manual checks ignore this preference."));
         fields.put("appearance.outline",field("boolean",true,"Contrasting inset outline identifies the active pane in the focused window. Shared internal edges keep one owner."));
         fields.put("appearance.windowOutline",field("boolean",true,"true or false; optional 1px whole-window perimeter outline."));
@@ -68,8 +69,12 @@ public final class ConfigSchema {
         fields.put("tutorial.status",enumeration("NEW",Arrays.stream(StateStore.Tutorial.values()).map(Enum::name).toList()));
         String[] flags={"header","footer","profile","connection","host","device","status","dimensions","cursor","insert","footerDevice"};
         Appearance.PaneInfo info=Appearance.PaneInfo.defaults();
-        boolean[] defaults={info.header(),info.footer(),info.profile(),info.connection(),info.host(),info.device(),info.status(),info.dimensions(),info.cursor(),info.insert(),info.footerDevice()};
-        for (int i=0;i<flags.length;i++) fields.put("info."+flags[i],field("boolean",defaults[i],"true or false; hidden/empty information rows reserve no band."));
+        boolean[] defaults={info.header(),info.footer(),info.profile(),false,info.host(),false,info.status(),info.dimensions(),info.cursor(),info.insert(),info.device()};
+        for (int i=0;i<flags.length;i++) fields.put("info."+flags[i],field("boolean",defaults[i],
+                flags[i].equals("connection") || flags[i].equals("device")
+                        ? "Retired in 0.11 and written false; the footer's status and info.footerDevice show these once. true in an older file is read as info.footerDevice for device and ignored for connection."
+                        : flags[i].equals("footerDevice") ? "true or false; the device name in the footer: the name the host assigned, or the requested name until it does."
+                        : "true or false; hidden/empty information rows reserve no band."));
         profile.put("name",field("text",Profile.DEFAULT_NAME,"1..80 characters; display name, not identity."));
         profile.put("host",field("hostname-or-ip","10.1.2.3","0..253 characters, no whitespace/control characters. Empty is offline/unconfigured. New-profile default only; existing hosts are unchanged."));
         profile.put("port",field("integer",23,"1..65535; plain TN5250 TCP only."));
